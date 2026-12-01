@@ -74,13 +74,15 @@ class RunAction {
     return true;
   }
 
-  /** Attach to the tab strip, once the DOM exists. */
+  /**
+   * Attach the runtime probe to the DOM, once it exists.
+   *
+   * The Run control itself is the split button in the editor's action zone, so
+   * this class no longer inserts a button into the tab strip. It keeps its
+   * element for the tests and for the runtime cache, and the split button reads
+   * the answers from it.
+   */
   mount() {
-    const strip = document.querySelector?.(".file-manager");
-    if (!strip || !strip.parentElement) return false;
-    // The strip is absolutely positioned; the action is a sibling pinned to
-    // its right edge so it never scrolls away with the tabs.
-    strip.parentElement.insertBefore(this.element, strip.nextSibling);
     this.subscribeActiveTab();
     return true;
   }

@@ -256,7 +256,7 @@ test("refresh follows the active file", () => {
   assert.equal(action.element.hidden, false);
 });
 
-test("the control mounts at the end of the tab strip", () => {
+test("the control no longer mounts into the tab strip", () => {
   const document = createDocument();
   const parent = new FakeElement("div");
   const strip = new FakeElement("div");
@@ -271,7 +271,10 @@ test("the control mounts at the end of the tab strip", () => {
   );
   const action = new RunAction({ tabManager: { activeFile: fileNode() } });
   assert.equal(action.mount(), true);
-  assert.equal(parent.children[1], action.element);
+  // The tab strip is for tabs. Run lives in the editor's action zone now, so
+  // mounting must not insert anything next to the tabs.
+  assert.equal(parent.children.length, 1);
+  assert.equal(parent.children[0], strip);
 });
 
 // ---- runtime availability -------------------------------------------------

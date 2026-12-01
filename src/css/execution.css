@@ -1,0 +1,380 @@
+/* ---- Execution split button -------------------------------------------- */
+
+/*
+ * The Run control sits in the editor's top-right corner, over the code but in
+ * its own reserved zone. It is a rounded split button: the main half runs or
+ * stops, the chevron opens the menu. The two halves are separate buttons so a
+ * click on one can never mean the other's action.
+ */
+
+.editor-actions {
+  position: absolute;
+  top: 10px;
+  right: 18px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The zone itself is inert; only the controls inside it take pointer events,
+     so the code underneath stays clickable everywhere else. */
+  pointer-events: none;
+}
+
+.editor-actions > * {
+  pointer-events: auto;
+}
+
+.execution-split {
+  display: inline-flex;
+  align-items: stretch;
+  height: 34px;
+  border: 1px solid var(--border-primary);
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  overflow: hidden;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    opacity 120ms ease;
+}
+
+.execution-split[hidden] {
+  display: none;
+}
+
+.execution-split:hover {
+  border-color: var(--border-secondary);
+  background: var(--bg-hover-alt);
+}
+
+.execution-split-main {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  padding: 0 12px 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.execution-split-main:hover:not(:disabled) {
+  background: var(--bg-hover-alt);
+}
+
+.execution-split-main:active:not(:disabled) {
+  background: var(--bg-active, var(--bg-hover-alt));
+}
+
+.execution-split-main:focus-visible,
+.execution-split-toggle:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.execution-split-main:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.execution-split-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.execution-split-label {
+  white-space: nowrap;
+}
+
+/* The chevron is its own clickable zone, divided by a hairline. */
+.execution-split-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border-primary);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.execution-split-toggle:hover {
+  background: var(--bg-hover-alt);
+  color: var(--text-primary);
+}
+
+.execution-split-chevron {
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+
+.execution-split-toggle[aria-expanded="true"] .execution-split-chevron {
+  transform: rotate(180deg);
+}
+
+/* A live run: the button reads as Stop without becoming a different control. */
+.execution-split[data-mode="stop"] {
+  border-color: var(--state-error);
+}
+
+.execution-split[data-mode="stop"] .execution-split-main {
+  color: var(--state-error);
+}
+
+.execution-split[data-mode="stop"]:hover {
+  background: color-mix(in srgb, var(--state-error) 12%, transparent);
+}
+
+.execution-split[data-mode="stopping"] {
+  border-color: var(--state-warning);
+}
+
+.execution-split[data-mode="stopping"] .execution-split-main {
+  color: var(--state-warning);
+}
+
+/* Narrow windows: keep the icon, drop the word. The tooltip still says Run. */
+@media (max-width: 720px) {
+  .execution-split-label {
+    display: none;
+  }
+
+  .execution-split-main {
+    padding: 0 10px;
+  }
+}
+
+/*
+ * The search bar owns the same corner when it is open. Rather than let the two
+ * overlap, the action zone steps left of it: the search bar is transient and
+ * the Run control must stay reachable while a search is on screen.
+ */
+.editor:has(.editor-search-bar.search-bar-visible) .editor-actions {
+  right: 320px;
+}
+
+.editor:has(.editor-search-bar.search-bar-visible.search-bar-expanded) .editor-actions {
+  right: 18px;
+  top: 86px;
+}
+
+/* ---- Execution menu ----------------------------------------------------- */
+
+.execution-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 232px;
+  padding: 5px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 32%);
+  font-family: var(--font-ui);
+  animation: execution-menu-in 110ms ease-out;
+}
+
+.execution-menu[hidden] {
+  display: none;
+}
+
+@keyframes execution-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .execution-menu {
+    animation: none;
+  }
+
+  .execution-split,
+  .execution-split-chevron {
+    transition: none;
+  }
+}
+
+.execution-menu-item {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.execution-menu-item:hover:not(:disabled),
+.execution-menu-item:focus-visible:not(:disabled) {
+  outline: none;
+  background: var(--bg-hover-alt);
+}
+
+.execution-menu-item:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+  opacity: 0.65;
+}
+
+.execution-menu-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.execution-menu-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.execution-menu-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border-primary);
+  border-radius: 999px;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
+.execution-menu-separator {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--border-primary);
+}
+
+/* ---- Run with Arguments dialog ------------------------------------------ */
+
+.execution-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 42%);
+}
+
+.execution-dialog-overlay[hidden] {
+  display: none;
+}
+
+.execution-dialog {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 48px));
+  padding: 18px 20px 16px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 42%);
+  font-family: var(--font-ui);
+}
+
+.execution-dialog-title {
+  margin: 0 0 6px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.execution-dialog-description {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.execution-dialog-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.execution-dialog-input:focus-visible {
+  border-color: var(--accent-primary);
+  outline: none;
+}
+
+.execution-dialog-hint {
+  min-height: 16px;
+  margin: 6px 0 0;
+  color: var(--state-error);
+  font-size: 11px;
+}
+
+.execution-dialog-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.execution-dialog-button {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.execution-dialog-button:hover {
+  border-color: var(--border-secondary);
+  background: var(--bg-hover-alt);
+  color: var(--text-primary);
+}
+
+.execution-dialog-button:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.execution-dialog-primary {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--bg-primary);
+  font-weight: 600;
+}
+
+.execution-dialog-primary:hover {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--bg-primary);
+  filter: brightness(1.08);
+}

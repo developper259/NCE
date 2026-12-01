@@ -159,6 +159,7 @@ class Events {
     this.editor.titleBar?.refresh();
     // Run acts on the active file, so its label and enabled state follow the tab.
     this.editor.runAction?.refresh();
+    this.editor.executionButton?.refresh();
   }
   onCloseFile(arg) {
     this.editor.lspController?.handleCloseFile?.(arg);
@@ -167,6 +168,7 @@ class Events {
     this.editor.statesManager.save();
     this.editor.titleBar?.refresh();
     this.editor.runAction?.refresh();
+    this.editor.executionButton?.refresh();
   }
   onOpenProject(arg) {
     this.editor.titleBar?.refresh();

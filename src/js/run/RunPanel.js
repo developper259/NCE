@@ -442,14 +442,14 @@ class RunPanel {
    * Unsaved changes are never silently ignored: they are resolved with the
    * save prompt first, and a cancel means the file is not run at all.
    */
-  async run() {
+  async run({ args = [] } = {}) {
     if (this.controller.isLive) return { success: false, code: "ALREADY_RUNNING" };
     // Claim the run before the first await. The save prompt and the save itself
     // are asynchronous, so a second click would otherwise get past the guard
     // above and start a second process while the first was still asking.
     this.controller.begin(null, null);
     try {
-      return await this.startRun();
+      return await this.startRun({ args });
     } catch (error) {
       this.controller.reset();
       this.render();
@@ -457,7 +457,7 @@ class RunPanel {
     }
   }
 
-  async startRun() {
+  async startRun({ args = [] } = {}) {
     const file = this.editor.tabManager?.activeFile;
     // Run saves the file before starting, so an unsaved file is still runnable.
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
@@ -527,6 +527,8 @@ class RunPanel {
         target: file.path,
         language: target.language,
         name: file.name,
+        args: Array.isArray(args) ? args : [],
+        mode: "panel",
       });
     } catch (error) {
       result = {

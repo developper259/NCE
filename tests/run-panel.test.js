@@ -271,10 +271,12 @@ test("running sends a path and a strategy, never a command line", async () => {
   assert.equal(request.target, "/project/main.py");
   assert.equal(request.projectRoot, "/project");
   assert.equal(request.workspaceRoot, "/project");
-  // Nothing executable crosses the boundary.
+  // Nothing executable crosses the boundary. An empty argument list is the
+  // default run: the supervisor adds the script path itself.
   assert.equal(request.command, undefined);
-  assert.equal(request.args, undefined);
+  assert.equal(request.args.length, 0);
   assert.equal(request.executable, undefined);
+  assert.equal(request.mode, "panel");
 });
 
 test("output streams in as events, not as one final blob", async () => {

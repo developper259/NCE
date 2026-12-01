@@ -87,8 +87,15 @@ class Editor {
       // Run and Stop are one button: it turns into Stop while a run is live.
       primaryToggle: true,
     });
-    // The Run control lives in the tab strip, next to the file it acts on.
+    // The Run control is a split button in the editor's top-right corner, not
+    // in the tab strip: it acts on the active file, and the tab strip is for
+    // tabs. ExecutionManager holds which file is running, so the button can
+    // reflect the active file while other files keep running.
+    this.executionManager = new ExecutionManager(this);
     this.runAction = new RunAction(this);
+    this.runTerminalLauncher = new RunTerminalLauncher(this);
+    this.runArgumentsDialog = new RunArgumentsDialog(this);
+    this.executionButton = new ExecutionSplitButton(this);
     this.fileLoader = new FileLoader(this);
     this.statesManager = new StatesManager(this);
     this.contextMenuManager = new ContextMenuManager(this);
@@ -189,8 +196,11 @@ class Editor {
     if (this.lineController) {
       this.lineController.syncDimensions();
     }
-    // The tab strip exists now, so the Run control has somewhere to live.
-    this.runAction?.mount();
+    // The editor's action zone exists now, so the Run control has somewhere to
+    // live. It is not in the tab strip: the strip is for tabs.
+    this.runAction?.mount?.();
+    this.executionButton?.mount?.();
+    void this.executionManager?.syncFromMain?.();
 
     this.initQuitEvent();
     this.api.onAutoSaveToggleRequested?.(() => this.toggleAutoSave());
@@ -501,6 +511,7 @@ class Editor {
     // Every path that changes the active tab ends here, so repaint the control
     // from one place instead of at each call site.
     this.runAction?.refresh();
+    this.executionButton?.refresh();
     const type = this.tabManager.activeTab?.type;
     const settingsActive = type === TAB_TYPES.SETTINGS;
     const pictureActive = type === TAB_TYPES.PICTURE;

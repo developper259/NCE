@@ -34,6 +34,9 @@ class KeyBinding {
       open_folder_in_new_window: this.control_open_folder_in_new_window,
       close_window: this.control_close_window,
       new_terminal: this.control_new_terminal,
+      run_file: this.control_run_file,
+      stop_run: this.control_stop_run,
+      run_in_terminal: this.control_run_in_terminal,
       kill_terminal: this.control_kill_terminal,
       kill_all_terminals: this.control_kill_all_terminals,
       close_file: this.control_close_file,
@@ -221,6 +224,35 @@ class KeyBinding {
     const session = terminalPanel?.getActiveSession?.();
     if (!session) return false;
     return terminalPanel.closeSession?.(session.id) || false;
+  }
+
+  /**
+   * Run the active file, or stop it when it is already running.
+   *
+   * One shortcut for both, because that is what the button does: the key and
+   * the button must never disagree about what the current action is.
+   */
+  control_run_file() {
+    const button = this.editor.executionButton;
+    if (!button) return false;
+    const { mode } = button.resolveMode();
+    if (mode === "run") return button.runAction("run");
+    if (mode === "stop") return button.runAction("stop");
+    return false;
+  }
+
+  control_stop_run() {
+    const button = this.editor.executionButton;
+    if (!button) return false;
+    if (button.resolveMode().mode !== "stop") return false;
+    return button.runAction("stop");
+  }
+
+  control_run_in_terminal() {
+    const button = this.editor.executionButton;
+    if (!button) return false;
+    if (button.resolveMode().mode !== "run") return false;
+    return button.runAction("run-in-terminal");
   }
 
   control_kill_all_terminals() {
