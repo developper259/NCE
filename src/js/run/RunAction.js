@@ -45,7 +45,25 @@ class RunAction {
     this.element.append(this.button);
 
     this.button.addEventListener("click", () => void this.onClick());
+    this.subscribeActiveTab();
     this.render();
+  }
+
+  /**
+   * Follow the active tab, wherever it changes.
+   *
+   * A tab can become active without an open or close event: clicking a tab,
+   * cycling with the keyboard, or restoring a workspace all go through
+   * TabManager.setFocusTab. Subscribing here rather than only in mount() means
+   * the control still tracks the active file if the tab strip is not in the DOM
+   * yet when the editor is built.
+   */
+  subscribeActiveTab() {
+    if (typeof this.unsubscribeActiveTab === "function") return false;
+    const subscribe = this.editor.tabManager?.onActiveTabChange;
+    if (typeof subscribe !== "function") return false;
+    this.unsubscribeActiveTab = subscribe.call(this.editor.tabManager, () => this.refresh());
+    return true;
   }
 
   /** Attach to the tab strip, once the DOM exists. */
@@ -55,6 +73,7 @@ class RunAction {
     // The strip is absolutely positioned; the action is a sibling pinned to
     // its right edge so it never scrolls away with the tabs.
     strip.parentElement.insertBefore(this.element, strip.nextSibling);
+    this.subscribeActiveTab();
     return true;
   }
 
@@ -75,7 +94,13 @@ class RunAction {
    * probe each time.
    */
   syncRuntime(file, target) {
-    const key = [file.path, target.language, target.strategy].join("\u0000");
+    const root = this.editor.fileExplorer?.rootPath;
+    const workspace = typeof root === "string" ? root.trim() : "";
+    // The workspace root is part of the key because the probe resolves the
+    // runtime against it. A file restored before its folder is open has to be
+    // asked about again once the folder arrives, not answered from a cache
+    // entry that was recorded when there was no workspace at all.
+    const key = [workspace, file.path, target.language, target.strategy].join("\u0000");
     if (this.runtime.key === key) return;
     this.runtime = { key, available: null, reason: null };
 
@@ -87,8 +112,7 @@ class RunAction {
       return;
     }
 
-    const root = this.editor.fileExplorer?.rootPath;
-    if (typeof root !== "string" || !root.trim()) {
+    if (!workspace) {
       this.runtime.available = false;
       this.runtime.reason = "Open a folder before running a file.";
       return;
@@ -96,8 +120,8 @@ class RunAction {
 
     const request = {
       strategy: target.strategy,
-      projectRoot: root,
-      workspaceRoot: root,
+      projectRoot: workspace,
+      workspaceRoot: workspace,
       target: file.path,
       language: target.language,
       name: file.name,

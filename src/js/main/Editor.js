@@ -493,6 +493,10 @@ class Editor {
   }
 
   refreshMainContent() {
+    // Run acts on the active file, and it is hidden when that file cannot run.
+    // Every path that changes the active tab ends here, so repaint the control
+    // from one place instead of at each call site.
+    this.runAction?.refresh();
     const type = this.tabManager.activeTab?.type;
     const settingsActive = type === TAB_TYPES.SETTINGS;
     const pictureActive = type === TAB_TYPES.PICTURE;

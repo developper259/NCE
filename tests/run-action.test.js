@@ -146,9 +146,8 @@ function setup({ file, panelState = {}, api = {} } = {}) {
   };
 
   const action = new RunAction(editor);
-  return { action, editor, calls, controller, panel };
+  return { action, editor, calls, controller, panel, document };
 }
-
 /** Let the runtime probe's promise settle. */
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));
@@ -372,4 +371,87 @@ test("a live run still becomes Stop even when the probe said unavailable", async
 
   assert.equal(action.element.hidden, false, "a running process is always stoppable");
   assert.equal(action.element.dataset.mode, "stop");
+});
+
+// ---- restored workspace ---------------------------------------------------
+
+test("a file restored before its folder opens is probed again once it arrives", async () => {
+  // Startup restores the open tabs first and opens the workspace afterwards, so
+  // the first probe has no root to resolve against. Caching that answer would
+  // hide Run for a file that runs perfectly well.
+  const api = resolvingApi({ available: false, code: "NO_ACTIVE_WORKSPACE" });
+  const { action, editor } = setup({ file: fileNode(), api });
+  editor.fileExplorer.rootPath = "";
+
+  action.refresh();
+  await flush();
+  assert.equal(action.element.hidden, true, "no workspace, no runtime to resolve");
+
+  api.resolveRun = (request) => {
+    api.requests.push(request);
+    return Promise.resolve({ available: true });
+  };
+  editor.fileExplorer.rootPath = "/project";
+  action.refresh();
+  await flush();
+
+  assert.equal(api.requests.length, 2, "the folder arriving re-asks the question");
+  assert.equal(api.requests[1].projectRoot, "/project");
+  assert.equal(action.element.hidden, false);
+  assert.equal(action.element.dataset.mode, "run");
+});
+
+test("focusing another tab repaints the control without an open or close event", async () => {
+  // Restoring a workspace focuses a tab directly. No ON_OPEN_FILE fires, so the
+  // control has to follow the active-tab notification instead.
+  const api = resolvingApi({ available: true });
+  const { action, editor, document } = setup({ file: fileNode(), api });
+  const strip = new FakeElement("div");
+  strip.className = "file-manager";
+  const parent = new FakeElement("div");
+  parent.append(strip);
+  document.querySelector = (selector) => (selector === ".file-manager" ? strip : null);
+  editor.tabManager.onActiveTabChange = (listener) => {
+    editor.tabManager.listener = listener;
+    return () => { editor.tabManager.listener = null; };
+  };
+
+  assert.equal(action.mount(), true);
+  await flush();
+  assert.equal(action.element.hidden, false);
+
+  editor.tabManager.activeFile = fileNode({ name: "a.ts", language: "typescript" });
+  editor.tabManager.listener?.(editor.tabManager.activeFile);
+
+  assert.equal(action.element.hidden, true, "the control followed the new tab");
+});
+
+test("mount subscribes to active-tab changes only once", () => {
+  const document = createDocument();
+  const parent = new FakeElement("div");
+  const strip = new FakeElement("div");
+  strip.className = "file-manager";
+  parent.append(strip);
+  document.querySelector = (selector) => (selector === ".file-manager" ? strip : null);
+
+  const RunAction = loadGlobals(
+    ["src/js/run/RunController.js", "src/js/run/RunPanel.js", "src/js/run/RunAction.js"],
+    "RunAction",
+    { document, window: {} },
+  );
+  let subscriptions = 0;
+  const action = new RunAction({
+    tabManager: {
+      activeFile: fileNode(),
+      onActiveTabChange() {
+        subscriptions += 1;
+        return () => {};
+      },
+    },
+  });
+
+  action.mount();
+  action.mount();
+
+  assert.equal(subscriptions, 1);
 });
