@@ -1,10 +1,16 @@
 /**
- * Run panel: the OUTPUT view for a single file run.
+ * Run panel: the OUTPUT view for the file runs of this window.
  *
  * This is a view over RunController. It draws what the controller reports and
  * sends user intent back to it; it does not decide whether a process is alive
  * and it does not build command lines. The main process owns the process, the
  * controller owns the state, this owns the pixels.
+ *
+ * One controller per file, keyed by path. The supervisor runs one program per
+ * file and lets different files run side by side, so a single controller would
+ * have to drop the output of whichever file the user is not looking at. The
+ * visible controller is the active file's; `controller` answers for it, so the
+ * rendering code below reads exactly as it did when there was only one.
  *
  * It is deliberately not the terminal: there is no input, no prompt, no ANSI
  * emulation. A program that wants input will block, exactly as it would in a
@@ -72,16 +78,12 @@ class RunPanel {
 
   constructor(editor) {
     this.editor = editor;
-    this.controller = new RunController({
-      onChange: () => {
-        this.render();
-        // The tab-strip control mirrors the run, so it repaints with the panel.
-        this.editor.runAction?.refresh();
-      },
-      onEntry: (entry) => this.renderEntry(entry),
-    });
 
-    /** Entry id to its rendered text node, so growth is an append. */
+    /** One controller per file path, so two files can run at once. */
+    this.controllers = new Map();
+    /** The last file the panel was asked to run, kept so it can stay visible. */
+    this.lastPath = "";
+    /** Entry id to its rendered text node, per controller, so growth is an append. */
     this.entryNodes = new Map();
     /** True while the view should follow new output. */
     this.following = true;
@@ -102,6 +104,57 @@ class RunPanel {
 
     this.subscribe();
     this.render();
+  }
+
+  /**
+   * The controller for a file, created on demand.
+   *
+   * A controller is created before the run is requested, so the claim that
+   * blocks a double click and the state the view reads are the same object.
+   */
+  controllerFor(path) {
+    const key = typeof path === "string" ? path : "";
+    let controller = this.controllers.get(key);
+    if (controller) return controller;
+    controller = new RunController({
+      onChange: () => {
+        // Only the visible file repaints the panel; the others still notify so
+        // the button and the tab strip stay honest about their state.
+        if (key === this.visiblePath) this.render();
+        this.editor.runAction?.refresh();
+        this.editor.executionSplitButton?.refresh?.();
+      },
+      onEntry: (entry) => {
+        if (key === this.visiblePath) this.renderEntry(entry);
+      },
+    });
+    this.controllers.set(key, controller);
+    return controller;
+  }
+
+  /** The path the panel is showing: the active file, or the last file run. */
+  get visiblePath() {
+    const active = this.editor.tabManager?.activeFile?.path;
+    if (typeof active === "string" && active) return active;
+    return this.lastPath || "";
+  }
+
+  /**
+   * The controller the panel is drawn from.
+   *
+   * The active file's, so switching tabs shows that file's output. When no file
+   * is open the last run stays on screen instead of the panel going blank.
+   */
+  get controller() {
+    const path = this.visiblePath;
+    const existing = this.controllers.get(path);
+    if (existing) return existing;
+    return this.controllerFor(path);
+  }
+
+  /** The controller for a specific file, without changing what is visible. */
+  controllerForPath(path) {
+    return this.controllerFor(path);
   }
 
   // ---- construction -------------------------------------------------------
@@ -189,11 +242,23 @@ class RunPanel {
   }
 
   handleEvent(event) {
-    const accepted = this.controller.apply(event);
+    // Route by run id: the event belongs to whichever file started that run,
+    // which is not necessarily the file on screen.
+    const runId = typeof event?.runId === "string" ? event.runId : null;
+    const owner = runId ? this.controllerForRunId(runId) : this.controller;
+    if (!owner) return;
+    const accepted = owner.apply(event);
     if (!accepted) return;
     // A run that has ended is a good moment to stop following, so the final
     // output stays where the user can read it.
-    if (this.controller.isTerminal && this.following) this.scrollToEnd();
+    if (owner.isTerminal && this.following) this.scrollToEnd();
+  }
+
+  /** The controller that owns a run id, or null when no file claims it. */
+  controllerForRunId(runId) {
+    for (const controller of this.controllers.values())
+      if (controller.runId === runId) return controller;
+    return null;
   }
 
   onOpen() {
@@ -455,41 +520,47 @@ class RunPanel {
    * Unsaved changes are never silently ignored: they are resolved with the
    * save prompt first, and a cancel means the file is not run at all.
    */
-  async run({ args = [] } = {}) {
-    if (this.controller.isLive) return { success: false, code: "ALREADY_RUNNING" };
+  async run({ args = [], path = null } = {}) {
+    const target = path || this.editor.tabManager?.activeFile?.path;
+    const controller = this.controllerFor(target);
+    if (controller.isLive) return { success: false, code: "ALREADY_RUNNING" };
     // Claim the run before the first await. The save prompt and the save itself
     // are asynchronous, so a second click would otherwise get past the guard
     // above and start a second process while the first was still asking.
-    this.controller.begin(null, null);
+    controller.begin(null, null);
     try {
-      return await this.startRun({ args });
+      return await this.startRun({ args, path: target });
     } catch (error) {
-      this.controller.reset();
+      controller.reset();
       this.render();
       throw error;
     }
   }
 
-  async startRun({ args = [] } = {}) {
-    const file = this.editor.tabManager?.activeFile;
+  async startRun({ args = [], path = null } = {}) {
+    const file = path
+      ? this.editor.tabManager?.tabs?.find((tab) => tab.path === path) ||
+        this.editor.tabManager?.activeFile
+      : this.editor.tabManager?.activeFile;
+    const controller = this.controllerFor(file?.path || path);
     // Run saves the file before starting, so an unsaved file is still runnable.
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
     if (!target.runnable) {
-      this.controller.reset();
+      controller.reset();
       this.render();
       return { success: false, code: "NOT_RUNNABLE", reason: target.reason };
     }
 
     const root = this.editor.fileExplorer?.rootPath;
     if (typeof root !== "string" || !root.trim()) {
-      this.controller.reset();
+      controller.reset();
       this.render();
       return { success: false, code: "NO_WORKSPACE", reason: "Open a folder before running a file." };
     }
 
     const api = this.editor.api;
     if (typeof api?.startRun !== "function") {
-      this.controller.reset();
+      controller.reset();
       this.render();
       return { success: false, code: "UNAVAILABLE", reason: "Running files is unavailable in this build." };
     }
@@ -497,7 +568,7 @@ class RunPanel {
     // Resolve the dirty buffer before anything else: Save writes it, Don't Save
     // runs the file as it is on disk, Cancel aborts without starting.
     if ((await this.resolveUnsavedChanges(file)) === "cancel") {
-      this.controller.reset();
+      controller.reset();
       this.render();
       return {
         success: false,
@@ -508,7 +579,7 @@ class RunPanel {
 
     // A file that was never saved has no path on disk to execute yet.
     if (!file.path) {
-      this.controller.reset();
+      controller.reset();
       this.render();
       return {
         success: false,
@@ -526,9 +597,12 @@ class RunPanel {
       language: target.language,
     };
 
-    this.controller.begin(snapshot, null);
-    this.clearLogNodes();
-    this.following = true;
+    this.lastPath = file.path;
+    controller.begin(snapshot, null);
+    if (file.path === this.visiblePath) {
+      this.clearLogNodes();
+      this.following = true;
+    }
     this.render();
 
     let result;
@@ -553,18 +627,18 @@ class RunPanel {
     if (!result?.ok) {
       const code = result?.error?.code || "RUN_FAILED";
       const [title, message] = String(result?.error?.message || "").split("\u0000");
-      this.controller.apply({
+      controller.apply({
         type: "error",
-        runId: this.controller.runId,
+        runId: controller.runId,
         code,
         title: title || "Cannot run this file",
         message: message || title || "The file could not be started.",
       });
-      this.controller.applyState(RunController.STATES.ERROR);
+      controller.applyState(RunController.STATES.ERROR);
       return { success: false, code };
     }
 
-    this.controller.adoptRunId(result.runId);
+    controller.adoptRunId(result.runId);
     return { success: true, runId: result.runId };
   }
 
@@ -585,10 +659,12 @@ class RunPanel {
     return false;
   }
 
-  /** Stop the current run. The state stays Stopping until the process exits. */
-  async stop() {
-    const runId = this.controller.runId;
-    if (!runId || !this.controller.canStop) return false;
+  /** Stop the run of a file. The state stays Stopping until the process exits. */
+  async stop({ path = null } = {}) {
+    const target = path || this.editor.tabManager?.activeFile?.path;
+    const controller = this.controllers.get(target) || this.controller;
+    const runId = controller.runId;
+    if (!runId || !controller.canStop) return false;
     const api = this.editor.api;
     if (typeof api?.stopRun !== "function") return false;
     try {

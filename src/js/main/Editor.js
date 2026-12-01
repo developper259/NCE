@@ -84,18 +84,16 @@ class Editor {
       onClear: () => this.runPanel?.onClear(),
       canKill: () => Boolean(this.runPanel?.controller?.canStop),
       isStopping: () => Boolean(this.runPanel?.controller?.isStopping),
-      // Run and Stop are one button: it turns into Stop while a run is live.
-      primaryToggle: true,
     });
-    // The Run control is a split button in the editor's top-right corner, not
-    // in the tab strip: it acts on the active file, and the tab strip is for
-    // tabs. ExecutionManager holds which file is running, so the button can
-    // reflect the active file while other files keep running.
+    // The Run control sits at the right of the tab strip, in its own zone
+    // beside the scrollable tab list. ExecutionManager holds which file is
+    // running, so the control can reflect the active file while other files
+    // keep running.
     this.executionManager = new ExecutionManager(this);
     this.runAction = new RunAction(this);
     this.runTerminalLauncher = new RunTerminalLauncher(this);
     this.runArgumentsDialog = new RunArgumentsDialog(this);
-    this.executionButton = new ExecutionSplitButton(this);
+    this.executionButton = new ExecutionButton(this);
     this.fileLoader = new FileLoader(this);
     this.statesManager = new StatesManager(this);
     this.contextMenuManager = new ContextMenuManager(this);
@@ -198,8 +196,8 @@ class Editor {
     if (this.lineController) {
       this.lineController.syncDimensions();
     }
-    // The editor's action zone exists now, so the Run control has somewhere to
-    // live. It is not in the tab strip: the strip is for tabs.
+    // The tab strip exists now, so the Run control has somewhere to live. It
+    // is a sibling of the scrollable tab list, not a child of it.
     this.runAction?.mount?.();
     this.executionButton?.mount?.();
     void this.executionManager?.syncFromMain?.();

@@ -18,14 +18,14 @@ const SCRIPTS = [
   "src/js/run/RunAction.js",
   "src/js/run/ExecutionManager.js",
   "src/js/run/ExecutionMenu.js",
-  "src/js/run/ExecutionSplitButton.js",
+  "src/js/run/ExecutionButton.js",
 ];
 
 function load() {
   const document = createDocument();
   const window = createWindow();
-  const globals = loadGlobals(SCRIPTS, "ExecutionSplitButton", { document, window });
-  return { ExecutionSplitButton: globals, document, window };
+  const globals = loadGlobals(SCRIPTS, "ExecutionButton", { document, window });
+  return { ExecutionButton: globals, document, window };
 }
 
 /**
@@ -112,24 +112,114 @@ function makeEditor({ active = fileNode(), runs = [], runtime = { available: tru
   return { editor, manager, calls };
 }
 
-test("the button mounts in the editor's action zone, not the tab strip", () => {
-  const { ExecutionSplitButton, document } = load();
+test("the button mounts in the tab strip's action zone, beside the scrollable list", () => {
+  const { ExecutionButton, document } = load();
   const { editor } = makeEditor();
   const zone = document.createElement("div");
-  zone.className = "editor-actions";
+  zone.className = "tab-strip-actions";
   document.body.appendChild(zone);
 
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   assert.equal(button.mount(), true);
   assert.equal(zone.children.length, 1);
   assert.equal(zone.children[0], button.element);
-  assert.equal(button.element.classList.contains("execution-split"), true);
+  assert.equal(button.element.classList.contains("execution-button"), true);
+});
+
+test("the trigger is two icons with no label, no border and no permanent fill", () => {
+  const { ExecutionButton } = load();
+  const { editor } = makeEditor();
+  const button = new ExecutionButton(editor);
+
+  // Two children only: the main icon and the chevron.
+  assert.equal(button.element.children.length, 2);
+  assert.equal(button.mainButton.children.length, 1);
+  assert.equal(button.mainButton.children[0], button.icon);
+  assert.equal(button.toggleButton.children.length, 1);
+
+  // No text anywhere in the control.
+  const texts = [];
+  const walk = (node) => {
+    if (typeof node.textContent === "string" && node.textContent.trim()) texts.push(node.textContent);
+    for (const child of node.children || []) walk(child);
+  };
+  walk(button.element);
+  assert.deepEqual(texts, []);
+
+  // The tooltips are the only words.
+  assert.equal(button.mainButton.title, "Run");
+  assert.equal(button.toggleButton.title, "Execution options");
+  assert.equal(button.toggleButton.getAttribute("aria-label"), "Execution options");
+});
+
+test("the idle trigger is Play and the live trigger is Stop", () => {
+  const { ExecutionButton } = load();
+  const { editor } = makeEditor();
+  const button = new ExecutionButton(editor);
+
+  assert.equal(button.element.dataset.mode, "run");
+  assert.match(button.icon.className, /fi-rr-play/);
+  assert.equal(button.mainButton.title, "Run");
+
+  editor.executionManager.record("/project/main.py").state = "running";
+  editor.executionManager.notify();
+
+  assert.equal(button.element.dataset.mode, "stop");
+  assert.match(button.icon.className, /fi-rr-stop/);
+  assert.equal(button.mainButton.title, "Stop");
+});
+
+test("a starting run shows a busy state and refuses a second click", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls } = makeEditor({
+    runs: [{ path: "/project/main.py", state: "starting" }],
+  });
+  const button = new ExecutionButton(editor);
+
+  assert.equal(button.element.dataset.mode, "starting");
+  assert.equal(button.mainButton.disabled, true);
+  assert.match(button.icon.className, /execution-button-busy/);
+
+  await button.mainButton.click();
+  assert.equal(calls.some(([name]) => name === "panel.run"), false);
+});
+
+test("a finished run returns the trigger to Play, whatever the outcome", () => {
+  const { ExecutionButton } = load();
+  for (const state of ["success", "error", "cancelled"]) {
+    const { editor } = makeEditor({
+      runs: [{ path: "/project/main.py", state }],
+    });
+    const button = new ExecutionButton(editor);
+    assert.equal(button.element.dataset.mode, "run", `after ${state}`);
+    assert.match(button.icon.className, /fi-rr-play/);
+  }
+});
+
+test("a terminal run returns to Play when its session exits", () => {
+  const { ExecutionButton } = load();
+  const { editor } = makeEditor();
+  const button = new ExecutionButton(editor);
+
+  const manager = editor.executionManager;
+  const record = manager.record("/project/main.py");
+  record.mode = "terminal";
+  record.runId = "session-7";
+  record.state = "running";
+  manager.notify();
+  assert.equal(button.element.dataset.mode, "stop");
+
+  // The supervisor never sees a terminal run; the PTY exit is what ends it.
+  manager.handleTerminalExit({ sessionId: "session-7", exitCode: 0 });
+
+  assert.equal(record.state, "success");
+  assert.equal(button.element.dataset.mode, "run");
 });
 
 test("the main half and the chevron are separate buttons", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   assert.equal(button.element.children.length, 2);
   assert.equal(button.element.children[0], button.mainButton);
@@ -145,9 +235,9 @@ test("the main half and the chevron are separate buttons", () => {
 });
 
 test("clicking the main half runs the active file and never opens the menu", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   await button.mainButton.click();
   // The click handler is async: opening the panel and starting the run each
@@ -159,9 +249,9 @@ test("clicking the main half runs the active file and never opens the menu", asy
 });
 
 test("the idle menu offers Run, Run in Terminal, the disabled builds, and arguments", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   const items = button.buildMenuItems("run");
   const ids = items.map((item) => item.id);
@@ -182,11 +272,11 @@ test("the idle menu offers Run, Run in Terminal, the disabled builds, and argume
 });
 
 test("the live menu offers Stop and both restarts, and no Run", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor } = makeEditor({
     runs: [{ path: "/project/main.py", state: "running" }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   const ids = button.buildMenuItems("stop").map((item) => item.id);
   assert.deepEqual(ids, ["stop", "restart", "restart-in-terminal", "build", "build-and-run"]);
@@ -195,9 +285,9 @@ test("the live menu offers Stop and both restarts, and no Run", () => {
 });
 
 test("a disabled menu item is rendered, unreachable, and fires nothing", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   button.openMenu();
 
   const build = button.menu.element.byAction("build");
@@ -212,12 +302,12 @@ test("a disabled menu item is rendered, unreachable, and fires nothing", () => {
 });
 
 test("Build & Run is disabled for every language, including ones that could build", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   for (const language of ["python", "javascript", "cpp", "typescript"]) {
     const { editor } = makeEditor({
       active: fileNode({ language, name: `main.${language === "cpp" ? "cpp" : "py"}` }),
     });
-    const button = new ExecutionSplitButton(editor);
+    const button = new ExecutionButton(editor);
     const items = button.buildMenuItems("run");
     assert.equal(items.find((item) => item.id === "build").disabled, true, language);
     assert.equal(items.find((item) => item.id === "build-and-run").disabled, true, language);
@@ -225,9 +315,9 @@ test("Build & Run is disabled for every language, including ones that could buil
 });
 
 test("Run in Terminal goes to the terminal launcher, not the Output panel", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   await button.runAction("run-in-terminal");
 
@@ -236,9 +326,9 @@ test("Run in Terminal goes to the terminal launcher, not the Output panel", asyn
 });
 
 test("Run with Arguments opens the dialog instead of starting a run", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   await button.runAction("run-with-arguments");
 
@@ -247,47 +337,47 @@ test("Run with Arguments opens the dialog instead of starting a run", async () =
 });
 
 test("Stop from the menu stops the process", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor({
     runs: [{ path: "/project/main.py", state: "running" }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   await button.runAction("stop");
   assert.equal(calls.some(([name]) => name === "panel.stop"), true);
 });
 
 test("the button follows the active file, and does not stop the other file's run", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const other = fileNode({ id: 2, name: "index.js", path: "/project/index.js", language: "javascript" });
   const { editor } = makeEditor({
     active: fileNode(),
     runs: [{ path: "/project/main.py", state: "running" }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   // main.py is running, so the button reads Stop.
   assert.equal(button.element.dataset.mode, "stop");
-  assert.equal(button.label.textContent, "Stop");
+  assert.equal(button.element.dataset.mode, "stop");
 
   // Switching to a file that is not running shows Run again.
   editor.tabManager.setActiveFile(other);
   assert.equal(button.element.dataset.mode, "run");
-  assert.equal(button.label.textContent, "Run");
+  assert.equal(button.element.dataset.mode, "run");
 
   // The other file's process is untouched.
   assert.equal(editor.executionManager.records.get("/project/main.py").state, "running");
 });
 
 test("switching back to the running file shows Stop again", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const first = fileNode();
   const second = fileNode({ id: 2, name: "index.js", path: "/project/index.js", language: "javascript" });
   const { editor } = makeEditor({
     active: first,
     runs: [{ path: "/project/main.py", state: "running" }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   editor.tabManager.setActiveFile(second);
   assert.equal(button.element.dataset.mode, "run");
@@ -297,14 +387,14 @@ test("switching back to the running file shows Stop again", () => {
 });
 
 test("a stopping run shows Stopping and refuses a second click", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor({
     runs: [{ path: "/project/main.py", state: "stopping" }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   assert.equal(button.element.dataset.mode, "stopping");
-  assert.equal(button.label.textContent, "Stopping");
+  assert.equal(button.element.dataset.mode, "stopping");
   assert.equal(button.mainButton.disabled, true);
 
   await button.mainButton.click();
@@ -317,36 +407,36 @@ test("a stopping run shows Stopping and refuses a second click", async () => {
 });
 
 test("the button is hidden when no file is open", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor } = makeEditor({ active: null });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   assert.equal(button.element.hidden, true);
   assert.equal(button.element.dataset.mode, "hidden");
 });
 
 test("the button is hidden for a file that cannot run", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor } = makeEditor({
     active: fileNode({ language: "markdown", name: "notes.md" }),
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   assert.equal(button.element.hidden, true);
 });
 
 test("the button is hidden when the runtime is missing", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor } = makeEditor({ runtime: { available: false, reason: "Python is not installed." } });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   assert.equal(button.element.hidden, true);
   assert.equal(button.mainButton.title, "Python is not installed.");
 });
 
 test("Restart stops, waits for the exit, then starts with the same mode and arguments", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls, manager } = makeEditor({
     runs: [{ path: "/project/main.py", state: "running", mode: "panel", args: ["--port", "3000"] }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   const restarting = button.restart({ mode: null });
   // The stop is requested first.
@@ -363,11 +453,11 @@ test("Restart stops, waits for the exit, then starts with the same mode and argu
 });
 
 test("Restart in Terminal keeps the arguments but changes the mode", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls, manager } = makeEditor({
     runs: [{ path: "/project/main.py", state: "running", mode: "panel", args: ["--verbose"] }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   const restarting = button.restart({ mode: "terminal" });
   await Promise.resolve();
@@ -380,11 +470,11 @@ test("Restart in Terminal keeps the arguments but changes the mode", async () =>
 });
 
 test("Restart gives up rather than starting while the old process is alive", async () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, calls } = makeEditor({
     runs: [{ path: "/project/main.py", state: "running" }],
   });
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   // The process never exits; the wait is bounded so the button cannot hang.
   const result = await button.restart({ mode: null, timeoutMs: 10 });
@@ -393,9 +483,9 @@ test("Restart gives up rather than starting while the old process is alive", asy
 });
 
 test("the menu opens upward when there is no room below", () => {
-  const { ExecutionSplitButton, window } = load();
+  const { ExecutionButton, window } = load();
   const { editor } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   window.innerHeight = 200;
   button.toggleButton.rect = { top: 150, bottom: 184, left: 900, right: 1000, width: 100, height: 34 };
@@ -407,9 +497,9 @@ test("the menu opens upward when there is no room below", () => {
 });
 
 test("Escape closes the menu and returns focus to the chevron", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   button.openMenu();
 
   button.menu.handleKeyDown({ key: "Escape", preventDefault() {} });
@@ -418,9 +508,9 @@ test("Escape closes the menu and returns focus to the chevron", () => {
 });
 
 test("the arrow keys move between enabled items only", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   button.openMenu();
 
   const enabled = button.menu.enabledElements();
@@ -443,9 +533,9 @@ test("the arrow keys move between enabled items only", () => {
 });
 
 test("a click outside closes the menu", () => {
-  const { ExecutionSplitButton, document } = load();
+  const { ExecutionButton, document } = load();
   const { editor } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
   button.openMenu();
   assert.equal(button.menu.isOpen, true);
 
@@ -454,9 +544,9 @@ test("a click outside closes the menu", () => {
 });
 
 test("the menu is rebuilt on every open, so it matches the current state", () => {
-  const { ExecutionSplitButton } = load();
+  const { ExecutionButton } = load();
   const { editor, manager } = makeEditor();
-  const button = new ExecutionSplitButton(editor);
+  const button = new ExecutionButton(editor);
 
   button.openMenu();
   assert.ok(button.menu.element.byAction("run"));

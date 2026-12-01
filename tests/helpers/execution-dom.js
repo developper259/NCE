@@ -195,6 +195,8 @@ function createDocument() {
     },
     querySelector(selector) {
       if (selector === ".editor-actions") return document.body.byClass("editor-actions");
+      if (selector === ".file-manager .tab-strip-actions")
+        return document.body.byClass("tab-strip-actions");
       return null;
     },
   };

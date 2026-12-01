@@ -17,7 +17,7 @@ const SCRIPTS = [
   "src/js/run/RunAction.js",
   "src/js/run/ExecutionManager.js",
   "src/js/run/ExecutionMenu.js",
-  "src/js/run/ExecutionSplitButton.js",
+  "src/js/run/ExecutionButton.js",
 ];
 
 function loadKeyBinding(editor) {

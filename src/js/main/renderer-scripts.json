@@ -98,7 +98,7 @@
   "js/run/RunAction.js",
   "js/run/ExecutionManager.js",
   "js/run/ExecutionMenu.js",
-  "js/run/ExecutionSplitButton.js",
+  "js/run/ExecutionButton.js",
   "js/run/RunArgumentsDialog.js",
   "js/run/RunTerminalLauncher.js",
   "js/main/Editor.js"

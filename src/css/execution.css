@@ -1,169 +1,128 @@
-/* ---- Execution split button -------------------------------------------- */
+/* ---- Execution button --------------------------------------------------- */
 
 /*
- * The Run control sits in the editor's top-right corner, over the code but in
- * its own reserved zone. It is a rounded split button: the main half runs or
- * stops, the chevron opens the menu. The two halves are separate buttons so a
- * click on one can never mean the other's action.
+ * The Run control sits at the right of the tab bar, in its own zone beside the
+ * scrollable tab list. It is two icons and nothing else: no label, no border,
+ * no permanent background. The only chrome it ever shows is a faint hover fill
+ * under the pointer, so it reads as part of the strip rather than a widget.
  */
 
-.editor-actions {
-  position: absolute;
-  top: 10px;
-  right: 18px;
-  z-index: 12;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  /* The zone itself is inert; only the controls inside it take pointer events,
-     so the code underneath stays clickable everywhere else. */
-  pointer-events: none;
-}
-
-.editor-actions > * {
-  pointer-events: auto;
-}
-
-.execution-split {
+.execution-button {
   display: inline-flex;
-  align-items: stretch;
-  height: 34px;
-  border: 1px solid var(--border-primary);
-  border-radius: 999px;
-  background: var(--bg-secondary);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
-  overflow: hidden;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease,
-    opacity 120ms ease;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  color: var(--text-secondary);
 }
 
-.execution-split[hidden] {
+.execution-button[hidden] {
   display: none;
 }
 
-.execution-split:hover {
-  border-color: var(--border-secondary);
-  background: var(--bg-hover-alt);
-}
-
-.execution-split-main {
+.execution-button-main,
+.execution-button-toggle {
   display: inline-flex;
-  gap: 7px;
   align-items: center;
-  padding: 0 12px 0 14px;
+  justify-content: center;
+  padding: 0;
   border: 0;
+  border-radius: 5px;
   background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
+  color: inherit;
   cursor: pointer;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease,
+    opacity 110ms ease;
 }
 
-.execution-split-main:hover:not(:disabled) {
+/*
+ * The icons are small but the hit areas are not: the buttons are 24px wide and
+ * the full 28px tall, which is a comfortable target around a 13px glyph.
+ */
+.execution-button-main {
+  width: 24px;
+  height: 28px;
+}
+
+.execution-button-toggle {
+  width: 18px;
+  height: 28px;
+  color: var(--text-tertiary);
+}
+
+.execution-button-main:hover:not(:disabled),
+.execution-button-toggle:hover {
   background: var(--bg-hover-alt);
+  color: var(--text-primary);
 }
 
-.execution-split-main:active:not(:disabled) {
+.execution-button-main:active:not(:disabled),
+.execution-button-toggle:active {
   background: var(--bg-active, var(--bg-hover-alt));
 }
 
-.execution-split-main:focus-visible,
-.execution-split-toggle:focus-visible {
+.execution-button-main:focus-visible,
+.execution-button-toggle:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: -2px;
 }
 
-.execution-split-main:disabled {
+.execution-button-main:disabled {
   cursor: progress;
-  opacity: 0.7;
 }
 
-.execution-split-icon {
+.execution-button-icon {
   font-size: 13px;
   line-height: 1;
 }
 
-.execution-split-label {
-  white-space: nowrap;
-}
-
-/* The chevron is its own clickable zone, divided by a hairline. */
-.execution-split-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  padding: 0;
-  border: 0;
-  border-left: 1px solid var(--border-primary);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.execution-split-toggle:hover {
-  background: var(--bg-hover-alt);
-  color: var(--text-primary);
-}
-
-.execution-split-chevron {
-  font-size: 12px;
+.execution-button-chevron {
+  font-size: 11px;
   line-height: 1;
-  transition: transform 120ms ease;
+  transition: transform 110ms ease;
 }
 
-.execution-split-toggle[aria-expanded="true"] .execution-split-chevron {
+.execution-button-toggle[aria-expanded="true"] .execution-button-chevron {
   transform: rotate(180deg);
 }
 
-/* A live run: the button reads as Stop without becoming a different control. */
-.execution-split[data-mode="stop"] {
-  border-color: var(--state-error);
-}
-
-.execution-split[data-mode="stop"] .execution-split-main {
+/* A live run reads as Stop without becoming a different control. */
+.execution-button[data-mode="stop"] .execution-button-main {
   color: var(--state-error);
 }
 
-.execution-split[data-mode="stop"]:hover {
-  background: color-mix(in srgb, var(--state-error) 12%, transparent);
-}
-
-.execution-split[data-mode="stopping"] {
-  border-color: var(--state-warning);
-}
-
-.execution-split[data-mode="stopping"] .execution-split-main {
+.execution-button[data-mode="stopping"] .execution-button-main {
   color: var(--state-warning);
 }
 
-/* Narrow windows: keep the icon, drop the word. The tooltip still says Run. */
-@media (max-width: 720px) {
-  .execution-split-label {
-    display: none;
+/* Starting: the icon breathes instead of the layout moving. */
+.execution-button-busy {
+  animation: execution-button-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes execution-button-pulse {
+  0%,
+  100% {
+    opacity: 1;
   }
 
-  .execution-split-main {
-    padding: 0 10px;
+  50% {
+    opacity: 0.45;
   }
 }
 
-/*
- * The search bar owns the same corner when it is open. Rather than let the two
- * overlap, the action zone steps left of it: the search bar is transient and
- * the Run control must stay reachable while a search is on screen.
- */
-.editor:has(.editor-search-bar.search-bar-visible) .editor-actions {
-  right: 320px;
-}
+@media (prefers-reduced-motion: reduce) {
+  .execution-button-busy {
+    animation: none;
+    opacity: 0.6;
+  }
 
-.editor:has(.editor-search-bar.search-bar-visible.search-bar-expanded) .editor-actions {
-  right: 18px;
-  top: 86px;
+  .execution-button-main,
+  .execution-button-toggle,
+  .execution-button-chevron {
+    transition: none;
+  }
 }
 
 /* ---- Execution menu ----------------------------------------------------- */
@@ -202,11 +161,6 @@
 @media (prefers-reduced-motion: reduce) {
   .execution-menu {
     animation: none;
-  }
-
-  .execution-split,
-  .execution-split-chevron {
-    transition: none;
   }
 }
 

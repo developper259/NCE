@@ -1,3 +1,12 @@
+/*
+ * The tab bar is a flex row of two independent parts: the scrollable tab list
+ * and the fixed execution control. The list takes the space that is left and
+ * scrolls inside it; the control never shrinks and never overlaps a tab.
+ *
+ * `min-width: 0` on the list is what makes that work: without it a flex item
+ * refuses to go below its content width, the list would push the control off
+ * the right edge, and the tabs would end up underneath it.
+ */
 .file-manager {
 	position: absolute;
 	left: var(--sidebar-selector-width);
@@ -7,10 +16,16 @@
 	bottom: calc(2px + 90%);
 	box-sizing: border-box;
 	background-color: var(--tab-bar-background);
+	display: flex;
+	flex-direction: row;
+	align-items: stretch;
+	min-width: 0;
 }
 
 .file-manager .files-ul {
 	position: relative;
+	flex: 1 1 auto;
+	min-width: 0;
 	list-style-type: none;
 	padding: 0;
 	margin: 0;
@@ -21,7 +36,19 @@
 	overflow-y: hidden;
 	scrollbar-width: none;
 	height: 100%;
-	width: 100%;
+	width: auto;
+	box-shadow: inset 0 -1px 0 var(--border-primary);
+}
+
+/*
+ * The execution control's own zone. It is a sibling of the scrollable list, so
+ * it is never covered by a tab and never scrolls away with them.
+ */
+.file-manager .tab-strip-actions {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	padding: 0 6px;
 	box-shadow: inset 0 -1px 0 var(--border-primary);
 }
 

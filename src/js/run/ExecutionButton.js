@@ -1,16 +1,21 @@
 /**
- * Execution split button: the Run control in the top-right of the editor.
+ * Execution button: the minimal Run/Stop control at the right of the tab strip.
  *
- * One rounded control in two halves: the main half runs or stops the active
- * file, the chevron opens the action menu. They are separate buttons, so the
- * chevron never triggers a run and the main half never opens a menu.
+ * Two icons and nothing else: the main icon is Play when the active file is
+ * idle and Stop while it runs, and the chevron opens the action menu. There is
+ * no label, no permanent background and no border, so the control reads as part
+ * of the tab bar rather than a widget sitting on top of it.
  *
  * The button owns no execution logic. It asks ExecutionManager what the active
  * file is doing and RunPanel to do it, so the same engine serves the keyboard
  * shortcut, the menu and the button itself.
+ *
+ * The state it draws is per file, never a global "is something running": a run
+ * started on test.py keeps going while index.js is on screen, and the button
+ * shows Play for index.js and Stop for test.py.
  */
 
-class ExecutionSplitButton {
+class ExecutionButton {
   /** Menu actions that exist but are not implemented. */
   static DISABLED_ACTIONS = Object.freeze({
     build: {
@@ -32,33 +37,29 @@ class ExecutionSplitButton {
     this.menuOpen = false;
 
     this.element = document.createElement("div");
-    this.element.className = "execution-split";
+    this.element.className = "execution-button";
     this.element.hidden = true;
 
     this.mainButton = document.createElement("button");
     this.mainButton.type = "button";
-    this.mainButton.className = "execution-split-main";
+    this.mainButton.className = "execution-button-main";
 
     this.icon = document.createElement("i");
-    this.icon.className = "fi fi-rr-play execution-split-icon";
+    this.icon.className = "fi fi-rr-play execution-button-icon";
     this.icon.setAttribute("aria-hidden", "true");
 
-    this.label = document.createElement("span");
-    this.label.className = "execution-split-label";
-    this.label.textContent = "Run";
-
-    this.mainButton.append(this.icon, this.label);
+    this.mainButton.append(this.icon);
 
     this.toggleButton = document.createElement("button");
     this.toggleButton.type = "button";
-    this.toggleButton.className = "execution-split-toggle";
-    this.toggleButton.setAttribute("aria-label", "Execution actions");
+    this.toggleButton.className = "execution-button-toggle";
+    this.toggleButton.setAttribute("aria-label", "Execution options");
     this.toggleButton.setAttribute("aria-haspopup", "menu");
     this.toggleButton.setAttribute("aria-expanded", "false");
-    this.toggleButton.title = "More execution actions";
+    this.toggleButton.title = "Execution options";
 
     const chevron = document.createElement("i");
-    chevron.className = "fi fi-rr-angle-small-down execution-split-chevron";
+    chevron.className = "fi fi-rr-angle-small-down execution-button-chevron";
     chevron.setAttribute("aria-hidden", "true");
     this.toggleButton.appendChild(chevron);
 
@@ -105,10 +106,10 @@ class ExecutionSplitButton {
   }
 
   /**
-   * What the button should say and do right now.
+   * What the button should show and do right now.
    *
-   * `mode` is one of: run, stop, stopping, hidden. Only a file that can run,
-   * whose runtime is installed, gets a button at all.
+   * `mode` is one of: run, starting, stop, stopping, hidden. Only a file that
+   * can run, whose runtime is installed, gets a button at all.
    */
   resolveMode() {
     const file = this.file;
@@ -116,7 +117,11 @@ class ExecutionSplitButton {
 
     const manager = this.manager;
     const record = manager?.activeRecord?.();
-    if (record?.state === ExecutionManager.STATES.STOPPING) return { mode: "stopping", record };
+    const state = record?.state;
+
+    if (state === ExecutionManager.STATES.STOPPING) return { mode: "stopping", record };
+    if (state === ExecutionManager.STATES.RESOLVING || state === ExecutionManager.STATES.STARTING)
+      return { mode: "starting", record };
     if (record && manager.isActiveLive()) return { mode: "stop", record };
 
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
@@ -142,8 +147,12 @@ class ExecutionSplitButton {
 
     this.element.hidden = hidden;
     this.element.dataset.mode = mode;
-    this.mainButton.disabled = mode === "stopping";
-    this.mainButton.setAttribute("aria-disabled", String(this.mainButton.disabled));
+
+    // Starting and Stopping are transient: the click is already in flight, so a
+    // second one would either be refused or start a second process.
+    const busy = mode === "starting" || mode === "stopping";
+    this.mainButton.disabled = busy;
+    this.mainButton.setAttribute("aria-disabled", String(busy));
 
     if (hidden) {
       this.mainButton.title = reason || "This file cannot be run";
@@ -152,22 +161,29 @@ class ExecutionSplitButton {
       return;
     }
 
-    if (mode === "stop" || mode === "stopping") {
-      this.icon.className = "fi fi-rr-stop execution-split-icon";
-      this.label.textContent = mode === "stopping" ? "Stopping" : "Stop";
-      this.mainButton.title =
-        mode === "stopping" ? "Waiting for the program to exit" : "Stop the running program";
-      this.mainButton.setAttribute("aria-label", this.mainButton.title);
+    if (mode === "starting") {
+      this.icon.className = "fi fi-rr-play execution-button-icon execution-button-busy";
+      this.mainButton.title = "Starting…";
+      this.mainButton.setAttribute("aria-label", "Starting the program");
       return;
     }
 
-    this.icon.className = "fi fi-rr-play execution-split-icon";
-    this.label.textContent = "Run";
-    this.mainButton.title = `Run ${this.file?.name || "the active file"}`;
-    this.mainButton.setAttribute("aria-label", this.mainButton.title);
+    if (mode === "stop" || mode === "stopping") {
+      this.icon.className = "fi fi-rr-stop execution-button-icon";
+      this.mainButton.title = mode === "stopping" ? "Stopping…" : "Stop";
+      this.mainButton.setAttribute(
+        "aria-label",
+        mode === "stopping" ? "Waiting for the program to exit" : "Stop the running program",
+      );
+      return;
+    }
+
+    this.icon.className = "fi fi-rr-play execution-button-icon";
+    this.mainButton.title = "Run";
+    this.mainButton.setAttribute("aria-label", `Run ${this.file?.name || "the active file"}`);
   }
 
-  /** The main half: run when idle, stop when live. */
+  /** The main icon: run when idle, stop when live. */
   async onMainClick() {
     const { mode } = this.resolveMode();
     if (mode === "run") return this.runAction("run");
@@ -213,28 +229,34 @@ class ExecutionSplitButton {
    * shown so the shape of the menu is stable, not because they do anything.
    */
   buildMenuItems(mode) {
-    const live = mode === "stop" || mode === "stopping";
+    const live = mode === "stop" || mode === "stopping" || mode === "starting";
+    const busy = mode === "stopping" || mode === "starting";
     const items = [];
 
     if (live) {
       items.push(
-        { id: "stop", label: "Stop", icon: "fi-rr-stop" },
+        {
+          id: "stop",
+          label: "Stop",
+          icon: "fi-rr-stop",
+          disabled: mode === "stopping",
+          hint: mode === "stopping" ? "Wait for the program to exit first." : "Stop the program.",
+        },
         {
           id: "restart",
           label: "Restart",
           icon: "fi-rr-refresh",
-          disabled: mode === "stopping",
-          hint: mode === "stopping" ? "Wait for the program to exit first." : "Stop, then run again.",
+          disabled: busy,
+          hint: busy ? "Wait for the program to exit first." : "Stop, then run again.",
         },
         {
           id: "restart-in-terminal",
           label: "Restart in Terminal",
           icon: "fi-rr-terminal",
-          disabled: mode === "stopping",
-          hint:
-            mode === "stopping"
-              ? "Wait for the program to exit first."
-              : "Stop, then run again in the integrated terminal.",
+          disabled: busy,
+          hint: busy
+            ? "Wait for the program to exit first."
+            : "Stop, then run again in the integrated terminal.",
         },
       );
     } else {
@@ -246,19 +268,19 @@ class ExecutionSplitButton {
 
     items.push({
       id: "build",
-      label: ExecutionSplitButton.DISABLED_ACTIONS.build.label,
-      icon: ExecutionSplitButton.DISABLED_ACTIONS.build.icon,
-      badge: ExecutionSplitButton.DISABLED_ACTIONS.build.badge,
-      hint: ExecutionSplitButton.DISABLED_ACTIONS.build.hint,
+      label: ExecutionButton.DISABLED_ACTIONS.build.label,
+      icon: ExecutionButton.DISABLED_ACTIONS.build.icon,
+      badge: ExecutionButton.DISABLED_ACTIONS.build.badge,
+      hint: ExecutionButton.DISABLED_ACTIONS.build.hint,
       disabled: true,
       separatorBefore: true,
     });
     items.push({
       id: "build-and-run",
-      label: ExecutionSplitButton.DISABLED_ACTIONS.buildAndRun.label,
-      icon: ExecutionSplitButton.DISABLED_ACTIONS.buildAndRun.icon,
-      badge: ExecutionSplitButton.DISABLED_ACTIONS.buildAndRun.badge,
-      hint: ExecutionSplitButton.DISABLED_ACTIONS.buildAndRun.hint,
+      label: ExecutionButton.DISABLED_ACTIONS.buildAndRun.label,
+      icon: ExecutionButton.DISABLED_ACTIONS.buildAndRun.icon,
+      badge: ExecutionButton.DISABLED_ACTIONS.buildAndRun.badge,
+      hint: ExecutionButton.DISABLED_ACTIONS.buildAndRun.hint,
       disabled: true,
     });
 
@@ -305,20 +327,54 @@ class ExecutionSplitButton {
     if (!manager) return false;
     if (manager.isActiveLive()) return false;
 
-    if (mode === ExecutionManager.MODES.TERMINAL)
-      return this.editor.runTerminalLauncher?.launch?.({ file, args }) || false;
+    // Claim the file before the first await, so a second click cannot start a
+    // second process while this one is still being prepared.
+    manager.claim(file.path, { mode, args });
+
+    if (mode === ExecutionManager.MODES.TERMINAL) {
+      const result = await this.editor.runTerminalLauncher?.launch?.({ file, args });
+      if (!result?.success) {
+        manager.fail(file.path, {
+          code: result?.code || "LAUNCH_FAILED",
+          message: result?.reason || "The program could not be launched.",
+          title: "Cannot run this file",
+        });
+        return false;
+      }
+      // A terminal run is a shell command, not a supervised process, so the
+      // session id is the handle Stop and the exit listener work from.
+      manager.adoptRunId(file.path, result.sessionId);
+      manager.markRunning(file.path);
+      return result;
+    }
 
     // The Output panel owns the run: it asks about unsaved changes, saves, and
     // calls the main process. The button does not duplicate any of that.
     await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
     this.refresh();
-    const result = await this.panel?.run?.({ args });
+    const result = await this.panel?.run?.({ args, path: file.path });
     this.refresh();
     return result;
   }
 
   async stopRun() {
-    const result = await this.panel?.stop?.();
+    const file = this.file;
+    const record = this.manager?.activeRecord?.();
+    if (!record) return false;
+
+    // A terminal run is stopped by closing its session, not by the supervisor.
+    if (record.mode === ExecutionManager.MODES.TERMINAL) {
+      this.manager.markStopping(file?.path || record.path);
+      const terminal = this.editor.terminalPanel;
+      const closed = await terminal?.closeSession?.(record.runId);
+      if (closed === false) {
+        this.manager.markRunning(file?.path || record.path);
+        return false;
+      }
+      return true;
+    }
+
+    const result = await this.panel?.stop?.({ path: file?.path || record.path });
     this.refresh();
     return result;
   }
@@ -365,16 +421,31 @@ class ExecutionSplitButton {
       };
       const unsubscribe = manager.onChange(() => {
         const current = manager.records.get(path);
-        if (!current || ![ExecutionManager.STATES.STARTING, ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.STOPPING, ExecutionManager.STATES.RESOLVING].includes(current.state))
+        if (
+          !current ||
+          ![
+            ExecutionManager.STATES.RESOLVING,
+            ExecutionManager.STATES.STARTING,
+            ExecutionManager.STATES.RUNNING,
+            ExecutionManager.STATES.STOPPING,
+          ].includes(current.state)
+        )
           finish(true);
       });
       const timer = setTimeout(() => finish(false), timeoutMs);
     });
   }
 
-  /** Attach to the editor's action zone, once the DOM exists. */
+  /**
+   * Attach to the tab strip's action zone, once the DOM exists.
+   *
+   * The zone is a sibling of the scrollable tab list, not a child: the tabs
+   * scroll under nothing, and the control never sits on top of a tab.
+   */
   mount() {
-    const host = document.querySelector?.(".editor-actions");
+    const host =
+      document.querySelector?.(".file-manager .tab-strip-actions") ||
+      document.querySelector?.(".editor-actions");
     if (!host) return false;
     host.replaceChildren(this.element);
     this.refresh();
@@ -389,4 +460,4 @@ class ExecutionSplitButton {
   }
 }
 
-if (typeof window !== "undefined") window.ExecutionSplitButton = ExecutionSplitButton;
+if (typeof window !== "undefined") window.ExecutionButton = ExecutionButton;

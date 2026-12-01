@@ -69,6 +69,7 @@ class ExecutionManager {
     this.listeners = new Set();
 
     this.unsubscribe = null;
+    this.unsubscribeTerminal = null;
     this.subscribe();
   }
 
@@ -78,12 +79,54 @@ class ExecutionManager {
     const api = this.editor.api;
     if (typeof api?.onRunEvent !== "function") return false;
     this.unsubscribe = api.onRunEvent((event) => this.handleEvent(event));
+    this.subscribeTerminalExits();
+    return true;
+  }
+
+  /**
+   * Follow terminal exits for runs launched in the integrated terminal.
+   *
+   * A terminal run is a shell command, not a supervised process: the supervisor
+   * never sees it, so no run event ever arrives. Without this the button would
+   * stay on Stop forever after a Run in Terminal. The session id is the run id
+   * for those records, which is what makes the exit findable here.
+   */
+  subscribeTerminalExits() {
+    if (this.unsubscribeTerminal) return true;
+    const api = this.editor.api;
+    if (typeof api?.onTerminalExit !== "function") return false;
+    this.unsubscribeTerminal = api.onTerminalExit((payload) => this.handleTerminalExit(payload));
+    return true;
+  }
+
+  /** A terminal session ended: finish the run that was launched in it. */
+  handleTerminalExit(payload) {
+    const sessionId = typeof payload?.sessionId === "string" ? payload.sessionId : null;
+    if (!sessionId) return false;
+    const record = this.findByRunId(sessionId);
+    if (!record || record.mode !== EXECUTION_MODES.TERMINAL) return false;
+    if (!EXECUTION_LIVE_STATES.has(record.state)) return false;
+    record.exit = {
+      exitCode: Number.isFinite(payload?.exitCode) ? payload.exitCode : null,
+      signal: payload?.signal ? String(payload.signal) : null,
+      durationMs: 0,
+      cancelled: record.state === EXECUTION_STATES.STOPPING,
+    };
+    record.state =
+      record.state === EXECUTION_STATES.STOPPING
+        ? EXECUTION_STATES.CANCELLED
+        : record.exit.exitCode === 0
+          ? EXECUTION_STATES.SUCCESS
+          : EXECUTION_STATES.ERROR;
+    this.notify();
     return true;
   }
 
   destroy() {
     if (typeof this.unsubscribe === "function") this.unsubscribe();
+    if (typeof this.unsubscribeTerminal === "function") this.unsubscribeTerminal();
     this.unsubscribe = null;
+    this.unsubscribeTerminal = null;
     this.listeners.clear();
     this.records.clear();
   }
@@ -251,6 +294,30 @@ class ExecutionManager {
     if (typeof runId !== "string" || !runId) return false;
     const record = this.record(path);
     record.runId = runId;
+    this.notify();
+    return true;
+  }
+
+  /**
+   * The process is really up.
+   *
+   * A panel run learns this from the supervisor's `running` event; a terminal
+   * run has no such event, so the launcher says so once the command is written.
+   */
+  markRunning(path) {
+    const record = this.record(path);
+    if (!EXECUTION_LIVE_STATES.has(record.state)) return false;
+    record.state = EXECUTION_STATES.RUNNING;
+    record.error = null;
+    this.notify();
+    return true;
+  }
+
+  /** The user asked to stop; the process has not exited yet. */
+  markStopping(path) {
+    const record = this.record(path);
+    if (!EXECUTION_LIVE_STATES.has(record.state)) return false;
+    record.state = EXECUTION_STATES.STOPPING;
     this.notify();
     return true;
   }
