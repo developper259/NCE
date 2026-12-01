@@ -101,7 +101,7 @@ function extractTarGz(archive, wanted, output) {
   });
 }
 
-function extractZipEntry(archive, wanted, output) {
+function extractZipEntry(archive, wanted, output, expectedSize) {
   return new Promise((resolve, reject) => {
     yauzl.open(archive, { lazyEntries: true }, (error, zipFile) => {
       if (error) return reject(error);
@@ -121,7 +121,17 @@ function extractZipEntry(archive, wanted, output) {
           const chunks = [];
           stream.on("data", (chunk) => chunks.push(chunk));
           stream.on("end", () => {
-            fs.writeFileSync(output, Buffer.concat(chunks));
+            const buffer = Buffer.concat(chunks);
+            if (expectedSize && buffer.length !== expectedSize) {
+              zipFile.close();
+              reject(
+                new Error(
+                  `Entry ${wanted} in ${archive} is ${buffer.length} bytes, expected ${expectedSize}.`,
+                ),
+              );
+              return;
+            }
+            fs.writeFileSync(output, buffer);
             zipFile.close();
             resolve();
           });
@@ -134,6 +144,16 @@ function extractZipEntry(archive, wanted, output) {
       zipFile.on("error", reject);
     });
   });
+}
+
+function isStagedRuntimeCurrent(output, distribution) {
+  const expected = distribution.executableSize;
+  if (!expected) return false;
+  try {
+    return fs.statSync(output).size === expected;
+  } catch {
+    return false;
+  }
 }
 
 async function main() {
@@ -156,19 +176,46 @@ async function main() {
   const executableName = path.basename(distribution.executable);
   const output = path.join(targetRoot, executableName);
 
-  if (distribution.format === "tar.gz") {
-    await extractTarGz(archive, distribution.executable, output);
+  // A previous build already staged this runtime and it still matches the
+  // pinned checksum, so there is nothing to do. Rewriting the binary in place
+  // is what fails with EBUSY when a running NCE (or a scanner) holds node.exe
+  // open for a moment; the staged copy is already the verified one.
+  if (isStagedRuntimeCurrent(output, distribution)) {
+    console.log(`[internal-node] already staged ${output}`);
   } else {
-    await extractZipEntry(archive, distribution.executable, output);
+    // Extract beside the target and rename into place: a rename is atomic, so
+    // an interrupted or locked build can never leave a half-written node.exe
+    // behind for the next run to trust.
+    const staging = `${output}.${process.pid}.tmp`;
+    try {
+      if (distribution.format === "tar.gz") {
+        await extractTarGz(archive, distribution.executable, staging);
+      } else {
+        await extractZipEntry(
+          archive,
+          distribution.executable,
+          staging,
+          distribution.executableSize,
+        );
+      }
+      if (platform !== "win32") fs.chmodSync(staging, 0o755);
+      fs.renameSync(staging, output);
+    } finally {
+      fs.rmSync(staging, { force: true });
+    }
   }
-
-  if (platform !== "win32") fs.chmodSync(output, 0o755);
 
   const license = await fetch(config.LICENSE_URL);
   if (!license.ok) throw new Error(`License download failed: HTTP ${license.status}`);
   fs.writeFileSync(path.join(targetRoot, "LICENSE"), Buffer.from(await license.arrayBuffer()));
 
-  console.log(`[internal-node] staged ${output} (${fs.statSync(output).size} bytes)`);
+  const size = fs.statSync(output).size;
+  if (distribution.executableSize && size !== distribution.executableSize) {
+    throw new Error(
+      `Staged ${output} is ${size} bytes, expected ${distribution.executableSize}.`,
+    );
+  }
+  console.log(`[internal-node] staged ${output} (${size} bytes)`);
 }
 
 main().catch((error) => {

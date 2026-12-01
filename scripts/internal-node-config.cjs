@@ -9,6 +9,9 @@
  *
  * Checksums come from https://nodejs.org/dist/v24.22.3/SHASUMS256.txt.
  * Sizes are the HTTP Content-Length of the official archives.
+ * executableSize is the uncompressed size of the entry the build stages. It is
+ * only recorded where it has been measured; without it a build simply
+ * re-extracts the runtime instead of reusing the staged copy.
  */
 const VERSION = "24.22.3";
 const BASE_URL = `https://nodejs.org/dist/v${VERSION}`;
@@ -48,6 +51,7 @@ const DISTRIBUTIONS = {
     size: 37762649,
     format: "zip",
     executable: "node.exe",
+    executableSize: 93944648,
   },
 };
 
