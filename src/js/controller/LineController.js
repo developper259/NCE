@@ -1185,6 +1185,13 @@ class LineController {
     const children = this.editor.output.children;
     const rowCount = renderWindow.count;
     const newlyVisibleDocumentIndexes = [];
+    const collectBlankRow = (displayRow) => {
+      if (!Number.isInteger(displayRow?.documentIndex)) return;
+      const lineNode = this.lines[displayRow.documentIndex];
+      if (lineNode && lineNode.getTokens() === null &&
+          lineNode.getText().trim() !== "")
+        newlyVisibleDocumentIndexes.push(displayRow.documentIndex);
+    };
     // A changed line count or a DOM/window row-count desync (e.g. an emptied
     // output) cannot be repaired by rotating existing rows; rebuild instead.
     const fullInit = staleWindow ||
@@ -1236,12 +1243,25 @@ class LineController {
         rowFast?.setTop(this.getLineTop(screenIndex));
         rowFast?.setDataset("displayLine", displayIndex);
 
-        if (Number.isInteger(displayRow?.documentIndex)) {
-          const lineNode = this.lines[displayRow.documentIndex];
-          if (lineNode && lineNode.getTokens() === null &&
-              lineNode.getText().trim() !== "")
-            newlyVisibleDocumentIndexes.push(displayRow.documentIndex);
-        }
+        collectBlankRow(displayRow);
+      }
+    } else {
+      // The render window can already cover the rows the viewport is scrolling
+      // into: they were rendered as overscan while the viewport sat lower, so
+      // the DOM rows are correct and the branch above never runs. Those rows
+      // still never received tokens, and a restored scroll position leaves them
+      // blank until something else asks for the range. Report whatever the
+      // viewport now covers, not only the rows that were just rebuilt.
+      const visibleEnd = Math.min(
+        this.getDisplayLineCount(),
+        Math.max(0, Math.floor(this.startIndex)) + this.getScrollViewportLines(),
+      );
+      for (
+        let displayIndex = Math.max(0, Math.floor(this.startIndex));
+        displayIndex < visibleEnd;
+        displayIndex++
+      ) {
+        collectBlankRow(this.getDisplayRow(displayIndex));
       }
     }
 

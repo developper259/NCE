@@ -352,6 +352,26 @@ test("scrolling inside the render buffer reuses every row without rebuilding", (
   assert.deepEqual(scrolledHighlightIndexes, []);
 });
 
+test("scrolling up inside the render window asks for the blank buffer rows", () => {
+  const { controller, file, lines, scrolledHighlightIndexes } = makeController(40, 4, 8);
+  // Launch restored the viewport to row 4. The window is rendered from row 0,
+  // but only the visible range was served, so rows 0..3 are rendered blank.
+  for (let index = 0; index < 4; index += 1) lines[index].clearTokens();
+  file.startIndex = 4;
+  controller.refreshForVerticalScroll(4);
+  scrolledHighlightIndexes.length = 0;
+
+  file.startIndex = 0;
+  controller.refreshForVerticalScroll(4);
+
+  assert.equal(controller.renderStartIndex, 0, "the render window did not move");
+  assert.deepEqual(
+    scrolledHighlightIndexes.flat().sort((a, b) => a - b),
+    [0, 1, 2, 3],
+    "the rows entering the viewport are requested even though their DOM rows were reused",
+  );
+});
+
 test("crossing the render window boundary rebuilds only the entering rows", () => {
   const { controller, file, output } = makeController(40, 4, 8);
   const originalRows = output.children.slice();
