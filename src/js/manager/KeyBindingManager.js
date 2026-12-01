@@ -2,8 +2,6 @@ class KeyBindingManager {
   constructor(e) {
     this.editor = e;
     this.isComposing = false;
-    // A dead key pressed but not yet followed by a letter (^ then u -> û).
-    this.pendingDeadKey = null;
     this.terminalTabActions = new Set([
       "new_file",
       "new_terminal",
@@ -49,6 +47,15 @@ class KeyBindingManager {
     return false;
   }
 
+  /**
+   * The editor's own input surface, as opposed to a real control elsewhere in
+   * the UI (search box, dialog field). It stands in for the editor, so editor
+   * commands must still reach the editor while it has focus.
+   */
+  isEditorInputTarget(target) {
+    return Boolean(target?.closest?.(".native-text-input"));
+  }
+
   isAgentMessageTarget(target) {
     return (
       target instanceof Element &&
@@ -90,22 +97,7 @@ class KeyBindingManager {
     }
   }
 
-  bindEditor(key, e, altGraphCharacter = false) {
-    // AltGr produces real text (e.g. # on AZERTY) reported as Ctrl+Alt. Write
-    // it directly instead of treating it as a shortcut or dropping it.
-    if (altGraphCharacter) {
-      if (this.editor.tabManager.activeFile) {
-        const handled = this.editor.smartTypingController?.handleCharacter?.(
-          e.key,
-          e,
-        );
-        if (!handled) this.editor.writerController?.write(e.key);
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-
+  bindEditor(key, e) {
     // Special handling for space character - treat as normal character even if it's a keybinding
     if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (this.editor.tabManager.activeFile) {
@@ -128,39 +120,17 @@ class KeyBindingManager {
       CONFIG_KEYBINDING_CONTAINSKEY(e.key)
     ) {
       this.editor.keyBinding.exec(CONFIG_KEYBINDING_GET_KEY(e.key), e);
-    } else if (
-      e.altKey &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      this.isMacOS() &&
-      this.isPrintableKey(e.key)
-    ) {
-      // On macOS, Option produces real characters (@, £, #, \, €, |, { …) and
-      // reports the produced character in event.key. When no shortcut matched
-      // above, that character is text and must reach the editor.
-      if (this.editor.tabManager.activeFile) {
-        const handled = this.editor.smartTypingController?.handleCharacter?.(
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (
+        this.editor.tabManager.activeFile &&
+        (e.key.length == 1 || e.key === " ")
+      ) {
+        const handled = this.editor.smartTypingController?.handleCharacter(
           e.key,
           e,
         );
-        if (!handled) this.editor.writerController?.write(e.key);
-      }
-    } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-      // International layouts report dead keys as event.key "Dead"; the
-      // resolved key is the character the keystroke represents (e.g. ` from
-      // Backquote). A true composing key (keyCode 229) never reaches here.
-      const character =
-        e.key === "Dead" && this.isPrintableKey(key) ? key : e.key;
-      if (
-        this.editor.tabManager.activeFile &&
-        (this.isPrintableKey(character) || character === " ")
-      ) {
-        const handled = this.editor.smartTypingController?.handleCharacter(
-          character,
-          e,
-        );
         if (!handled) {
-          this.editor.writerController.write(character);
+          this.editor.writerController.write(e.key);
         }
       }
     }
@@ -202,26 +172,6 @@ class KeyBindingManager {
 
   isPrintableKey(key) {
     return typeof key === "string" && Array.from(key).length === 1;
-  }
-
-  isMacOS() {
-    const platform =
-      this.editor?.api?.platform ??
-      (typeof window !== "undefined" ? window?.api?.platform : undefined);
-    return platform === "darwin";
-  }
-
-  isAltGraphCharacter(e) {
-    // On AZERTY and other European layouts, #, {, }, ~, [, ], |, \ and @ are
-    // produced with AltGr, which browsers report as Ctrl+Alt. Those keystrokes
-    // are text, not shortcuts, and must reach the editor like any other key.
-    if (!this.isPrintableKey(e?.key) || e.metaKey) return false;
-    if (e.getModifierState?.("AltGraph")) return true;
-
-    // Some platforms do not report AltGraph at all, so Ctrl+Alt is the only
-    // signal left. Restrict that fallback to characters AltGr can actually
-    // produce, otherwise every Ctrl+Alt shortcut would stop working.
-    return Boolean(e.ctrlKey && e.altKey && !/^[a-zA-Z0-9]$/.test(e.key));
   }
 
   isFunctionShortcut(shortcutKey) {
@@ -377,11 +327,6 @@ class KeyBindingManager {
 
   onKey(e) {
     if (this.isComposing || e.isComposing || e.keyCode === 229) return;
-
-    // The editor has no editable element, so the browser never composes dead
-    // keys: ^ then u arrives as two keydowns. Compose the pair here instead.
-    if (this.handleDeadKey(e)) return;
-
     const eventKey = CONFIG_KEYBINDING_EVENT_KEY(e);
     if (!eventKey) return;
 
@@ -390,15 +335,10 @@ class KeyBindingManager {
 
     if (!document.hasFocus()) return;
 
-    const altGraphCharacter = this.isAltGraphCharacter(e);
-    const shortcutKey = altGraphCharacter
-      ? eventKey
-      : this.getShortcutKey(eventKey, e);
-    const binding = altGraphCharacter
-      ? null
-      : CONFIG_KEYBINDING_CONTAINSKEY(shortcutKey)
-        ? CONFIG_KEYBINDING_GET_KEY(shortcutKey)
-        : null;
+    const shortcutKey = this.getShortcutKey(eventKey, e);
+    const binding = CONFIG_KEYBINDING_CONTAINSKEY(shortcutKey)
+      ? CONFIG_KEYBINDING_GET_KEY(shortcutKey)
+      : null;
 
     const terminalContext = this.isTerminalContext(e.target);
     if (
@@ -484,66 +424,30 @@ class KeyBindingManager {
     ) return;
 
     if (this.isNativeInputTarget(e.target) && eventKey !== "Escape") {
-      this.bindNativeInput(shortcutKey, e);
+      if (this.bindNativeInput(shortcutKey, e)) return;
+
+      // The editor's own input surface stands in for the editor. A configured
+      // editor command that a plain textarea cannot perform (delete_line,
+      // multi-cursor, newline, indentation, line navigation) still belongs to
+      // the editor. Plain printable keys are excluded here, so text is never
+      // inserted twice: the browser keeps owning character production.
+      const isEditorCommand =
+        binding?.in_editor === true &&
+        (e.ctrlKey ||
+          e.metaKey ||
+          e.altKey ||
+          !this.isPrintableKey(e.key));
+      if (!isEditorCommand || !this.isEditorInputTarget(e.target)) return;
+
+      if (this.editor.selected) this.bindEditor(shortcutKey, e);
       return;
     }
 
     if (this.editor.selected) {
-      this.bindEditor(shortcutKey, e, altGraphCharacter);
+      this.bindEditor(shortcutKey, e);
     } else {
       this.bind(shortcutKey, e);
     }
-  }
-
-  /**
-   * Compose a dead key with the letter that follows it.
-   *
-   * Returns true when the keystroke was consumed here. A dead key on its own
-   * writes nothing yet: it waits for the next printable key. If that key takes
-   * the accent (u + U+0302 -> û) the composed character is written; otherwise
-   * the spacing accent and the key are written separately, which is what a
-   * real keyboard produces for an accent that cannot apply.
-   */
-  handleDeadKey(e) {
-    const dead = CONFIG_KEYBINDING_DEAD_KEY_MARK?.(e) || null;
-
-    if (dead) {
-      this.pendingDeadKey = dead;
-      e.preventDefault();
-      e.stopPropagation();
-      return true;
-    }
-
-    const pending = this.pendingDeadKey;
-    if (!pending) return false;
-
-    // Any shortcut, modifier or non-text key cancels the pending accent.
-    const isText =
-      this.isPrintableKey(e.key) &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      !e.altKey;
-    if (!isText) {
-      this.pendingDeadKey = null;
-      return false;
-    }
-
-    this.pendingDeadKey = null;
-    const composed = `${e.key}${pending.mark}`.normalize("NFC");
-    const text =
-      Array.from(composed).length === 1 ? composed : `${pending.spacing}${e.key}`;
-
-    if (this.editor.tabManager.activeFile) {
-      const handled = this.editor.smartTypingController?.handleCharacter?.(
-        text,
-        e,
-      );
-      if (!handled) this.editor.writerController?.write(text);
-    }
-
-    e.preventDefault();
-    e.stopPropagation();
-    return true;
   }
 
   onCompositionStart() {

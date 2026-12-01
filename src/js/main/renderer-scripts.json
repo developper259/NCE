@@ -20,6 +20,7 @@
   "js/controller/MultiCursorController.js",
   "js/controller/SearchController.js",
   "js/controller/SmartTypingController.js",
+  "js/controller/NativeTextInput.js",
   "js/manager/TabManager.js",
   "js/controller/HistoryController.js",
   "js/types/QuickPanel.js",

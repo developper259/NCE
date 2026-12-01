@@ -50,38 +50,18 @@ function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
         if (options.clipboardFailure) throw new Error("denied");
         return " world";
       } } },
-      window: { api: { readClipboardText: options.readClipboardText, platform: options.platform || "darwin" } },
+      window: { api: { readClipboardText: options.readClipboardText } },
       Event: class {},
-      CONFIG_KEYBINDING_EVENT_KEY: loadGlobal(
-        "src/config/Application.js",
-        "CONFIG_KEYBINDING_EVENT_KEY",
-        { window: { api: { platform: "darwin" } } },
-      ),
-      CONFIG_KEYBINDING_DEAD_KEY_MARK: loadGlobal(
-        "src/config/Application.js",
-        "CONFIG_KEYBINDING_DEAD_KEY_MARK",
-        { window: { api: { platform: "darwin" } } },
-      ),
-      CONFIG_KEYBINDING_CONTAINSKEY: (key) => {
-        const normalize = (value) =>
-          String(value || "")
-            .split("+")
-            .map((part) => part.trim().toLowerCase())
-            .sort()
-            .join("+");
-        return normalize(key) === normalize(mappedShortcut);
-      },
+      CONFIG_KEYBINDING_EVENT_KEY: (event) => event.key,
+      CONFIG_KEYBINDING_CONTAINSKEY: (key) => key === mappedShortcut,
       CONFIG_KEYBINDING_GET_KEY: () => binding,
       CONFIG_KEYBINDING_GET_ACTION: (action) => ({ action }),
     },
   );
   const editor = {
     selected: false,
-    tabManager: { activeFile: options.activeFile || null, tabs: options.tabs },
+    tabManager: { activeFile: null, tabs: options.tabs },
     terminalPanel: options.terminalPanel || null,
-    api: { platform: options.platform || "darwin" },
-    writerController: options.writerController || null,
-    smartTypingController: options.smartTypingController || null,
     keyBinding: { exec(item) { calls.push(item.action); } },
   };
   return { manager: new KeyBindingManager(editor), calls };
@@ -365,10 +345,13 @@ test("IME composition and AltGraph text are never dispatched as shortcuts", () =
   assert.equal(altGraphEvent.defaultPrevented, false);
 });
 
-test("AltGraph characters such as # reach the editor instead of being dropped", () => {
+test("AltGraph characters are left to the browser instead of being typed twice", () => {
+  // AltGr text now reaches the document through the native input surface, so
+  // the shortcut manager must neither run a binding nor write the character
+  // itself. Writing here as well would insert it twice.
   for (const layout of [
     { name: "AZERTY", key: "#", getModifierState: (m) => m === "AltGraph" },
-    { name: "AltGr fallback", key: "#", getModifierState: () => false },
+    { name: "no AltGraph reported", key: "#", getModifierState: () => false },
   ]) {
     const written = [];
     const { manager, calls } = fixture(
@@ -380,7 +363,7 @@ test("AltGraph characters such as # reach the editor instead of being dropped", 
       "Ctrl+Alt+3",
     );
     manager.editor.selected = true;
-    const event = keyboardEvent(new HTMLElement(), {
+    const event = keyboardEvent(new HTMLTextAreaElement(), {
       key: layout.key,
       metaKey: false,
       ctrlKey: true,
@@ -390,14 +373,16 @@ test("AltGraph characters such as # reach the editor instead of being dropped", 
 
     manager.onKey(event);
 
-    assert.deepEqual(written, ["#"], `${layout.name}: # must be typed`);
+    assert.deepEqual(written, [], `${layout.name}: the browser owns the character`);
     assert.deepEqual(calls, [], `${layout.name}: # must not run a shortcut`);
+    assert.equal(event.defaultPrevented, false, `${layout.name}: # must stay native`);
   }
 });
 
-test("macOS Option characters reach the editor instead of being dropped", () => {
-  // On macOS, Option produces real characters and reports the produced
-  // character in event.key. With no matching shortcut they must be typed.
+test("macOS Option characters are left to the browser instead of being dropped", () => {
+  // Option produces real characters and reports them in event.key. With no
+  // matching shortcut they are text, and the native input surface inserts
+  // them. The manager must not swallow the keystroke.
   for (const character of ["@", "£", "#", "\\", "€", "|", "{", "¬"]) {
     const written = [];
     const { manager, calls } = fixture(
@@ -409,7 +394,7 @@ test("macOS Option characters reach the editor instead of being dropped", () => 
       "Alt+Unused",
     );
     manager.editor.selected = true;
-    const event = keyboardEvent(new HTMLElement(), {
+    const event = keyboardEvent(new HTMLTextAreaElement(), {
       key: character,
       altKey: true,
       metaKey: false,
@@ -418,57 +403,21 @@ test("macOS Option characters reach the editor instead of being dropped", () => 
 
     manager.onKey(event);
 
-    assert.deepEqual(
-      written,
-      [character],
-      `${JSON.stringify(character)} must be typed on macOS`,
-    );
+    assert.deepEqual(written, [], `${JSON.stringify(character)} is left to the browser`);
     assert.deepEqual(calls, [], "no shortcut should run");
+    assert.equal(
+      event.defaultPrevented,
+      false,
+      `${JSON.stringify(character)} must stay native`,
+    );
   }
 });
 
-test("dead grave reaches the editor as a backtick", () => {
-  const written = [];
-  const { manager, calls } = fixture(
-    { action: "unused", in_editor: true },
-    {
-      activeFile: {},
-      writerController: { write: (text) => written.push(text) },
-    },
-    "Alt+Unused",
-  );
-  manager.editor.selected = true;
-  manager.onKey(
-    keyboardEvent(new HTMLElement(), {
-      key: "Dead",
-      code: "Backquote",
-      altKey: false,
-      metaKey: false,
-      ctrlKey: false,
-    }),
-  );
-  // A dead key waits for the next letter; a non-combining key then produces
-  // the spacing accent, which is what the keyboard would show.
-  manager.onKey(
-    keyboardEvent(new HTMLElement(), { key: "q", metaKey: false }),
-  );
-
-  assert.deepEqual(written, ["`q"]);
-  assert.deepEqual(calls, []);
-});
-
-test("dead keys compose with the following letter", () => {
-  const cases = [
-    { dead: { key: "Dead", code: "BracketLeft" }, letter: "u", expected: "û" },
-    { dead: { key: "Dead", code: "BracketLeft", shiftKey: true }, letter: "u", expected: "ü" },
-    { dead: { key: "Dead", code: "Backquote", shiftKey: true }, letter: "n", expected: "ñ" },
-    { dead: { key: "Dead", code: "Backquote" }, letter: "a", expected: "à" },
-    { dead: { key: "Dead", code: "Quote" }, letter: "e", expected: "é" },
-    // An accent that cannot combine is written as a spacing accent.
-    { dead: { key: "Dead", code: "BracketLeft" }, letter: "q", expected: "^q" },
-  ];
-
-  for (const { dead, letter, expected } of cases) {
+test("a dead key is never treated as a shortcut key", () => {
+  // event.key is "Dead" for every dead key on every layout. It carries no
+  // character, so it cannot resolve to a binding and must not be cancelled:
+  // the browser is waiting for the composition key.
+  for (const code of ["BracketLeft", "Backquote", "Quote", "Digit9"]) {
     const written = [];
     const { manager, calls } = fixture(
       { action: "unused", in_editor: true },
@@ -479,131 +428,43 @@ test("dead keys compose with the following letter", () => {
       "Alt+Unused",
     );
     manager.editor.selected = true;
-    manager.onKey(
-      keyboardEvent(new HTMLElement(), { ...dead, metaKey: false }),
-    );
-    assert.deepEqual(written, [], "a dead key writes nothing on its own");
-    manager.onKey(
-      keyboardEvent(new HTMLElement(), { key: letter, metaKey: false }),
-    );
-
-    assert.deepEqual(written, [expected], `${letter} must compose`);
-    assert.deepEqual(calls, []);
-  }
-});
-
-test("a shortcut cancels a pending dead key", () => {
-  const written = [];
-  const { manager } = fixture(
-    { action: "open_file", in_editor: true },
-    { activeFile: {}, writerController: { write: (text) => written.push(text) } },
-    "Ctrl+O",
-  );
-  manager.editor.selected = true;
-  manager.onKey(
-    keyboardEvent(new HTMLElement(), { key: "Dead", code: "BracketLeft", metaKey: false }),
-  );
-  manager.onKey(
-    keyboardEvent(new HTMLElement(), { key: "o", ctrlKey: true, metaKey: false }),
-  );
-  manager.onKey(
-    keyboardEvent(new HTMLElement(), { key: "u", metaKey: false }),
-  );
-  assert.deepEqual(written, ["u"], "the cancelled accent must not be written");
-});
-
-test("macOS Option characters are not typed on other platforms", () => {
-  const written = [];
-  const { manager, calls } = fixture(
-    { action: "unused", in_editor: true },
-    {
-      activeFile: {},
-      platform: "linux",
-      writerController: { write: (text) => written.push(text) },
-    },
-    "Alt+Unused",
-  );
-  manager.editor.selected = true;
-  manager.onKey(
-    keyboardEvent(new HTMLElement(), {
-      key: "€",
-      altKey: true,
+    const event = keyboardEvent(new HTMLTextAreaElement(), {
+      key: "Dead",
+      code,
       metaKey: false,
-    }),
-  );
-  assert.deepEqual(written, []);
-  assert.deepEqual(calls, []);
+      altKey: false,
+      ctrlKey: false,
+    });
+
+    manager.onKey(event);
+
+    assert.deepEqual(written, [], `${code}: a dead key writes nothing on its own`);
+    assert.deepEqual(calls, [], `${code}: a dead key runs no shortcut`);
+    assert.equal(event.defaultPrevented, false, `${code}: the browser keeps composing`);
+  }
 });
 
 test("Ctrl+Alt letter shortcuts still dispatch when AltGraph is not reported", () => {
   const written = [];
   const { manager, calls } = fixture(
-    { action: "open_command", in_editor: true },
-    {
-      activeFile: {},
-      writerController: { write: (text) => written.push(text) },
-    },
-    "Ctrl+Alt+P",
+    { action: "open_file", in_editor: true },
+    { activeFile: {}, writerController: { write: (text) => written.push(text) } },
+    "Ctrl+Alt+o",
   );
   manager.editor.selected = true;
-  const event = keyboardEvent(new HTMLElement(), {
-    key: "P",
+  const event = keyboardEvent(new HTMLTextAreaElement(), {
+    key: "o",
+    metaKey: false,
     ctrlKey: true,
     altKey: true,
-    metaKey: false,
     getModifierState: () => false,
   });
 
   manager.onKey(event);
 
-  assert.deepEqual(calls, ["open_command"]);
-  assert.deepEqual(written, [], "a real shortcut must not be typed as text");
-});
-
-test("macOS Option+Shift shortcuts dispatch from the physical key", () => {
-  const written = [];
-  const { manager, calls } = fixture(
-    { action: "lsp_format_document", in_editor: true },
-    {
-      activeFile: {},
-      writerController: { write: (text) => written.push(text) },
-    },
-    "Alt+Shift+F",
-  );
-  manager.editor.selected = true;
-  // macOS reports the produced character, not the physical key.
-  const event = keyboardEvent(new HTMLElement(), {
-    key: "ƒ",
-    code: "KeyF",
-    altKey: true,
-    shiftKey: true,
-    metaKey: false,
-  });
-
-  manager.onKey(event);
-
-  assert.deepEqual(calls, ["lsp_format_document"]);
-  assert.deepEqual(written, [], "the shortcut must not be typed as text");
-});
-
-test("macOS Option+Shift+ArrowUp dispatches from the physical key", () => {
-  const { manager, calls } = fixture(
-    { action: "add_cursor_above", in_editor: true },
-    { activeFile: {} },
-    "Alt+Shift+ArrowUp",
-  );
-  manager.editor.selected = true;
-  const event = keyboardEvent(new HTMLElement(), {
-    key: "",
-    code: "ArrowUp",
-    altKey: true,
-    shiftKey: true,
-    metaKey: false,
-  });
-
-  manager.onKey(event);
-
-  assert.deepEqual(calls, ["add_cursor_above"]);
+  assert.deepEqual(calls, ["open_file"], "a real Ctrl+Alt shortcut still runs");
+  assert.deepEqual(written, []);
+  assert.equal(event.defaultPrevented, true);
 });
 
 test("Meta+V pastes into the focused native input through KeyBindingManager", async () => {
@@ -940,4 +801,71 @@ test("native menu tab actions fall back to the editor outside the terminal", () 
   assert.equal(manager.executeAction("close_file"), true);
   assert.deepEqual(terminalCalls, []);
   assert.deepEqual(calls, ["close_file"]);
+});
+
+test("editor commands still reach the editor from its own input surface", () => {
+  // The editor focuses a hidden textarea so the browser can compose text. That
+  // textarea is a native input target, so without an explicit path every
+  // editor command would be dropped: delete_line, multi-cursor, newline,
+  // indentation and line navigation would all stop working while typing.
+  const editorCommands = [
+    { key: "d", ctrlKey: true, shortcut: "Ctrl+d", action: "delete_line" },
+    { key: "Enter", shortcut: "Enter", action: "newline" },
+    { key: "Tab", shortcut: "Tab", action: "indent_right" },
+    { key: "Home", shortcut: "Home", action: "move_to_line_start" },
+    { key: "End", shortcut: "End", action: "move_to_line_end" },
+    { key: "ArrowUp", altKey: true, shortcut: "Alt+ArrowUp", action: "add_cursor_above" },
+  ];
+
+  for (const { shortcut, action, ...modifiers } of editorCommands) {
+    const written = [];
+    const { manager, calls } = fixture(
+      { action, in_editor: true },
+      {
+        activeFile: {},
+        writerController: { write: (text) => written.push(text) },
+      },
+      shortcut,
+    );
+    manager.editor.selected = true;
+    const target = new HTMLTextAreaElement();
+    target.closest = (selector) =>
+      selector === ".native-text-input" ? target : null;
+    // keyboardEvent defaults to Meta; these cases use Ctrl or no modifier.
+    const event = keyboardEvent(target, { metaKey: false, ...modifiers });
+
+    manager.onKey(event);
+
+    assert.deepEqual(calls, [action], `${shortcut} must run ${action}`);
+    assert.deepEqual(written, [], `${shortcut} must not insert text`);
+    assert.equal(event.defaultPrevented, true, `${shortcut} is a command`);
+  }
+});
+
+test("plain typing on the editor input surface is never intercepted", () => {
+  // The counterpart of the test above: a printable key with no modifier is
+  // text, and the browser must produce it. Intercepting it here would either
+  // drop the character or insert it twice.
+  for (const key of ["a", "e", "#", "^", "~", "`", " ", "€", "|"]) {
+    const written = [];
+    const { manager, calls } = fixture(
+      { action: "unused", in_editor: true },
+      {
+        activeFile: {},
+        writerController: { write: (text) => written.push(text) },
+      },
+      key,
+    );
+    manager.editor.selected = true;
+    const target = new HTMLTextAreaElement();
+    target.closest = (selector) =>
+      selector === ".native-text-input" ? target : null;
+    const event = keyboardEvent(target, { key, keyCode: 0, metaKey: false });
+
+    manager.onKey(event);
+
+    assert.deepEqual(written, [], `${JSON.stringify(key)} belongs to the browser`);
+    assert.deepEqual(calls, [], `${JSON.stringify(key)} runs no command`);
+    assert.equal(event.defaultPrevented, false);
+  }
 });

@@ -56,6 +56,7 @@ test("index references resolve in development and packaged layouts", async () =>
   const markdownBundle = await buildRendererScript("markdown");
   assert.ok(rendererScripts.length > 0);
   assert.match(rendererBundle, /class Editor\s*\{/);
+  assert.match(rendererBundle, /class NativeTextInput\s*\{/);
   assert.doesNotMatch(rendererBundle, /class Agent\s*\{|class AgentSidebar\s*\{|class MarkdownRenderer\s*\{/);
   assert.match(agentBundle, /class Agent\s*\{/);
   assert.match(agentBundle, /class AgentSidebar\s+extends Sidebar/);

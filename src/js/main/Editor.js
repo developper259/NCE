@@ -166,6 +166,7 @@ class Editor {
     this.highlightController = new HighlightController(this);
     this.searchController = new SearchController(this);
     this.smartTypingController = new SmartTypingController(this);
+    this.nativeTextInput = new NativeTextInput(this);
 
     this.events = new Events(this);
     this.events.init();
@@ -192,6 +193,7 @@ class Editor {
     this.writerController.insertMode = true;
 
     this.domManager.init();
+    this.nativeTextInput.mount();
     this.tabManager.initScroller();
     if (this.lineController) {
       this.lineController.syncDimensions();
@@ -607,11 +609,8 @@ class Editor {
   }
 
   focusOutput() {
-    this.output.focus({
-      preventScroll: true,
-    });
-
     this.setSelected(true);
+    this.nativeTextInput?.focus();
     this.cursorController.enable();
   }
 
@@ -639,8 +638,13 @@ class Editor {
     if (this.selected == selected) return;
 
     this.selected = selected;
-    if (selected) this.events.callEvent(Events.CURSOR_ENABLED);
-    else this.events.callEvent(Events.CURSOR_DISABLED);
+    if (selected) {
+      this.nativeTextInput?.focus();
+      this.events.callEvent(Events.CURSOR_ENABLED);
+    } else {
+      this.nativeTextInput?.blur();
+      this.events.callEvent(Events.CURSOR_DISABLED);
+    }
   }
 
   updateBaseX(forcedWidth) {

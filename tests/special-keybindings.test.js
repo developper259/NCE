@@ -4,33 +4,35 @@ const assert = require("node:assert/strict");
 const { loadGlobal } = require("./helpers/runtime");
 const { loadMain } = require("./helpers/main-runtime");
 
-test("French dead-key events resolve to bindable circumflex and diaeresis keys", () => {
+test("dead keys are not treated as shortcut keys", () => {
   const resolveKey = loadGlobal(
     "src/config/Application.js",
     "CONFIG_KEYBINDING_EVENT_KEY",
   );
 
+  // A dead key must be left to the browser, which composes it through the
+  // hidden textarea. No character is reconstructed from event.code here.
   assert.equal(
     resolveKey({ key: "Dead", code: "BracketLeft", shiftKey: false }),
-    "^",
+    "",
   );
   assert.equal(
     resolveKey({ key: "Dead", code: "BracketLeft", shiftKey: true }),
-    "¨",
+    "",
   );
   assert.equal(resolveKey({ key: "^", code: "BracketLeft" }), "^");
   assert.equal(resolveKey({ key: "Dead", code: "Quote" }), "");
 });
 
-test("dead grave resolves to backtick on international layouts", () => {
+test("dead grave is not resolved to a shortcut key", () => {
   const resolveKey = loadGlobal(
     "src/config/Application.js",
     "CONFIG_KEYBINDING_EVENT_KEY",
   );
 
-  // On macOS international layouts the grave accent is a dead key. The
-  // keystroke must resolve to ` instead of being dropped as an empty key.
-  assert.equal(resolveKey({ key: "Dead", code: "Backquote" }), "`");
+  // On international layouts the grave accent is a dead key. It must not be
+  // turned into a backtick character: the browser composes it natively.
+  assert.equal(resolveKey({ key: "Dead", code: "Backquote" }), "");
   assert.equal(resolveKey({ key: "`", code: "Backquote" }), "`");
 });
 
@@ -70,7 +72,7 @@ test("macOS Option shortcuts resolve to the physical key, not the produced chara
   assert.equal(resolveKey({ key: "F", code: "KeyF" }), "F");
   assert.equal(
     resolveKey({ key: "Dead", code: "BracketLeft", shiftKey: true }),
-    "¨",
+    "",
   );
 });
 

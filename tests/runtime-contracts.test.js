@@ -124,6 +124,7 @@ test("critical renderer components and build assets are registered", () => {
     "controller/CursorController.js",
     "controller/SelectController.js",
     "controller/SmartTypingController.js",
+    "controller/NativeTextInput.js",
     "types/QuickPanel.js",
     "quickPanel/GoToLine.js",
     "manager/StatesManager.js",
@@ -146,6 +147,20 @@ test("critical renderer components and build assets are registered", () => {
   const packageJson = JSON.parse(read("package.json"));
   assert.equal(packageJson.scripts.typecheck, "tsc --noEmit");
   assert.match(packageJson.scripts.test, /node --test/);
+});
+
+test("native text input is loaded before the editor and mounted", () => {
+  const rendererScripts = JSON.parse(read("src/js/main/renderer-scripts.json"));
+  const editor = read("src/js/main/Editor.js");
+  const input = read("src/js/controller/NativeTextInput.js");
+  assert.ok(
+    rendererScripts.indexOf("js/controller/NativeTextInput.js") <
+      rendererScripts.indexOf("js/main/Editor.js"),
+  );
+  assert.match(editor, /new NativeTextInput\(this\)/);
+  assert.match(editor, /nativeTextInput\.mount\(\)/);
+  assert.match(input, /class NativeTextInput/);
+  assert.match(input, /addEventListener\("compositionend"/);
 });
 
 test("Editor instantiates the loaded SavePopup addon", () => {
