@@ -292,6 +292,8 @@ contextBridge.exposeInMainWorld("api", {
   startRun: (request) => ipcRenderer.invoke("Run:start", request),
   stopRun: (runId) => ipcRenderer.invoke("Run:stop", runId),
   resolveRun: (request) => ipcRenderer.invoke("Run:resolve", request),
+  listRuns: () => ipcRenderer.invoke("Run:list"),
+  describeTerminalRun: (request) => ipcRenderer.invoke("Run:describeTerminal", request),
   onRunEvent: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("Run:event", listener);

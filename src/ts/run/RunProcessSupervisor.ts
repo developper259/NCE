@@ -11,6 +11,7 @@ import {
   type ResolvedRuntime,
   type RunTarget,
 } from "./RunTargets";
+import { MAX_ARGUMENTS, MAX_ARGUMENT_BYTES } from "./RunArguments";
 
 /**
  * Run: execute one file and stream what it prints.
@@ -48,6 +49,10 @@ export interface RunStartRequest {
   workspaceRoot: string;
   target: string;
   requestId?: string;
+  /** Extra program arguments, already split by the renderer's dialog. */
+  args?: string[];
+  /** Where the program runs. `panel` streams into the Output view. */
+  mode?: "panel" | "terminal";
 }
 
 export interface RunStartResult {
@@ -95,6 +100,16 @@ interface ActiveRun {
   flushTimer: NodeJS.Timeout | null;
   timeoutTimer: NodeJS.Timeout | null;
   settled: boolean;
+  /** The file this run belongs to, so the renderer can match it to a tab. */
+  targetPath: string;
+  /** The argv the program was started with, kept for Restart. */
+  programArgs: string[];
+  /** The resolved runtime, kept so a restart does not resolve it again. */
+  runtime: ResolvedRuntime;
+  /** Working directory the program was started in. */
+  cwd: string;
+  /** How the program was launched. */
+  mode: "panel" | "terminal";
 }
 
 export class RunProcessSupervisor {
@@ -120,6 +135,38 @@ export class RunProcessSupervisor {
     this.ipc.handle("Run:resolve", async (_event, request: unknown) =>
       this.resolve(request),
     );
+    this.ipc.handle("Run:list", async () => this.list());
+    this.ipc.handle("Run:describeTerminal", async (_event, request: unknown) =>
+      this.describeTerminalCommand(request),
+    );
+  }
+
+  /** Every live run, so the renderer can rebuild its per-file view. */
+  private list(): {
+    runs: {
+      runId: string;
+      targetPath: string;
+      mode: "panel" | "terminal";
+      state: RunState;
+      args: string[];
+    }[];
+  } {
+    return {
+      runs: [...this.active.values()].map((run) => ({
+        runId: run.id,
+        targetPath: run.targetPath,
+        mode: run.mode,
+        state: run.state,
+        args: [...run.programArgs],
+      })),
+    };
+  }
+
+  /** The live run for a file, if one exists. */
+  private runForTarget(targetPath: string): ActiveRun | null {
+    for (const run of this.active.values())
+      if (run.targetPath === targetPath) return run;
+    return null;
   }
 
   /** The single live run for this window, if any. */
@@ -189,6 +236,8 @@ export class RunProcessSupervisor {
     target: string;
     language?: string;
     name?: string;
+    args: string[];
+    mode: "panel" | "terminal";
   } | null {
     if (!request || typeof request !== "object") return null;
     const input = request as Record<string, unknown>;
@@ -200,6 +249,25 @@ export class RunProcessSupervisor {
       typeof input.target !== "string"
     )
       return null;
+
+    // Arguments arrive as an array of strings and are validated here, never
+    // concatenated into a command line. Each entry is checked on its own: a
+    // value that contains a space is one argument, not two, so joining and
+    // re-splitting would silently change what the program receives.
+    let args: string[] = [];
+    if (input.args !== undefined) {
+      if (!Array.isArray(input.args)) return null;
+      if (input.args.length > MAX_ARGUMENTS) return null;
+      for (const value of input.args) {
+        if (typeof value !== "string") return null;
+        if (value.includes("\0")) return null;
+        if (Buffer.byteLength(value, "utf8") > MAX_ARGUMENT_BYTES) return null;
+        args.push(value);
+      }
+    }
+
+    const mode = input.mode === "terminal" ? "terminal" : "panel";
+
     return {
       strategy: input.strategy,
       projectRoot: input.projectRoot,
@@ -207,6 +275,8 @@ export class RunProcessSupervisor {
       target: input.target,
       language: typeof input.language === "string" ? input.language : undefined,
       name: typeof input.name === "string" ? input.name : undefined,
+      args,
+      mode,
     };
   }
 
@@ -237,13 +307,15 @@ export class RunProcessSupervisor {
     if (!input)
       return this.fail("INVALID_REQUEST", "A run request is required.", "Cannot run this file");
 
-    // One run at a time. A second click while a process is live is refused
-    // rather than queued, so two programs can never write to one panel.
-    if (this.getActiveRunId())
+    // One run per file. A second click on the same file is refused rather than
+    // queued, so two programs can never write to one panel. A different file
+    // is allowed to run alongside: switching tabs must not stop anything.
+    const existing = this.runForTarget(path.resolve(input.target));
+    if (existing && !existing.settled)
       return this.fail(
         "ALREADY_RUNNING",
-        "A program is already running. Stop it before starting another.",
-        "A program is already running",
+        "This file is already running. Stop it before starting it again.",
+        "This file is already running",
       );
 
     const workspace = this.activeWorkspace();
@@ -347,8 +419,12 @@ export class RunProcessSupervisor {
       );
     }
 
-    const args = [...runtime.prefix, path.relative(projectRoot, targetPath)];
-    return this.spawnRun(runId, runtime, args, projectRoot, target);
+    const args = [...runtime.prefix, path.relative(projectRoot, targetPath), ...input.args];
+    return this.spawnRun(runId, runtime, args, projectRoot, target, {
+      targetPath,
+      programArgs: [...input.args],
+      mode: input.mode,
+    });
   }
 
   private spawnRun(
@@ -357,6 +433,7 @@ export class RunProcessSupervisor {
     args: string[],
     cwd: string,
     target: RunTarget,
+    meta: { targetPath: string; programArgs: string[]; mode: "panel" | "terminal" },
   ): RunStartResult {
     let child: ChildProcess;
     try {
@@ -391,6 +468,11 @@ export class RunProcessSupervisor {
       flushTimer: null,
       timeoutTimer: null,
       settled: false,
+      targetPath: meta.targetPath,
+      programArgs: meta.programArgs,
+      runtime,
+      cwd,
+      mode: meta.mode,
     };
     this.active.set(runId, run);
 
@@ -435,6 +517,72 @@ export class RunProcessSupervisor {
 
     void target;
     return { ok: true, runId };
+  }
+
+  /**
+   * Start a run in the integrated terminal.
+   *
+   * The program is launched by the same supervisor, with the same runtime
+   * resolution and the same argument validation, but its output is not streamed
+   * into the Output panel: the renderer writes the resolved command into a
+   * terminal session instead. This method exists so the renderer can ask what
+   * the command is without being trusted to build it.
+   */
+  async describeTerminalCommand(request: unknown): Promise<{
+    ok: boolean;
+    executable?: string;
+    args?: string[];
+    cwd?: string;
+    error?: { code: string; message: string };
+  }> {
+    const input = this.readRequest(request);
+    if (!input)
+      return { ok: false, error: { code: "INVALID_REQUEST", message: "A run request is required." } };
+
+    const workspace = this.activeWorkspace();
+    if (!workspace)
+      return { ok: false, error: { code: "NO_ACTIVE_WORKSPACE", message: "Open a folder before running a file." } };
+
+    const description = describeRunTarget({
+      language: input.language,
+      name: input.name,
+      path: input.target,
+      isSaved: true,
+    });
+    if (!description.runnable || !description.target)
+      return {
+        ok: false,
+        error: { code: "NOT_RUNNABLE", message: description.reason || "This file cannot be run." },
+      };
+
+    const projectRoot = path.resolve(input.projectRoot);
+    const targetPath = path.resolve(input.target);
+    try {
+      if (
+        !(await this.realInside(projectRoot, workspace)) ||
+        !(await this.realInside(targetPath, workspace))
+      )
+        return { ok: false, error: { code: "OUTSIDE_WORKSPACE", message: "This file is outside the open folder." } };
+    } catch {
+      return { ok: false, error: { code: "INVALID_TARGET", message: "The file could not be found on disk." } };
+    }
+
+    const runtime = await this.probe.resolve(description.target.runtime, projectRoot);
+    if (!runtime)
+      return {
+        ok: false,
+        error: {
+          code: "RUNTIME_UNAVAILABLE",
+          message: `${description.target.label} was not found on this machine.`,
+        },
+      };
+
+    return {
+      ok: true,
+      executable: runtime.executable,
+      args: [...runtime.prefix, path.relative(projectRoot, targetPath), ...input.args],
+      cwd: projectRoot,
+    };
   }
 
   /** Coalesce chunks so a fast writer cannot flood IPC. */
