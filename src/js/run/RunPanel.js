@@ -609,13 +609,27 @@ class RunPanel {
     // are asynchronous, so a second click would otherwise get past the guard
     // above and start a second process while the first was still asking.
     controller.begin(null, null);
+    // The header's Run button lives here, not in ExecutionButton, so this is
+    // where the editor's Run control has to learn that a run started. Claiming
+    // before the first await also means the tab-strip button turns to Stop at
+    // the same moment this one does, rather than after the process is up.
+    this.claimExecution(target, { args });
+    let result;
     try {
-      return await this.startRun({ args, path: target });
+      result = await this.startRun({ args, path: target });
     } catch (error) {
       controller.reset();
+      this.failExecution(target, error);
       this.render();
       throw error;
     }
+    // A refusal is a return value, not a throw, and it can come from any of the
+    // early exits in startRun (not runnable, no workspace, no API, cancelled,
+    // unsaved, or the main process saying no). The claim above already told the
+    // tab-strip control a run had started, so every one of them has to be
+    // reported or that control stays on Starting for good.
+    if (!result?.success) this.failExecution(target, { code: result?.code });
+    return result;
   }
 
   async startRun({ args = [], path = null } = {}) {
@@ -721,7 +735,55 @@ class RunPanel {
 
     controller.adoptRunId(result.runId);
     this.claimUnclaimedEvents(controller);
+    // The editor's Run control tracks this file by run id. Without the handoff
+    // it keeps the null that claim() left behind and stays on Run while this
+    // panel shows Stop.
+    this.adoptExecution(file.path, result.runId);
     return { success: true, runId: result.runId };
+  }
+
+  /** The editor's execution manager, if the editor has one. */
+  get executionManager() {
+    return this.editor.executionManager || null;
+  }
+
+  /**
+   * Tell the editor's Run control that this panel started a run.
+   *
+   * The panel is the one that talks to the main process, so it is the one that
+   * knows a run exists. The tab-strip control reads the ExecutionManager, so
+   * without this the two controls disagree: the panel shows Stop while the
+   * tab strip still offers Run.
+   */
+  claimExecution(path, { args = [] } = {}) {
+    if (typeof path !== "string" || !path) return false;
+    const manager = this.executionManager;
+    if (typeof manager?.claim !== "function") return false;
+    manager.claim(path, { mode: "panel", args });
+    return true;
+  }
+
+  /** The main process assigned a run id: hand it to the Run control too. */
+  adoptExecution(path, runId) {
+    if (typeof path !== "string" || !path) return false;
+    const manager = this.executionManager;
+    if (typeof manager?.adoptRunId !== "function") return false;
+    manager.adoptRunId(path, runId);
+    if (typeof manager.markRunning === "function") manager.markRunning(path);
+    return true;
+  }
+
+  /** The run never started: the Run control must not stay on Starting. */
+  failExecution(path, error) {
+    if (typeof path !== "string" || !path) return false;
+    const manager = this.executionManager;
+    if (typeof manager?.fail !== "function") return false;
+    manager.fail(path, {
+      code: error?.code || "RUN_FAILED",
+      message: error?.message || "The file could not be started.",
+      title: "Cannot run this file",
+    });
+    return true;
   }
 
   /** Save the file through the editor's own save path. */
@@ -749,6 +811,10 @@ class RunPanel {
     if (!runId || !controller.canStop) return false;
     const api = this.editor.api;
     if (typeof api?.stopRun !== "function") return false;
+    // Say so before the call: the tab-strip control should show Stopping the
+    // moment this one does, not after the process has actually exited.
+    const manager = this.executionManager;
+    if (typeof manager?.markStopping === "function") manager.markStopping(target);
     try {
       return Boolean(await api.stopRun(runId));
     } catch {

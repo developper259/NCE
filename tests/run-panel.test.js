@@ -861,6 +861,95 @@ test("a run with no output still says so", async () => {
   assert.match(h.panel.log.renderedText, /No output/);
 });
 
+// ---- the editor's Run control follows this panel --------------------------
+
+/**
+ * The Output panel's header has its own Run button, and it talks to the main
+ * process directly. The tab-strip control reads the ExecutionManager, so the
+ * panel has to tell it. Without that the two controls disagree: this panel
+ * shows Stop while the tab strip still offers Run.
+ */
+function executionManagerStub() {
+  const calls = [];
+  return {
+    calls,
+    claim(path, options) { calls.push(["claim", path, options]); },
+    adoptRunId(path, runId) { calls.push(["adoptRunId", path, runId]); },
+    markRunning(path) { calls.push(["markRunning", path]); },
+    markStopping(path) { calls.push(["markStopping", path]); },
+    fail(path, error) { calls.push(["fail", path, error]); },
+  };
+}
+
+test("a run started from the Output header reaches the tab-strip control", async () => {
+  const h = harness({ file: fileNode() });
+  const manager = executionManagerStub();
+  h.editor.executionManager = manager;
+
+  await h.panel.run();
+
+  assert.deepEqual(manager.calls[0].slice(0, 2), ["claim", "/project/main.py"]);
+  assert.deepEqual(manager.calls[1], ["adoptRunId", "/project/main.py", "run-1"]);
+  assert.deepEqual(manager.calls[2], ["markRunning", "/project/main.py"]);
+});
+
+test("the claim happens before the run is prepared, so both controls turn together", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = harness({
+    file: fileNode(),
+    api: {
+      async startRun() {
+        await gate;
+        return { ok: true, runId: "run-1" };
+      },
+    },
+  });
+  const manager = executionManagerStub();
+  h.editor.executionManager = manager;
+
+  const running = h.panel.run();
+  // The process is not up yet, but the tab strip must already say Starting.
+  assert.deepEqual(manager.calls[0].slice(0, 2), ["claim", "/project/main.py"]);
+  assert.equal(manager.calls.some(([name]) => name === "adoptRunId"), false);
+
+  release();
+  await running;
+  assert.equal(manager.calls.some(([name]) => name === "adoptRunId"), true);
+});
+
+test("a run the main process refuses is reported to the tab-strip control", async () => {
+  const h = harness({
+    file: fileNode(),
+    api: {
+      async startRun() {
+        return { ok: false, error: { code: "SPAWN_FAILED", message: "no interpreter" } };
+      },
+    },
+  });
+  const manager = executionManagerStub();
+  h.editor.executionManager = manager;
+
+  await h.panel.run();
+
+  // A refused run must not leave the tab strip on Starting forever.
+  const failure = manager.calls.find(([name]) => name === "fail");
+  assert.ok(failure, "the refusal was reported");
+  assert.equal(failure[2].code, "SPAWN_FAILED");
+});
+
+test("stopping from the Output header turns the tab-strip control to Stopping", async () => {
+  const h = harness({ file: fileNode() });
+  const manager = executionManagerStub();
+  h.editor.executionManager = manager;
+
+  await h.panel.run();
+  manager.calls.length = 0;
+  await h.panel.stop();
+
+  assert.deepEqual(manager.calls[0], ["markStopping", "/project/main.py"]);
+});
+
 // ---- events that arrive before the run id is known -------------------------
 
 /**
