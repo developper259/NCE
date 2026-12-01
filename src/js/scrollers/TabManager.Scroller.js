@@ -28,8 +28,19 @@ class TabManagerScroller {
     // The custom track overlays the list, so listen on the shared container.
     // Wheel events then reach the same scroller over either the tabs or thumb.
     this.hScroller.wheelTarget = this.container;
+    // The track must be exactly as wide as the list it scrolls. The scroller is
+    // anchored to .file-manager, which is now a flex row of the list plus the
+    // tab-strip action zone, so spanning the container would put the thumb
+    // under the Run control and compute its proportions against a wider track
+    // than the content. Sync the width from the list before every measurement.
+    const refreshMetrics = this.hScroller.refreshMetrics.bind(this.hScroller);
+    this.hScroller.refreshMetrics = () => {
+      this.syncTrackWidth();
+      refreshMetrics();
+    };
     this.hScroller.onBeforeRefresh = () => {
       this.measureContent();
+      this.syncTrackWidth();
       this.hScroller.setScrollRatio(this.getScrollRatio());
     };
     this.hScroller.calculProp = () => {
@@ -54,6 +65,23 @@ class TabManagerScroller {
     this.clientWidth = metrics.clientWidth;
     this.scrollWidth = metrics.scrollWidth;
     this.scrollLeft = metrics.scrollLeft;
+  }
+
+  /**
+   * Make the scroll track span the tab list, not the whole tab bar.
+   *
+   * The control that runs a file lives in its own zone beside the list, so the
+   * bar is wider than the list. The track is what the thumb is measured and
+   * positioned against, so it has to match the list exactly or the thumb is
+   * both the wrong size and drawn under the Run control.
+   */
+  syncTrackWidth() {
+    const track = this.hScroller?.scrollerOBJ;
+    if (!track || !this.content) return;
+    const width = this.content.clientWidth;
+    if (!width) return;
+    const next = `${width}px`;
+    if (track.style.width !== next) track.style.width = next;
   }
 
   getMaxScroll() {

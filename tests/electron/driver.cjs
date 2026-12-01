@@ -2581,7 +2581,31 @@ app.whenReady().then(() => {
               state.trackWidth > 0 &&
               Math.abs(state.listWidth - state.trackWidth) < 1
             );
-          }, { timeout: 5000, description });
+          }, { timeout: 5000, description }).catch(async (error) => {
+            // Name which of the five conditions failed and what the renderer
+            // actually measured. "Timed out" alone says nothing about whether
+            // the layout lagged, the sidebar was too narrow, or the scroll
+            // track disagreed with the list it scrolls.
+            const state = await readSidebarLayout();
+            const contentWidth = win.getContentBounds().width;
+            const failures = [];
+            if (Math.abs(state.mainWidth - contentWidth) > 1)
+              failures.push(`mainWidth ${state.mainWidth} != content ${contentWidth}`);
+            if (state.fileWidth < state.minEditorWidth)
+              failures.push(`fileWidth ${state.fileWidth} < min ${state.minEditorWidth}`);
+            if (!(state.listWidth > 0)) failures.push(`listWidth ${state.listWidth}`);
+            if (!(state.trackWidth > 0)) failures.push(`trackWidth ${state.trackWidth}`);
+            if (Math.abs(state.listWidth - state.trackWidth) >= 1)
+              failures.push(
+                `scroll track ${state.trackWidth} != list ${state.listWidth}`,
+              );
+            throw new Error(
+              `${error.message}: ${failures.join("; ")} ` +
+                `(leftOpen=${state.leftOpen} rightOpen=${state.rightOpen} ` +
+                `leftWidth=${state.leftWidth} rightWidth=${state.rightWidth})`,
+              { cause: error },
+            );
+          });
           return readSidebarLayout();
         };
         const setSidebarTestWindowWidth = async (width, description) => {
@@ -2770,7 +2794,14 @@ app.whenReady().then(() => {
           assert.ok(closeTo(state.fileWidth, state.listWidth), JSON.stringify(state));
           assert.ok(closeTo(state.listWidth, state.tabScrollerWidth), JSON.stringify(state));
           assert.ok(closeTo(state.fileWidth, state.editorWidth), JSON.stringify(state));
-          assert.ok(closeTo(state.fileWidth, state.trackWidth), JSON.stringify(state));
+          // The scroll track spans the tab list, not the whole tab bar: the bar
+          // also holds the Run control in its own zone, and a track under that
+          // control would measure and draw the thumb against the wrong width.
+          assert.ok(closeTo(state.listWidth, state.trackWidth), JSON.stringify(state));
+          assert.ok(
+            state.trackWidth < state.fileWidth,
+            `the scroll track must not span the tab-strip action zone: ${JSON.stringify(state)}`,
+          );
           if (state.listWidth > 0 && state.expectedProportion !== null) {
             assert.ok(closeTo(state.proportion, state.expectedProportion, 0.01), JSON.stringify(state));
           }
@@ -3578,20 +3609,20 @@ app.whenReady().then(() => {
         //
         // A real AltGr press produces two things: a keydown that the shortcut
         // router must not consume, and the text the layout engine then emits.
-        // sendInputEvent does not run the layout engine, so the text half is
-        // sent explicitly as a char event, which is exactly what Chromium
-        // emits after a real AltGr keydown.
+        //
+        // sendInputEvent does not run the layout engine, so the text half has to
+        // be produced explicitly. A synthetic `char` event cannot do it: its
+        // keyCode has to be an accelerator key code, and "#" is not one, so the
+        // event is dropped on Linux and the character never arrives. insertText
+        // is the documented way to deliver text as if it had been typed, and it
+        // goes through the same input pipeline on every platform.
         const sendAltGraph = (character) => {
           win.webContents.sendInputEvent({
             type: "keyDown",
             keyCode: character,
             modifiers: ["control", "alt"],
           });
-          win.webContents.sendInputEvent({
-            type: "char",
-            keyCode: character,
-            modifiers: ["control", "alt"],
-          });
+          win.webContents.insertText(character);
           win.webContents.sendInputEvent({
             type: "keyUp",
             keyCode: character,

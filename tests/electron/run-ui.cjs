@@ -131,8 +131,15 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
   if (controller.state !== "success")
     throw new Error(`a finished run read "${controller.state}"`);
   const header = editor.bottomPanelManager;
+  const headerPrimary = header.newButton;
+  if (!headerPrimary) throw new Error("the panel header has no primary button");
+  if (headerPrimary.title !== "Run")
+    throw new Error(
+      `the panel header did not return to Run after finishing (title=${headerPrimary.title}, ` +
+        `managerState=${editor.executionManager?.activeRecord?.()?.state})`,
+    );
   if (header.killButton && header.killButton.hidden !== true)
-    throw new Error("Stop is still offered after the run finished");
+    throw new Error("a second Stop button is offered beside the toggled one");
   if (actionElement.dataset.mode !== "run")
     throw new Error(
       `the control did not return to Run after finishing (mode=${actionElement.dataset.mode}, ` +
@@ -179,8 +186,18 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
       `managerState=${editor.executionManager?.activeRecord?.()?.state}, ` +
       `runId=${editor.executionManager?.activeRecord?.()?.runId})`,
   );
-  if (header.killButton && header.killButton.hidden !== false)
-    throw new Error("the panel header does not offer Stop");
+  // The Output panel declares primaryToggle, so the header's one button becomes
+  // Stop in place while a process is live. A second kill button beside it would
+  // be the same action offered twice, so it must stay hidden.
+  if (headerPrimary.hidden !== false)
+    throw new Error("the panel header hides Run while a run is live");
+  if (headerPrimary.title !== "Stop")
+    throw new Error(`the panel header does not offer Stop (title=${headerPrimary.title})`);
+  if (headerPrimary.disabled !== false) throw new Error("the panel header's Stop is disabled");
+  if (!/fi-rr-stop/.test(headerPrimary.querySelector("i").className))
+    throw new Error("the panel header's Stop does not show the stop icon");
+  if (header.killButton && header.killButton.hidden !== true)
+    throw new Error("a second Stop button is offered beside the toggled one");
   // Running is reported on spawn, which is before the first byte of stdout.
   // Waiting here is the point: the output must arrive while the program is
   // still alive, not only once it has exited.

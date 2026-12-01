@@ -147,6 +147,57 @@ test("TabManagerScroller creates one compact horizontal NCE Scroller on the fixe
   assert.equal(component.hScroller.wheelTarget, container);
 });
 
+test("the scroll track spans the tab list, not the whole tab bar", () => {
+  // The tab bar is a flex row: the scrollable list, then a fixed zone holding
+  // the Run control. The scroller is anchored to the bar, so its track used to
+  // span the whole width and the thumb was measured and drawn against a track
+  // wider than the content it scrolls. With the Run control in its own zone
+  // that gap is real: the thumb sat under the control and the proportions were
+  // computed from the wrong width.
+  const container = new FakeElement({ clientWidth: 900 });
+  const content = new FakeElement({ clientWidth: 840, scrollWidth: 2000 });
+  const track = { style: { width: "100%" } };
+  const editor = {
+    isOnInit: true,
+    domManager: {
+      getElement(selector) {
+        if (selector === ".file-manager") return container;
+        if (selector === ".file-manager .files-ul") return content;
+        return null;
+      },
+      getElementMetrics(element) {
+        return {
+          clientWidth: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          scrollLeft: element.scrollLeft,
+        };
+      },
+    },
+    scrollerManager: {
+      HORIZONTAL_TYPE: 1,
+      createScroller(parent, type, isBody, options) {
+        const scroller = new FakeScroller(parent, type, options);
+        scroller.scrollerOBJ = track;
+        return scroller;
+      },
+      addScroller(scroller) { scroller.init(); },
+    },
+  };
+  const TabManagerScroller = loadGlobal(
+    "src/js/scrollers/TabManager.Scroller.js",
+    "TabManagerScroller",
+  );
+  const component = new TabManagerScroller(editor, {});
+  component.init();
+
+  assert.equal(track.style.width, "840px", "the track matches the list, not the bar");
+
+  // A resize moves the list; the track has to follow it on the next measure.
+  content.clientWidth = 600;
+  component.hScroller.refreshMetrics();
+  assert.equal(track.style.width, "600px");
+});
+
 test("Scroller compact mode defaults off and its active thumb appears on hover", () => {
   const Scroller = loadGlobal("src/js/types/Scroller.js", "Scroller");
   const normal = new Scroller({});
