@@ -259,10 +259,12 @@ class RunPanel {
     this.infoLanguage.textContent = spec ? spec.label : "";
 
     if (runtime) {
+      // The interpreter and its version, nothing else. Where it was found
+      // (project venv or PATH) is a detail of how NCE resolved it, not
+      // something the person reading the output asked to see.
       const version = runtime.version ? ` ${runtime.version}` : "";
-      const where = runtime.source === "project-venv" ? "project venv" : "PATH";
-      this.infoRuntime.textContent = `${runtime.executable}${version} · ${where}`;
-      this.infoRuntime.title = `${runtime.executable}${version} (${where})`;
+      this.infoRuntime.textContent = `${runtime.executable}${version}`;
+      this.infoRuntime.title = `${runtime.executable}${version}`;
     } else {
       this.infoRuntime.textContent = "";
       this.infoRuntime.title = "";

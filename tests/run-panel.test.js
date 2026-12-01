@@ -343,7 +343,47 @@ test("the runtime is shown once the main process reports it", async () => {
     source: "project-venv",
   });
   assert.match(h.panel.infoRuntime.textContent, /3\.12\.1/);
-  assert.match(h.panel.infoRuntime.textContent, /project venv/);
+  assert.match(h.panel.infoRuntime.textContent, /python/);
+});
+
+// Where the interpreter was found is how NCE resolved it, not something the
+// output header needs to state. The line is the interpreter and its version.
+test("the runtime line names no source, neither PATH nor project venv", async () => {
+  const fromVenv = harness({ file: fileNode() });
+  await fromVenv.panel.run();
+  fromVenv.send({
+    type: "runtime",
+    runId: "run-1",
+    executable: "/project/.venv/bin/python",
+    version: "3.12.1",
+    source: "project-venv",
+  });
+  assert.equal(fromVenv.panel.infoRuntime.textContent, "/project/.venv/bin/python 3.12.1");
+  // No separator and no source label: the path itself may contain "venv", so
+  // the check is on the suffix the old line appended, not on the word.
+  assert.doesNotMatch(fromVenv.panel.infoRuntime.textContent, /\s·\s/);
+  assert.doesNotMatch(fromVenv.panel.infoRuntime.textContent, /project venv/);
+  assert.doesNotMatch(fromVenv.panel.infoRuntime.title, /project venv|\(PATH\)/);
+
+  const fromPath = harness({ file: fileNode() });
+  await fromPath.panel.run();
+  fromPath.send({
+    type: "runtime",
+    runId: "run-1",
+    executable: "python3",
+    version: "3.11.4",
+    source: "path",
+  });
+  assert.equal(fromPath.panel.infoRuntime.textContent, "python3 3.11.4");
+  assert.doesNotMatch(fromPath.panel.infoRuntime.textContent, /PATH/);
+});
+
+test("a runtime with no version is just the interpreter", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "runtime", runId: "run-1", executable: "python", version: null, source: "path" });
+
+  assert.equal(h.panel.infoRuntime.textContent, "python");
 });
 
 test("a successful run reports the exit code and no state word", async () => {
