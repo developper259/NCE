@@ -343,6 +343,8 @@ class BottomPanelManager {
     return {
       action: "onNew",
       label: active.primaryToggle ? "Run" : "New Terminal",
+      // Run launches the file with the play glyph, the same one the editor's
+      // own Run control uses. The terminal keeps the plus that adds a session.
       icon: active.primaryToggle ? "fi-rr-play" : "fi-rr-plus",
       disabled: false,
     };

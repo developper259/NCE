@@ -350,6 +350,71 @@ test("Run in Terminal goes to the terminal launcher, not the Output panel", asyn
   assert.equal(calls.some(([name]) => name === "panel.run"), false);
 });
 
+test("a terminal run turns the button into Stop, like a panel run does", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor();
+  // The real launcher returns the session id it wrote the command into. That
+  // id is the run id for a terminal run, and it is what Stop and the exit
+  // listener work from. A stub that omits it hides the whole handoff.
+  editor.runTerminalLauncher.launch = async () => ({ success: true, sessionId: "session-7" });
+  const button = new ExecutionButton(editor);
+
+  await button.runAction("run-in-terminal");
+
+  const record = manager.record("/project/main.py");
+  assert.equal(record.runId, "session-7", "the session id is the run id");
+  assert.equal(record.mode, "terminal");
+  assert.equal(record.state, "running");
+  assert.equal(button.element.dataset.mode, "stop", "the button offers Stop while the command runs");
+});
+
+test("a terminal run that fails to launch leaves the button on Run", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor();
+  editor.runTerminalLauncher.launch = async () => ({ success: false, code: "NO_SESSION" });
+  const button = new ExecutionButton(editor);
+
+  await button.runAction("run-in-terminal");
+
+  assert.equal(manager.record("/project/main.py").state, "error");
+  assert.equal(button.element.dataset.mode, "run");
+});
+
+test("a launcher that throws does not leave the button stuck on Starting", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor();
+  // The terminal bundle can fail to load, or opening the panel can reject.
+  // The record used to stay in resolving for good, so the button spun and the
+  // file could never be run again.
+  editor.runTerminalLauncher.launch = async () => {
+    throw new Error("terminal bundle unavailable");
+  };
+  const button = new ExecutionButton(editor);
+
+  await button.runAction("run-in-terminal");
+
+  const record = manager.record("/project/main.py");
+  assert.equal(record.state, "error");
+  assert.equal(button.element.dataset.mode, "run");
+  assert.equal(manager.isActiveLive(), false, "the file can be run again");
+});
+
+test("a terminal run with no session id is a failure, not an unstoppable Stop", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor();
+  // Stop works from the session id. A success without one would offer a Stop
+  // button that has nothing to stop.
+  editor.runTerminalLauncher.launch = async () => ({ success: true });
+  const button = new ExecutionButton(editor);
+
+  await button.runAction("run-in-terminal");
+
+  const record = manager.record("/project/main.py");
+  assert.equal(record.state, "error");
+  assert.equal(record.runId, null);
+  assert.equal(button.element.dataset.mode, "run");
+});
+
 test("Run with Arguments opens the dialog instead of starting a run", async () => {
   const { ExecutionButton } = load();
   const { editor, calls } = makeEditor();

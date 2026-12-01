@@ -84,6 +84,57 @@ function createManagerHarness() {
   return { calls, document, manager };
 }
 
+test("the Output panel is registered as a toggle, so Run becomes Stop in place", () => {
+  // The manager only swaps Run for Stop when the panel says it is a toggle.
+  // The stub-based tests below declare that themselves, so they keep passing
+  // even when the real registration forgets it. This reads the real one.
+  const editor = read("src/js/main/Editor.js");
+  const runPanel = editor.match(/id:\s*"run"[\s\S]*?\n\s*\}\);/)?.[0] || "";
+  assert.ok(runPanel, "the Output panel is registered");
+  assert.match(runPanel, /primaryToggle:\s*true/);
+  // And it is the only one: the terminal and Problems keep their own buttons.
+  const terminal = editor.match(/id:\s*"terminal"[\s\S]*?\n\s*\}\);/)?.[0] || "";
+  assert.doesNotMatch(terminal, /primaryToggle/);
+});
+
+test("a panel that is not a toggle keeps its own kill button", () => {
+  const BottomPanelManager = loadGlobal("src/js/manager/BottomPanelManager.js", "BottomPanelManager", {
+    document: { createElement: () => ({ addEventListener() {} }) },
+    window: {},
+  });
+  const killButton = new ElementStub();
+  const manager = Object.assign(Object.create(BottomPanelManager.prototype), {
+    panels: new Map(),
+    activePanelId: "terminal",
+    visible: true,
+    height: 250,
+    preferredHeight: 250,
+    viewNavigation: null,
+    newButton: null,
+    killButton,
+    terminalActionsSlot: null,
+    contentElement: null,
+    toggleButton: null,
+    resizeHandle: null,
+  });
+
+  let live = false;
+  manager.registerPanel({
+    id: "terminal",
+    title: "Terminal",
+    createView() {},
+    onNew() {},
+    onKill() {},
+    canKill: () => live,
+  });
+
+  manager.syncControls();
+  assert.equal(killButton.hidden, true, "nothing to kill yet");
+  live = true;
+  manager.syncControls();
+  assert.equal(killButton.hidden, false, "the terminal keeps its kill control");
+});
+
 test("Bottom Panel loads a registered view once and activates it once", async () => {
   const { manager } = createManagerHarness();
   let finishCreate;
@@ -213,6 +264,7 @@ test("the header puts Run, then Clear, then Close, and keeps Kill for the termin
   assert.match(actions, /bottom-panel-new[^>]*aria-label="Run"/);
   assert.match(actions, /bottom-panel-new[\s\S]*?fi-rr-play/);
   assert.doesNotMatch(actions, /bottom-panel-new[\s\S]*?fi-rr-plus/);
+  assert.doesNotMatch(actions, /bottom-panel-new[\s\S]*?fi-rr-rocket-lunch/);
 
   // Clear is the trash icon and starts hidden; only the Output panel shows it.
   assert.match(actions, /bottom-panel-clear[\s\S]*?fi-rr-trash/);

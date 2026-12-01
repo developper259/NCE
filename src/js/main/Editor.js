@@ -84,6 +84,10 @@ class Editor {
       onClear: () => this.runPanel?.onClear(),
       canKill: () => Boolean(this.runPanel?.controller?.canStop),
       isStopping: () => Boolean(this.runPanel?.controller?.isStopping),
+      // Run and Stop are one control in one slot: while a process is live the
+      // Run button becomes Stop in place. Without this the header showed a
+      // second button for stopping, which is the same action offered twice.
+      primaryToggle: true,
     });
     // The Run control sits at the right of the tab strip, in its own zone
     // beside the scrollable tab list. ExecutionManager holds which file is

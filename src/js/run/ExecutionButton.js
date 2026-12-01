@@ -332,19 +332,45 @@ class ExecutionButton {
     manager.claim(file.path, { mode, args });
 
     if (mode === ExecutionManager.MODES.TERMINAL) {
-      const result = await this.editor.runTerminalLauncher?.launch?.({ file, args });
+      let result;
+      try {
+        result = await this.editor.runTerminalLauncher?.launch?.({ file, args });
+      } catch (error) {
+        // The launcher can throw before it returns a result: the terminal
+        // bundle may fail to load, or opening the panel may reject. Without
+        // this the record stays in resolving for good, which leaves the
+        // button spinning and the file impossible to run again.
+        result = {
+          success: false,
+          code: "LAUNCH_FAILED",
+          reason: error?.message || "The program could not be launched.",
+        };
+      }
       if (!result?.success) {
         manager.fail(file.path, {
           code: result?.code || "LAUNCH_FAILED",
           message: result?.reason || "The program could not be launched.",
           title: "Cannot run this file",
         });
+        this.refresh();
         return false;
       }
       // A terminal run is a shell command, not a supervised process, so the
-      // session id is the handle Stop and the exit listener work from.
+      // session id is the handle Stop and the exit listener work from. A
+      // success with no id would show Stop with nothing to stop it by, so it
+      // is treated as a failed launch instead.
+      if (typeof result.sessionId !== "string" || !result.sessionId) {
+        manager.fail(file.path, {
+          code: "NO_SESSION",
+          message: "A terminal session could not be started.",
+          title: "Cannot run this file",
+        });
+        this.refresh();
+        return false;
+      }
       manager.adoptRunId(file.path, result.sessionId);
       manager.markRunning(file.path);
+      this.refresh();
       return result;
     }
 
