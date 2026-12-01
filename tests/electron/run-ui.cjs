@@ -39,13 +39,34 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
   };
 
   // ---- the control exists and is wired --------------------------------
-  const actionElement = document.querySelector(".run-action");
+  // The control is now a minimal icon trigger in the tab strip's action zone:
+  // a main button (Play/Stop) and a chevron for the menu. It carries no text,
+  // so its state is read from dataset.mode, its icon class and its title.
+  const actionElement = document.querySelector(".execution-button");
   if (!actionElement) throw new Error("the Run control is not in the tab strip");
-  const actionButton = actionElement.querySelector(".run-action-button");
+  const actionButton = actionElement.querySelector(".execution-button-main");
   if (!actionButton) throw new Error("the Run control has no button");
+  if (!actionElement.querySelector(".execution-button-toggle"))
+    throw new Error("the Run control has no options chevron");
 
-  // It must sit in the tab strip band, at its right edge.
+  // ---- open a Python file and check the control is ready --------------
+  // Geometry is measured after a runnable file is open: with nothing to run
+  // the trigger hides itself, and a hidden element has no box to measure.
+  await openFile(pythonFile);
+
+  if (actionElement.dataset.mode !== "run")
+    throw new Error(`Run should be enabled for a .py file, mode=${actionElement.dataset.mode}`);
+  if (actionButton.title !== "Run") throw new Error(`Run title was "${actionButton.title}"`);
+  if (!/fi-rr-play/.test(actionButton.querySelector("i").className))
+    throw new Error("the idle control does not show the Play icon");
+
+  // It must sit in the tab strip band, at its right edge, in its own zone
+  // beside the scrollable tab list rather than on top of it.
   const strip = document.querySelector(".file-manager");
+  const actionZone = document.querySelector(".file-manager .tab-strip-actions");
+  if (!actionZone) throw new Error("the tab strip has no action zone");
+  const tabList = document.querySelector(".file-manager .files-ul");
+  if (!tabList) throw new Error("the tab strip has no tab list");
   const actionRect = actionElement.getBoundingClientRect();
   const stripRect = strip.getBoundingClientRect();
   if (actionRect.width < 20 || actionRect.height < 10)
@@ -54,14 +75,16 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
     throw new Error(
       `the Run control is outside the tab strip (action ${actionRect.top}-${actionRect.bottom}, strip ${stripRect.top}-${stripRect.bottom})`,
     );
-
-  // ---- open a Python file and check the control is ready --------------
-  await openFile(pythonFile);
-
-  if (actionElement.dataset.mode !== "run")
-    throw new Error(`Run should be enabled for a .py file, mode=${actionElement.dataset.mode}`);
-  const runLabel = actionElement.querySelector(".run-action-label").textContent;
-  if (runLabel !== "Run") throw new Error(`Run label was "${runLabel}"`);
+  // The zone is a sibling of the list: no tab may render underneath the control.
+  if (tabList.contains(actionElement))
+    throw new Error("the Run control is inside the scrollable tab list");
+  if (actionZone.contains(tabList))
+    throw new Error("the tab list is inside the action zone");
+  const listRect = tabList.getBoundingClientRect();
+  if (actionRect.left < listRect.right - 1)
+    throw new Error(
+      `the Run control overlaps the tab list (action starts at ${actionRect.left}, list ends at ${listRect.right})`,
+    );
 
   // ---- click Run and watch the real lifecycle -------------------------
   const states = [];
@@ -102,24 +125,35 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
   if (!/exit 0/.test(view.infoResult.textContent))
     throw new Error(`the exit code is not shown: ${view.infoResult.textContent}`);
 
-  if (view.status.textContent !== "Finished")
-    throw new Error(`status was "${view.status.textContent}"`);
-  if (view.stopButton.hidden !== true) throw new Error("Stop is still visible after finishing");
+  // The panel header owns Stop and Clear, so the run's own state is read from
+  // the controller and from the control, not from a status label the panel
+  // no longer draws.
+  if (controller.state !== "success")
+    throw new Error(`a finished run read "${controller.state}"`);
+  const header = editor.bottomPanelManager;
+  if (header.killButton && header.killButton.hidden !== true)
+    throw new Error("Stop is still offered after the run finished");
   if (actionElement.dataset.mode !== "run")
-    throw new Error("the control did not return to Run after finishing");
+    throw new Error(
+      `the control did not return to Run after finishing (mode=${actionElement.dataset.mode}, ` +
+        `managerState=${editor.executionManager?.activeRecord?.()?.state}, ` +
+        `isLive=${editor.executionManager?.isActiveLive?.()}, ` +
+        `title=${actionButton.title})`,
+    );
 
   // ---- a failing program ----------------------------------------------
   await openFile(failingFile);
+  const failingController = needPanel().controllerForPath(failingFile);
   actionButton.click();
   await waitFor(
-    () => controller.state === "error",
-    `the failing run to end in error (state=${controller.state})`,
+    () => failingController.state === "error",
+    `the failing run to end in error (state=${failingController.state})`,
   );
 
-  if (view.status.textContent !== "Failed")
-    throw new Error(`status was "${view.status.textContent}" for a failing run`);
-  if (!/exit 1/.test(view.infoResult.textContent))
-    throw new Error(`the non-zero exit code is not shown: ${view.infoResult.textContent}`);
+  if (!/exit 1/.test(failingController.info?.textContent ?? view.infoResult.textContent))
+    throw new Error(
+      `the non-zero exit code is not shown: ${view.infoResult.textContent}`,
+    );
   if (view.log.querySelectorAll(".run-panel-line-stderr").length === 0)
     throw new Error("no stderr line was rendered");
   if (!/ValueError/.test(view.log.textContent)) throw new Error("the traceback was swallowed");
@@ -129,33 +163,42 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
 
   // ---- a long-running program: Stop -----------------------------------
   await openFile(jsFile);
+  const liveController = needPanel().controllerForPath(jsFile);
   actionButton.click();
   await waitFor(
-    () => controller.state === "running",
-    `the long run to start (state=${controller.state})`,
+    () => liveController.state === "running",
+    `the long run to start (state=${liveController.state})`,
   );
 
-  if (actionElement.dataset.mode !== "stop")
-    throw new Error(`the control should read Stop while running, mode=${actionElement.dataset.mode}`);
-  if (view.stopButton.hidden !== false) throw new Error("the panel does not offer Stop");
+  // The controller learns its run id when startRun() resolves, which can land
+  // a moment after the first state event. The control reads the manager, so
+  // wait for that handoff rather than for the controller alone.
+  await waitFor(
+    () => actionElement.dataset.mode === "stop",
+    `the control to read Stop while running (mode=${actionElement.dataset.mode}, ` +
+      `managerState=${editor.executionManager?.activeRecord?.()?.state}, ` +
+      `runId=${editor.executionManager?.activeRecord?.()?.runId})`,
+  );
+  if (header.killButton && header.killButton.hidden !== false)
+    throw new Error("the panel header does not offer Stop");
   // Running is reported on spawn, which is before the first byte of stdout.
   // Waiting here is the point: the output must arrive while the program is
   // still alive, not only once it has exited.
   await waitFor(
     () => /started/.test(view.log.textContent),
-    `output to arrive while the program is still running (state=${controller.state}, ` +
+    `output to arrive while the program is still running (state=${liveController.state}, ` +
       `log=${JSON.stringify(view.log.textContent.slice(0, 200))})`,
     10000,
   );
-  if (controller.state !== "running")
-    throw new Error(`the program ended before its output was read (state=${controller.state})`);
+  if (liveController.state !== "running")
+    throw new Error(`the program ended before its output was read (state=${liveController.state})`);
 
   // Closing the panel must not kill the program: the run belongs to the file,
   // not to the view.
   editor.bottomPanelManager.closePanel({ restoreFocus: false });
   await sleep(300);
-  if (controller.state !== "running")
-    throw new Error(`closing the panel ended the run (state=${controller.state})`);
+  if (liveController.state !== "running")
+    throw new Error(`closing the panel ended the run (state=${liveController.state})`);
   if (actionElement.dataset.mode !== "stop")
     throw new Error("the control lost its Stop state when the panel closed");
 
@@ -167,31 +210,33 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
 
   actionButton.click();
   await waitFor(
-    () => controller.state === "cancelled",
-    `the run to be cancelled (state=${controller.state})`,
+    () => liveController.state === "cancelled",
+    `the run to be cancelled (state=${liveController.state})`,
   );
-  if (view.status.textContent !== "Stopped")
-    throw new Error(`a cancelled run read "${view.status.textContent}"`);
   if (!view.errorBlock.hidden) throw new Error("a cancelled run was presented as an error");
 
   // ---- Clear does not stop anything -----------------------------------
   actionButton.click();
-  await waitFor(() => controller.state === "running", "the run to start again");
+  await waitFor(() => liveController.state === "running", "the run to start again");
   await waitFor(() => /started/.test(view.log.textContent), "output to arrive");
 
-  view.clearButton.click();
+  // Clear is the panel header's action, which is where it lives now.
+  await view.onClear();
   await sleep(100);
   if (view.log.textContent.includes("started")) throw new Error("Clear did not empty the log");
-  if (controller.state !== "running") throw new Error("Clear stopped the process");
+  if (liveController.state !== "running") throw new Error("Clear stopped the process");
 
   await view.stop();
-  await waitFor(() => controller.state === "cancelled", "the run to stop");
+  await waitFor(() => liveController.state === "cancelled", "the run to stop");
 
-  // ---- an unsupported file disables the control -----------------------
+  // ---- an unsupported file hides the control --------------------------
+  // The minimal trigger has no room for a label, so an unrunnable file hides
+  // it and explains why in the tooltip rather than showing a dead button.
   const tsFile = jsFile.replace(/\.js$/, ".ts");
   await openFile(tsFile);
-  if (actionElement.dataset.mode !== "disabled")
-    throw new Error(`Run should be disabled for a .ts file, mode=${actionElement.dataset.mode}`);
+  if (actionElement.dataset.mode !== "hidden")
+    throw new Error(`Run should be hidden for a .ts file, mode=${actionElement.dataset.mode}`);
+  if (actionElement.hidden !== true) throw new Error("the hidden control is still visible");
   if (!/build step/.test(actionButton.title))
     throw new Error(`the disabled reason does not explain TypeScript: ${actionButton.title}`);
 
@@ -207,12 +252,12 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
     lifecycle: states,
     stdoutRendered: true,
     runtimeShown: pythonRuntime,
-    successStatus: "Finished",
-    errorStatus: "Failed",
-    cancelledStatus: "Stopped",
+    successState: "success",
+    errorState: "error",
+    cancelledState: "cancelled",
     stopWorked: true,
     closeKeptRunning: true,
     clearKeptRunning: true,
-    typescriptDisabled: true,
+    typescriptHidden: true,
   };
 };

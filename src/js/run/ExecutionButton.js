@@ -353,6 +353,11 @@ class ExecutionButton {
     await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
     this.refresh();
     const result = await this.panel?.run?.({ args, path: file.path });
+    // The manager tracks this file by run id. Without adopting it here the
+    // record keeps the null id claim() left behind, every event from the main
+    // process is dropped as unknown, and the button stays on Starting forever.
+    if (result?.success && result.runId)
+      manager.adoptRunId(file.path, result.runId);
     this.refresh();
     return result;
   }

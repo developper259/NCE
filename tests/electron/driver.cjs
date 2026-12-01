@@ -3483,13 +3483,15 @@ app.whenReady().then(() => {
         }
         assert.equal(runResult.stdoutRendered, true);
         assert.match(runResult.runtimeShown, /python/i);
-        assert.equal(runResult.successStatus, "Finished");
-        assert.equal(runResult.errorStatus, "Failed");
-        assert.equal(runResult.cancelledStatus, "Stopped");
+        // The panel no longer draws a status label: the run's state lives on
+        // the controller and in the control's own mode, which the helper reads.
+        assert.equal(runResult.successState, "success");
+        assert.equal(runResult.errorState, "error");
+        assert.equal(runResult.cancelledState, "cancelled");
         assert.equal(runResult.stopWorked, true);
         assert.equal(runResult.closeKeptRunning, true);
         assert.equal(runResult.clearKeptRunning, true);
-        assert.equal(runResult.typescriptDisabled, true);
+        assert.equal(runResult.typescriptHidden, true);
         const runScreenshotPath = process.env.NCE_RUN_SCREENSHOT_PATH;
         if (runScreenshotPath) {
           fs.writeFileSync(runScreenshotPath, (await win.capturePage()).toPNG());
@@ -3573,9 +3575,20 @@ app.whenReady().then(() => {
         // AltGr+3 is how # is typed on AZERTY and most European layouts. The
         // browser reports it as Ctrl+Alt with key "#", and it must reach the
         // buffer as text rather than being swallowed as a shortcut.
+        //
+        // A real AltGr press produces two things: a keydown that the shortcut
+        // router must not consume, and the text the layout engine then emits.
+        // sendInputEvent does not run the layout engine, so the text half is
+        // sent explicitly as a char event, which is exactly what Chromium
+        // emits after a real AltGr keydown.
         const sendAltGraph = (character) => {
           win.webContents.sendInputEvent({
             type: "keyDown",
+            keyCode: character,
+            modifiers: ["control", "alt"],
+          });
+          win.webContents.sendInputEvent({
+            type: "char",
             keyCode: character,
             modifiers: ["control", "alt"],
           });
@@ -3588,12 +3601,26 @@ app.whenReady().then(() => {
         const buffer = () =>
           run('editor.tabManager.activeFile?.serializeContent?.() ?? ""');
 
-        // The reported bug: # did nothing at all.
+        // The reported bug: the keydown was consumed as an unbound shortcut and
+        // # did nothing. Assert the router leaves it alone.
+        await run(`(() => {
+          window.__nceAltGrPrevented = null;
+          document.addEventListener("keydown", (event) => {
+            if (event.key === "#")
+              window.__nceAltGrPrevented = event.defaultPrevented;
+          }, true);
+          return true;
+        })()`);
         sendAltGraph("#");
         await waitForCondition(async () => (await buffer()) === "#", {
           timeout: 5000,
           description: "# to be typed into the buffer",
         });
+        assert.equal(
+          await run("window.__nceAltGrPrevented"),
+          false,
+          "the AltGr keydown must not be cancelled as a shortcut",
+        );
 
         // The rest of the AltGr class behaves the same way. { auto-pairs, which
         // is the editor's existing smart-typing behaviour, so only the
@@ -3644,7 +3671,35 @@ app.whenReady().then(() => {
           async () =>
             (await run('editor.quickPanel.isOpen("command-palette")')) === true,
           { timeout: 10000, description: "Ctrl+Alt+P to still open the Command Palette" },
-        );
+        ).catch(async (error) => {
+          const diagnostic = await run(`(() => {
+            const seen = [];
+            const onKey = (event) => seen.push({
+              key: event.key,
+              code: event.code,
+              ctrl: event.ctrlKey,
+              alt: event.altKey,
+              defaultPrevented: event.defaultPrevented,
+            });
+            document.addEventListener("keydown", onKey, true);
+            return JSON.stringify({
+              binding: CONFIG_KEYBINDING_GET_KEY("Ctrl+Alt+P")?.action ?? null,
+              eventKey: CONFIG_KEYBINDING_EVENT_KEY({
+                key: "p", code: "KeyP", ctrlKey: true, altKey: true,
+              }),
+              physical: CONFIG_KEYBINDING_PHYSICAL_KEY({
+                key: "p", code: "KeyP", ctrlKey: true, altKey: true,
+              }),
+              shortcutKey: manager.getShortcutKey(
+                CONFIG_KEYBINDING_EVENT_KEY({ key: "p", code: "KeyP", ctrlKey: true, altKey: true }),
+                { ctrlKey: true, altKey: true },
+              ),
+              selected: editor.selected === true,
+              activeElement: document.activeElement?.className || document.activeElement?.tagName,
+            });
+          })()`);
+          throw new Error(`${error.message}\ndiagnostic: ${diagnostic}`);
+        });
         win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
         win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
         await waitForCondition(

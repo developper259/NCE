@@ -248,6 +248,31 @@ test("clicking the main half runs the active file and never opens the menu", asy
   assert.equal(button.menu.isOpen, false);
 });
 
+test("a panel run hands the main process's run id to the manager", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor();
+  // The panel is the one that talks to the main process, so it is the one
+  // that knows the id. Without the handoff the record keeps the null id that
+  // claim() left behind and every event is dropped as unknown.
+  editor.runPanel.run = async () => ({ success: true, runId: "run-from-main" });
+  const button = new ExecutionButton(editor);
+
+  await button.startRun({ mode: "panel" });
+
+  assert.equal(manager.record("/project/main.py").runId, "run-from-main");
+});
+
+test("a refused panel run leaves no run id behind", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor();
+  editor.runPanel.run = async () => ({ success: false, code: "SPAWN_FAILED" });
+  const button = new ExecutionButton(editor);
+
+  await button.startRun({ mode: "panel" });
+
+  assert.equal(manager.record("/project/main.py").runId, null);
+});
+
 test("the idle menu offers Run, Run in Terminal, the disabled builds, and arguments", () => {
   const { ExecutionButton } = load();
   const { editor } = makeEditor();

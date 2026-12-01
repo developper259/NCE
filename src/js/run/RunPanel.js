@@ -37,6 +37,16 @@ class RunPanel {
   static RUNNABLE = RUNNABLE;
 
   /**
+   * How many events one unclaimed run may hold.
+   *
+   * The real hold is the gap between the main process starting to emit and
+   * startRun() resolving: a few events, milliseconds. This cap is far above
+   * that and far below anything that could matter, so it never truncates a
+   * healthy start and never grows without bound if one never resolves.
+   */
+  static MAX_HELD_EVENTS = 500;
+
+  /**
    * Why a file cannot be run, or null when it can.
    *
    * These are the checks the renderer can make without asking the main
@@ -88,6 +98,25 @@ class RunPanel {
     /** True while the view should follow new output. */
     this.following = true;
     this.unsubscribe = null;
+    /**
+     * Events that arrived before any controller had adopted their run id.
+     *
+     * The main process starts a run and begins emitting before startRun()
+     * resolves, so the first events (the runtime, the first output) can land
+     * while the controller still has no id to claim them. Dropping them lost
+     * the runtime line; holding them until adoptRunId() settles it keeps them.
+     */
+    this.unclaimedEvents = [];
+    /**
+     * Run ids whose events were dropped for want of a claim.
+     *
+     * The hold above is a short race, not a queue: if startRun() never
+     * resolves, nothing would ever claim the events and the array would grow
+     * for the life of the panel. A run that overflows its share is abandoned
+     * and remembered here, so its later events are dropped rather than
+     * re-buffered.
+     */
+    this.abandonedRunIds = new Set();
 
     this.element = document.createElement("div");
     this.element.className = "run-panel";
@@ -246,12 +275,60 @@ class RunPanel {
     // which is not necessarily the file on screen.
     const runId = typeof event?.runId === "string" ? event.runId : null;
     const owner = runId ? this.controllerForRunId(runId) : this.controller;
-    if (!owner) return;
+    if (!owner) {
+      // No controller has claimed this run yet. Keep the event; the claim that
+      // follows startRun() replays it in order.
+      if (runId && !this.abandonedRunIds.has(runId)) this.holdEvent(event);
+      return;
+    }
+    this.deliver(owner, event);
+  }
+
+  /**
+   * Hold one event for a run whose controller has not claimed it yet.
+   *
+   * Bounded on purpose. The legitimate hold is a handful of events over a few
+   * milliseconds; anything larger means the start never resolved, and keeping
+   * it would be an unbounded buffer fed by a live process.
+   */
+  holdEvent(event) {
+    const runId = event.runId;
+    if (!this.heldCounts) this.heldCounts = new Map();
+    const held = this.heldCounts.get(runId) || 0;
+    if (held >= RunPanel.MAX_HELD_EVENTS) {
+      this.abandonedRunIds.add(runId);
+      this.heldCounts.delete(runId);
+      this.unclaimedEvents = this.unclaimedEvents.filter((each) => each.runId !== runId);
+      return;
+    }
+    this.heldCounts.set(runId, held + 1);
+    this.unclaimedEvents.push(event);
+  }
+
+  /** Apply one event to its owner and follow the output if the run ended. */
+  deliver(owner, event) {
     const accepted = owner.apply(event);
     if (!accepted) return;
     // A run that has ended is a good moment to stop following, so the final
     // output stays where the user can read it.
     if (owner.isTerminal && this.following) this.scrollToEnd();
+  }
+
+  /**
+   * Replay the events held for this run id, oldest first.
+   *
+   * Called once a controller knows its id. Anything still unclaimed belongs to
+   * another file's run and stays held for it.
+   */
+  claimUnclaimedEvents(controller) {
+    if (!this.unclaimedEvents.length || !controller?.runId) return;
+    const mine = [];
+    const rest = [];
+    for (const event of this.unclaimedEvents)
+      (event.runId === controller.runId ? mine : rest).push(event);
+    this.unclaimedEvents = rest;
+    this.heldCounts?.delete(controller.runId);
+    for (const event of mine) this.deliver(controller, event);
   }
 
   /** The controller that owns a run id, or null when no file claims it. */
@@ -278,6 +355,10 @@ class RunPanel {
   destroy() {
     this.unsubscribeEvents();
     this.entryNodes.clear();
+    // Nothing can claim a held event once the panel is gone.
+    this.unclaimedEvents = [];
+    this.heldCounts?.clear();
+    this.abandonedRunIds.clear();
   }
 
   focus() {
@@ -639,6 +720,7 @@ class RunPanel {
     }
 
     controller.adoptRunId(result.runId);
+    this.claimUnclaimedEvents(controller);
     return { success: true, runId: result.runId };
   }
 

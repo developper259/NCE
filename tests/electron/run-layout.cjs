@@ -60,8 +60,13 @@ module.exports = async function runLayoutAudit({ pythonFile }) {
   await waitFor(() => editor.tabManager.activeFile?.isLoaded === true, "the file to load");
   await sleep(150);
 
-  const action = document.querySelector(".run-action");
-  const button = action.querySelector(".run-action-button");
+  const action = document.querySelector(".execution-button");
+  if (!action) throw new Error("the Run control is not in the tab strip");
+  const button = action.querySelector(".execution-button-main");
+  if (!button) throw new Error("the Run control has no button");
+  // The trigger hides itself when nothing runnable is open, and a hidden
+  // element has no box. The file is opened above, so it should be visible.
+  if (action.hidden) throw new Error("the Run control is hidden with a runnable file open");
   button.click();
   await waitFor(() => editor.runPanel, "the panel to be created");
   const panel = editor.runPanel;
@@ -69,6 +74,9 @@ module.exports = async function runLayoutAudit({ pythonFile }) {
   await sleep(250);
 
   // ---- the control -----------------------------------------------------
+  // The trigger is deliberately small: two icon buttons, no text, no pill.
+  // These read the geometry and the computed style, so a regression to a
+  // labelled or oversized button fails here rather than in a screenshot.
   const buttonStyle = getComputedStyle(button);
   const buttonRect = button.getBoundingClientRect();
   const stripRect = document.querySelector(".file-manager").getBoundingClientRect();
@@ -79,9 +87,28 @@ module.exports = async function runLayoutAudit({ pythonFile }) {
     detail: `${buttonRect.height}px in a ${stripRect.height}px strip`,
   });
   findings.push({
-    check: "button is compact, not a hero button",
-    ok: buttonRect.width < 130 && buttonRect.height < 40,
+    check: "button is a compact icon trigger, not a labelled button",
+    ok: buttonRect.width < 40 && buttonRect.height < 40,
     detail: `${Math.round(buttonRect.width)}x${Math.round(buttonRect.height)}`,
+  });
+  findings.push({
+    check: "the trigger carries no text",
+    ok: (button.textContent || "").trim() === "",
+    detail: JSON.stringify(button.textContent || ""),
+  });
+  findings.push({
+    check: "the trigger has no permanent background",
+    ok:
+      buttonStyle.backgroundColor === "rgba(0, 0, 0, 0)" ||
+      buttonStyle.backgroundColor === "transparent",
+    detail: buttonStyle.backgroundColor,
+  });
+  findings.push({
+    check: "the trigger has no permanent border",
+    ok:
+      buttonStyle.borderTopWidth === "0px" ||
+      buttonStyle.borderTopStyle === "none",
+    detail: `${buttonStyle.borderTopWidth} ${buttonStyle.borderTopStyle}`,
   });
   findings.push({
     check: "button has no decorative shadow",
@@ -100,8 +127,41 @@ module.exports = async function runLayoutAudit({ pythonFile }) {
   });
   findings.push({
     check: "button is not oversized text",
-    ok: parseFloat(buttonStyle.fontSize) <= 13,
+    ok: parseFloat(buttonStyle.fontSize) <= 14,
     detail: `${buttonStyle.fontSize}`,
+  });
+
+  // The icon is the whole affordance, so its size and the chevron's are part
+  // of the contract, along with the gap between the two zones.
+  const icon = button.querySelector("i");
+  const toggle = action.querySelector(".execution-button-toggle");
+  if (!icon) throw new Error("the trigger has no icon");
+  if (!toggle) throw new Error("the trigger has no chevron");
+  const iconSize = parseFloat(getComputedStyle(icon).fontSize);
+  findings.push({
+    check: "the Play/Stop icon is 13-14px",
+    ok: iconSize >= 12.5 && iconSize <= 14.5,
+    detail: `${iconSize}px`,
+  });
+  const chevron = toggle.querySelector("i");
+  const chevronSize = parseFloat(getComputedStyle(chevron).fontSize);
+  findings.push({
+    check: "the chevron is 10-11px",
+    ok: chevronSize >= 9.5 && chevronSize <= 11.5,
+    detail: `${chevronSize}px`,
+  });
+  const gap = Math.round(
+    toggle.getBoundingClientRect().left - button.getBoundingClientRect().right,
+  );
+  findings.push({
+    check: "the two zones are tight, 1-3px apart",
+    ok: gap >= 0 && gap <= 3,
+    detail: `${gap}px`,
+  });
+  findings.push({
+    check: "the trigger is accessible",
+    ok: Boolean(button.getAttribute("aria-label")) && button.type === "button",
+    detail: `${button.type} aria-label=${JSON.stringify(button.getAttribute("aria-label"))}`,
   });
 
   // ---- the panel frame -------------------------------------------------
@@ -200,7 +260,11 @@ module.exports = async function runLayoutAudit({ pythonFile }) {
   });
 
   // ---- the header ------------------------------------------------------
-  const headerRect = panel.header.getBoundingClientRect();
+  // The panel has no header of its own any more: the bottom panel's shared
+  // header carries the title, Stop and Clear. That bar is what must stay thin.
+  const headerRect = editor.bottomPanelManager.root
+    .querySelector(".bottom-panel-header")
+    .getBoundingClientRect();
   findings.push({
     check: "the header is a thin bar, not a banner",
     ok: headerRect.height <= 40,

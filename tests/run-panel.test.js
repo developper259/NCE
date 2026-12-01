@@ -861,6 +861,148 @@ test("a run with no output still says so", async () => {
   assert.match(h.panel.log.renderedText, /No output/);
 });
 
+// ---- events that arrive before the run id is known -------------------------
+
+/**
+ * The main process starts emitting before startRun() resolves, so the first
+ * events (the runtime, the first output) can land while the controller still
+ * has no id. They used to be dropped as belonging to an unknown run, which
+ * lost the runtime line and made the control sit on Starting.
+ */
+test("an event that arrives before the run id is claimed is kept, not dropped", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = harness({
+    file: fileNode(),
+    api: {
+      async startRun() {
+        // Hold the start open so events can arrive first.
+        await gate;
+        return { ok: true, runId: "run-1" };
+      },
+    },
+  });
+
+  const running = h.panel.run();
+  // The controller has no id yet, so these have no owner.
+  h.send({ type: "runtime", runId: "run-1", executable: "/usr/bin/python3", version: "3.14.7", source: "PATH" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "bonjour\n" });
+  assert.equal(h.panel.controller.runId, null, "the id is not known yet");
+
+  release();
+  await running;
+
+  assert.equal(h.panel.controller.runId, "run-1");
+  assert.match(h.panel.log.renderedText, /bonjour/, "the early output survived the claim");
+  assert.equal(h.panel.controller.runtime?.version, "3.14.7", "the early runtime survived the claim");
+});
+
+test("held events are replayed in the order they arrived", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = harness({
+    file: fileNode(),
+    api: {
+      async startRun() {
+        await gate;
+        return { ok: true, runId: "run-1" };
+      },
+    },
+  });
+
+  const running = h.panel.run();
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "one\n" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "two\n" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "three\n" });
+  release();
+  await running;
+
+  const text = h.panel.log.renderedText;
+  assert.ok(
+    text.indexOf("one") < text.indexOf("two") && text.indexOf("two") < text.indexOf("three"),
+    `output was reordered: ${JSON.stringify(text)}`,
+  );
+});
+
+test("a held event for another run is not replayed into this one", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const h = harness({
+    file: fileNode(),
+    api: {
+      async startRun() {
+        await gate;
+        return { ok: true, runId: "run-1" };
+      },
+    },
+  });
+
+  const running = h.panel.run();
+  h.send({ type: "output", runId: "run-other", stream: "stdout", text: "not mine\n" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "mine\n" });
+  release();
+  await running;
+
+  assert.match(h.panel.log.renderedText, /mine/);
+  assert.doesNotMatch(h.panel.log.renderedText, /not mine/);
+});
+
+test("a refused start does not leave held events to leak into the next run", async () => {
+  const h = harness({
+    file: fileNode(),
+    api: {
+      async startRun() {
+        return { ok: false, error: { code: "SPAWN_FAILED", message: "no interpreter" } };
+      },
+    },
+  });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "ghost\n" });
+  await h.panel.run();
+
+  // The next run adopts its own id; the stale event must not appear in it.
+  const second = harness({ file: fileNode() });
+  await second.panel.run();
+  second.send({ type: "output", runId: "run-1", stream: "stdout", text: "fresh\n" });
+  assert.doesNotMatch(second.panel.log.renderedText, /ghost/);
+  assert.match(second.panel.log.renderedText, /fresh/);
+});
+
+test("a run that is never claimed stops being buffered instead of growing forever", async () => {
+  const h = harness({ file: fileNode() });
+  // A start that never resolves: nothing will ever claim these events.
+  h.panel.controller.begin({ path: "/project/main.py" }, null);
+  const cap = h.panel.constructor.MAX_HELD_EVENTS;
+  assert.ok(cap > 0, "the cap must be a real number");
+
+  for (let index = 0; index < cap + 50; index += 1)
+    h.send({ type: "output", runId: "run-stuck", stream: "stdout", text: `line ${index}\n` });
+
+  assert.equal(h.panel.unclaimedEvents.length, 0, "the overflow was released, not kept");
+  assert.equal(h.panel.abandonedRunIds.has("run-stuck"), true);
+
+  // Further events for an abandoned run are dropped rather than re-buffered.
+  h.send({ type: "output", runId: "run-stuck", stream: "stdout", text: "late\n" });
+  assert.equal(h.panel.unclaimedEvents.length, 0);
+});
+
+test("a healthy start is nowhere near the hold cap", async () => {
+  const h = harness({ file: fileNode() });
+  // The cap must not truncate a real start: a handful of early events is the
+  // whole point of the buffer.
+  const cap = h.panel.constructor.MAX_HELD_EVENTS;
+  assert.ok(cap >= 100, `a cap of ${cap} is too tight for a real start`);
+});
+
+test("destroying the panel drops held events, which nothing could claim", async () => {
+  const h = harness({ file: fileNode() });
+  h.panel.controller.begin({ path: "/project/main.py" }, null);
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "held\n" });
+  assert.equal(h.panel.unclaimedEvents.length, 1);
+
+  h.panel.destroy();
+  assert.equal(h.panel.unclaimedEvents.length, 0);
+});
+
 // ---- Subscriptions --------------------------------------------------------
 
 test("the panel subscribes once and unsubscribes on destroy", () => {
