@@ -168,8 +168,7 @@ test("restored panel state is validated and does not restore a PTY session", () 
   assert.equal(manager.panels.get("terminal").view, null);
 });
 
-test("Bottom Panel removes the redundant title and only exposes multi-view navigation", () => {
-  const html = read("src/html/index.html");
+test("Bottom Panel removes the redundant title and only exposes multi-view navigation", () => {  const html = read("src/html/index.html");
   assert.match(html, /class="bottom-panel-views" role="tablist"/);
   const header = html.match(/<header class="bottom-panel-header">([\s\S]*?)<\/header>/)?.[1] || "";
   assert.doesNotMatch(header, /bottom-panel-title|<h2/i);
@@ -200,6 +199,25 @@ test("Bottom Panel removes the redundant title and only exposes multi-view navig
   assert.match(sharedResizerCss, /\.nce-panel-resizer:hover\s*\{[^}]*background-color:\s*var\(--border-accent\)/s);
   assert.match(sharedResizerCss, /\.sidebar-resizer\s*\{[^}]*width:\s*4px/s);
   assert.match(read("src/css/bottomPanel.css"), /\.bottom-panel-resize-handle\s*\{[^}]*height:\s*4px/s);
+});
+
+test("the header puts Run, then Clear, then Close, and keeps Kill for the terminal", () => {
+  const html = read("src/html/index.html");
+  const actions = html.match(/<div class="bottom-panel-actions">([\s\S]*?)<\/header>/)?.[1] || "";
+  const order = [...actions.matchAll(/class="[^"]*bottom-panel-(new|kill|clear|close)[^"]*"/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(order, ["new", "kill", "clear", "close"], "Clear sits between Run and Close");
+
+  // The left button is Run, not New: the Output panel is the one that acts here.
+  assert.match(actions, /bottom-panel-new[^>]*aria-label="Run"/);
+  assert.match(actions, /bottom-panel-new[\s\S]*?fi-rr-play/);
+  assert.doesNotMatch(actions, /bottom-panel-new[\s\S]*?fi-rr-plus/);
+
+  // Clear is the trash icon and starts hidden; only the Output panel shows it.
+  assert.match(actions, /bottom-panel-clear[\s\S]*?fi-rr-trash/);
+  assert.match(actions, /bottom-panel-clear[\s\S]*?\shidden/);
+  assert.match(read("src/css/bottomPanel.css"), /\.bottom-panel-clear\[hidden\]\s*\{\s*display:\s*none/);
 });
 
 test("Terminal clips its layers and replaces xterm's native scrollbar with the NCE scroller", () => {
@@ -412,4 +430,73 @@ test("the kill control only appears for killable panels", () => {
   manager.syncControls();
   assert.equal(killButton.hidden, true);
   assert.equal(killButton.disabled, true);
+});
+
+test("the left button turns into Stop while a run is live, with no second stop", () => {
+  const BottomPanelManager = loadGlobal("src/js/manager/BottomPanelManager.js", "BottomPanelManager", {
+    document: { createElement: () => ({ addEventListener() {} }) },
+    window: {},
+  });
+  const icon = new ElementStub();
+  icon.classList = { values: new Set(), add(...names) { names.forEach((n) => this.values.add(n)); }, remove(...names) { names.forEach((n) => this.values.delete(n)); } };
+  const newButton = new ElementStub();
+  newButton.querySelector = () => icon;
+  const killButton = new ElementStub();
+  const manager = Object.assign(Object.create(BottomPanelManager.prototype), {
+    panels: new Map(),
+    activePanelId: "run",
+    visible: true,
+    height: 250,
+    preferredHeight: 250,
+    viewNavigation: null,
+    newButton,
+    killButton,
+    terminalActionsSlot: null,
+    contentElement: null,
+    toggleButton: null,
+    resizeHandle: null,
+  });
+
+  let live = false;
+  let stopping = false;
+  const calls = [];
+  manager.registerPanel({
+    id: "run",
+    title: "Output",
+    createView() {},
+    onNew() { calls.push("run"); },
+    onKill() { calls.push("stop"); },
+    canKill: () => live,
+    isStopping: () => stopping,
+    primaryToggle: true,
+  });
+
+  // Idle: the button is Run, and there is no separate kill control.
+  manager.syncControls();
+  assert.equal(newButton.getAttribute("aria-label"), "Run");
+  assert.equal(icon.classList.values.has("fi-rr-play"), true);
+  assert.equal(icon.classList.values.has("fi-rr-stop"), false);
+  assert.equal(killButton.hidden, true, "no second stop button beside Run");
+
+  // A run is live: the same button is Stop, with the stop icon, not a trash can.
+  live = true;
+  manager.syncControls();
+  assert.equal(newButton.getAttribute("aria-label"), "Stop");
+  assert.equal(icon.classList.values.has("fi-rr-stop"), true);
+  assert.equal(icon.classList.values.has("fi-rr-play"), false);
+  assert.equal(newButton.disabled, false);
+  assert.equal(killButton.hidden, true, "still no second stop button");
+
+  // Clicking it stops the run; clicking it while idle runs the file.
+  manager.runPrimaryAction();
+  live = false;
+  manager.syncControls();
+  manager.runPrimaryAction();
+  assert.deepEqual(calls, ["stop", "run"]);
+
+  // While stopping, the button is disabled so a second click cannot re-issue it.
+  live = true;
+  stopping = true;
+  manager.syncControls();
+  assert.equal(newButton.disabled, true);
 });

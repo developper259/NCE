@@ -26,13 +26,15 @@ class BottomPanelManager {
       ".bottom-panel-terminal-actions-slot",
     );
     this.closeButton = this.root?.querySelector(".bottom-panel-close");
+    this.clearButton = this.root?.querySelector(".bottom-panel-clear");
     this.toggleButton = editor.domManager.getElement(
       ".bottomBar-terminal-toggle",
     );
 
     this.onToggleClick = () => this.togglePanel("terminal");
-    this.onNewClick = () => this.runActiveAction("onNew");
+    this.onNewClick = () => this.runPrimaryAction();
     this.onKillClick = () => this.runActiveAction("onKill");
+    this.onClearClick = () => this.runActiveAction("onClear");
     this.onCloseClick = () => this.closePanel();
     this.onPointerDown = (event) => this.startResize(event);
     this.onPointerMove = (event) => this.moveResize(event);
@@ -46,6 +48,7 @@ class BottomPanelManager {
     this.toggleButton?.addEventListener("click", this.onToggleClick);
     this.newButton?.addEventListener("click", this.onNewClick);
     this.killButton?.addEventListener("click", this.onKillClick);
+    this.clearButton?.addEventListener("click", this.onClearClick);
     this.closeButton?.addEventListener("click", this.onCloseClick);
     this.viewNavigation?.addEventListener("keydown", this.onViewTabKeyDown);
     this.resizeHandle?.addEventListener("pointerdown", this.onPointerDown);
@@ -317,6 +320,41 @@ class BottomPanelManager {
     return true;
   }
 
+  /**
+   * What the header's left button does right now.
+   *
+   * A panel that declares primaryToggle hands its primary action over to its
+   * kill action while something is live: Run becomes Stop in place, same
+   * button, same slot. That is why the Output panel needs no second stop
+   * control beside it.
+   */
+  resolvePrimaryAction(active) {
+    if (!active) return null;
+    const live = typeof active.canKill === "function" && active.canKill() === true;
+    if (active.primaryToggle && live && typeof active.onKill === "function") {
+      return {
+        action: "onKill",
+        label: "Stop",
+        icon: "fi-rr-stop",
+        disabled: typeof active.isStopping === "function" && active.isStopping() === true,
+      };
+    }
+    if (typeof active.onNew !== "function") return null;
+    return {
+      action: "onNew",
+      label: active.primaryToggle ? "Run" : "New Terminal",
+      icon: active.primaryToggle ? "fi-rr-play" : "fi-rr-plus",
+      disabled: false,
+    };
+  }
+
+  /** Run the left button's current action. Resolved per click, never cached. */
+  runPrimaryAction() {
+    const primary = this.resolvePrimaryAction(this.getActivePanel());
+    if (!primary) return false;
+    return this.runActiveAction(primary.action);
+  }
+
   handleViewTabKeyDown(event) {
     if (!event.target?.matches?.('[role="tab"]')) return false;
     const tabs = [...(this.viewNavigation?.querySelectorAll?.('[role="tab"]') || [])];
@@ -482,11 +520,34 @@ class BottomPanelManager {
         }
       }
     }
-    if (this.newButton) this.newButton.hidden = typeof active?.onNew !== "function";
+    if (this.newButton) {
+      const primary = this.resolvePrimaryAction(active);
+      this.newButton.hidden = !primary;
+      if (primary) {
+        this.newButton.title = primary.label;
+        this.newButton.setAttribute("aria-label", primary.label);
+        this.newButton.disabled = primary.disabled;
+        const icon = this.newButton.querySelector?.("i");
+        if (icon) {
+          icon.classList?.remove("fi-rr-play", "fi-rr-plus", "fi-rr-stop");
+          icon.classList?.add(primary.icon);
+        }
+      }
+    }
     if (this.killButton) {
-      const killable = typeof active?.onKill === "function" && active.canKill?.() !== false;
+      // A primaryToggle panel turns its own button into Stop, so a second stop
+      // control next to it would be the same action offered twice.
+      const killable = typeof active?.onKill === "function" &&
+        active.canKill?.() !== false &&
+        !active.primaryToggle;
       this.killButton.hidden = !killable;
       this.killButton.disabled = !killable;
+    }
+    if (this.clearButton) {
+      // Only the Output panel has output to clear.
+      const clearable = typeof active?.onClear === "function";
+      this.clearButton.hidden = !clearable;
+      this.clearButton.disabled = !clearable;
     }
     if (this.terminalActionsSlot)
       this.terminalActionsSlot.hidden = active?.id !== "terminal";

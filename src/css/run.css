@@ -143,64 +143,6 @@
   font-family: var(--font-ui);
 }
 
-.run-panel-header {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 28px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border-primary);
-  box-sizing: border-box;
-}
-
-.run-panel-heading {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  min-width: 0;
-}
-
-.run-panel-title {
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-
-/* The state word. Colour is a hint, never the only signal: the word is there. */
-.run-panel-status {
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.run-panel-status[data-state="running"] {
-  color: var(--accent-primary);
-}
-
-.run-panel-status[data-state="success"] {
-  color: var(--state-success);
-}
-
-.run-panel-status[data-state="error"] {
-  color: var(--state-error);
-}
-
-.run-panel-status[data-state="cancelled"] {
-  color: var(--text-secondary);
-}
-
-.run-panel-actions {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 6px;
-  align-items: center;
-}
-
 .run-panel-button {
   height: 22px;
   padding: 0 8px;
@@ -228,17 +170,6 @@
 .run-panel-button:disabled {
   cursor: progress;
   opacity: 0.6;
-}
-
-.run-panel-stop {
-  border-color: var(--state-warning);
-  color: var(--state-warning);
-}
-
-.run-panel-stop:hover:not(:disabled) {
-  background: var(--state-warning);
-  border-color: var(--state-warning);
-  color: var(--bg-primary);
 }
 
 /* ---- Run facts: file, language, runtime, result ------------------------- */

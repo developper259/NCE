@@ -344,7 +344,7 @@ test("the runtime is shown once the main process reports it", async () => {
   assert.match(h.panel.infoRuntime.textContent, /project venv/);
 });
 
-test("a successful run shows Finished and the exit code", async () => {
+test("a successful run reports the exit code and no state word", async () => {
   const h = harness({ file: fileNode() });
   await h.panel.run();
   h.send({ type: "state", runId: "run-1", state: "running" });
@@ -360,13 +360,13 @@ test("a successful run shows Finished and the exit code", async () => {
   });
   h.send({ type: "state", runId: "run-1", state: "success" });
 
-  assert.equal(h.panel.status.textContent, "Finished");
-  assert.equal(h.panel.status.dataset.state, "success");
   assert.match(h.panel.infoResult.textContent, /exit 0/);
   assert.match(h.panel.infoResult.textContent, /120 ms/);
+  // The header carries no state word: the outcome is in the exit line.
+  assert.equal(h.panel.element.querySelector?.(".run-panel-status"), null);
 });
 
-test("a non-zero exit shows Failed and the code", async () => {
+test("a non-zero exit reports the code", async () => {
   const h = harness({ file: fileNode() });
   await h.panel.run();
   h.send({ type: "state", runId: "run-1", state: "running" });
@@ -382,13 +382,12 @@ test("a non-zero exit shows Failed and the code", async () => {
   });
   h.send({ type: "state", runId: "run-1", state: "error" });
 
-  assert.equal(h.panel.status.textContent, "Failed");
   assert.match(h.panel.infoResult.textContent, /exit 2/);
   // A program that failed on its own gets no remedy button from NCE.
   assert.equal(h.panel.errorBlock.hidden, true);
 });
 
-test("a cancelled run reads Stopped, not Failed", async () => {
+test("a cancelled run is not reported as a failure", async () => {
   const h = harness({ file: fileNode() });
   await h.panel.run();
   h.send({ type: "state", runId: "run-1", state: "running" });
@@ -405,25 +404,32 @@ test("a cancelled run reads Stopped, not Failed", async () => {
   });
   h.send({ type: "state", runId: "run-1", state: "cancelled" });
 
-  assert.equal(h.panel.status.textContent, "Stopped");
-  assert.equal(h.panel.status.dataset.state, "cancelled");
+  assert.equal(h.panel.controller.state, "cancelled");
+  assert.equal(h.panel.element.dataset.state, "cancelled");
   assert.equal(h.panel.errorBlock.hidden, true);
 });
 
 // ---- Stop -----------------------------------------------------------------
 
-test("Stop is hidden until a run is live and returns after it ends", async () => {
+test("the panel has no header of its own: stopping is the bottom panel's kill", () => {
   const h = harness({ file: fileNode() });
-  assert.equal(h.panel.stopButton.hidden, true);
+  // The Stop line is gone. The kill button in the bottom panel header is the
+  // one control, so the panel must not carry a second copy of it.
+  assert.equal(h.panel.element.querySelector?.(".run-panel-header"), null);
+  assert.equal(h.panel.stopButton, undefined);
+});
+
+test("a state change repaints the bottom panel header controls", async () => {
+  const h = harness({ file: fileNode() });
+  let synced = 0;
+  h.editor.bottomPanelManager = { syncControls: () => { synced += 1; } };
 
   await h.panel.run();
-  assert.equal(h.panel.stopButton.hidden, false);
-
   h.send({ type: "state", runId: "run-1", state: "running" });
-  assert.equal(h.panel.stopButton.hidden, false);
 
-  h.send({ type: "state", runId: "run-1", state: "success" });
-  assert.equal(h.panel.stopButton.hidden, true);
+  // Once for the run and once for the state: the kill button only exists while
+  // a run is live, so the header cannot wait for the next panel switch.
+  assert.ok(synced >= 2, `expected the header to be synced, saw ${synced}`);
 });
 
 test("Stop targets the run id the main process assigned", async () => {
@@ -471,7 +477,9 @@ test("Clear empties the log without stopping the process", async () => {
   h.send({ type: "state", runId: "run-1", state: "running" });
   h.send({ type: "output", runId: "run-1", stream: "stdout", text: "before\n" });
 
-  h.panel.clearButton.click();
+  // The button lives in the bottom panel header now, so the panel exposes the
+  // action it calls rather than owning the control.
+  h.panel.onClear();
 
   assert.equal(h.panel.controller.entries.length, 0);
   assert.equal(h.panel.controller.state, "running");
@@ -484,11 +492,16 @@ test("output keeps arriving after Clear", async () => {
   await h.panel.run();
   h.send({ type: "state", runId: "run-1", state: "running" });
   h.send({ type: "output", runId: "run-1", stream: "stdout", text: "before\n" });
-  h.panel.clearButton.click();
+  h.panel.onClear();
   h.send({ type: "output", runId: "run-1", stream: "stdout", text: "after\n" });
 
   assert.match(h.panel.log.renderedText, /after/);
   assert.doesNotMatch(h.panel.log.renderedText, /before/);
+});
+
+test("the panel header no longer repeats the panel name", () => {
+  const h = harness({ file: fileNode() });
+  assert.equal(h.panel.element.querySelector?.(".run-panel-title"), null);
 });
 
 // ---- Errors ---------------------------------------------------------------

@@ -81,7 +81,11 @@ class Editor {
       },
       onNew: () => this.runPanel?.run(),
       onKill: () => this.runPanel?.stop(),
+      onClear: () => this.runPanel?.onClear(),
       canKill: () => Boolean(this.runPanel?.controller?.canStop),
+      isStopping: () => Boolean(this.runPanel?.controller?.isStopping),
+      // Run and Stop are one button: it turns into Stop while a run is live.
+      primaryToggle: true,
     });
     // The Run control lives in the tab strip, next to the file it acts on.
     this.runAction = new RunAction(this);

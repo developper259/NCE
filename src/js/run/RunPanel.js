@@ -90,67 +90,21 @@ class RunPanel {
     this.element = document.createElement("div");
     this.element.className = "run-panel";
 
-    this.header = this.buildHeader();
     this.info = this.buildInfo();
     this.log = this.buildLog();
     this.errorBlock = this.buildErrorBlock();
     this.jumpButton = this.buildJumpButton();
 
     this.logWrap.append(this.log, this.jumpButton);
-    this.element.append(this.header, this.info, this.errorBlock, this.logWrap);
+    this.element.append(this.info, this.errorBlock, this.logWrap);
 
     this.log.addEventListener("scroll", () => this.syncFollow());
-    this.clearButton.addEventListener("click", () => this.clear());
-    this.stopButton.addEventListener("click", () => void this.stop());
 
     this.subscribe();
     this.render();
   }
 
   // ---- construction -------------------------------------------------------
-
-  buildHeader() {
-    const header = document.createElement("div");
-    header.className = "run-panel-header";
-
-    const title = document.createElement("span");
-    title.className = "run-panel-title";
-    title.textContent = "OUTPUT";
-
-    this.status = document.createElement("span");
-    this.status.className = "run-panel-status";
-    this.status.setAttribute("role", "status");
-    this.status.setAttribute("aria-live", "polite");
-
-    const heading = document.createElement("div");
-    heading.className = "run-panel-heading";
-    heading.append(title, this.status);
-
-    const actions = document.createElement("div");
-    actions.className = "run-panel-actions";
-
-    this.stopButton = document.createElement("button");
-    this.stopButton.type = "button";
-    this.stopButton.className = "run-panel-button run-panel-stop";
-    this.stopButton.textContent = "Stop";
-    this.stopButton.title = "Stop the running program";
-    this.stopButton.setAttribute("aria-label", "Stop the running program");
-    this.stopButton.hidden = true;
-
-    this.clearButton = document.createElement("button");
-    this.clearButton.type = "button";
-    this.clearButton.className = "run-panel-button";
-    this.clearButton.textContent = "Clear";
-    this.clearButton.title = "Clear the output. The program keeps running.";
-    this.clearButton.setAttribute(
-      "aria-label",
-      "Clear the output. The program keeps running.",
-    );
-
-    actions.append(this.stopButton, this.clearButton);
-    header.append(heading, actions);
-    return header;
-  }
 
   buildInfo() {
     const info = document.createElement("div");
@@ -271,40 +225,14 @@ class RunPanel {
     const state = this.controller.state;
     this.element.dataset.state = state;
 
-    this.status.textContent = this.statusLabel();
-    this.status.dataset.state = state;
-
-    this.stopButton.hidden = !this.controller.canStop;
-    this.stopButton.disabled = this.controller.isStopping;
-    this.stopButton.textContent = this.controller.isStopping ? "Stopping…" : "Stop";
+    // Stopping a run is the bottom panel header's kill button, so the header has
+    // to hear about every state change: that button only exists while a run is
+    // live. Without this it would keep whatever it read when the panel opened.
+    this.editor.bottomPanelManager?.syncControls?.();
 
     this.renderInfo();
     this.renderError();
     this.renderEmptyState();
-  }
-
-  /** The word shown next to OUTPUT. Short, and true to the process. */
-  statusLabel() {
-    switch (this.controller.state) {
-      case RunController.STATES.IDLE:
-        return "";
-      case RunController.STATES.RESOLVING:
-        return "Resolving";
-      case RunController.STATES.STARTING:
-        return "Starting";
-      case RunController.STATES.RUNNING:
-        return "Running";
-      case RunController.STATES.STOPPING:
-        return "Stopping";
-      case RunController.STATES.SUCCESS:
-        return "Finished";
-      case RunController.STATES.CANCELLED:
-        return "Stopped";
-      case RunController.STATES.ERROR:
-        return "Failed";
-      default:
-        return "";
-    }
   }
 
   renderInfo() {
@@ -660,6 +588,17 @@ class RunPanel {
     this.controller.clear();
     this.clearLogNodes();
     this.renderEmptyState();
+  }
+
+  /**
+   * The bottom panel's clear action.
+   *
+   * The panel header owns the button, so this is the hook it calls. It is the
+   * same work as clear(), named for the panel contract.
+   */
+  onClear() {
+    this.clear();
+    return true;
   }
 
   clearLogNodes() {
