@@ -107,7 +107,7 @@ function fileNode(overrides = {}) {
 /**
  * Build a RunAction over a stub panel whose controller state the test drives.
  */
-function setup({ file, panelState = {}, api = {} } = {}) {
+function setup({ file, panelState = {}, api = {}, root = "/project" } = {}) {
   const document = createDocument();
   const RunAction = loadGlobals(
     ["src/js/run/RunController.js", "src/js/run/RunPanel.js", "src/js/run/RunAction.js"],
@@ -135,7 +135,7 @@ function setup({ file, panelState = {}, api = {} } = {}) {
   const editor = {
     api,
     tabManager: { activeFile: file },
-    fileExplorer: { rootPath: "/project" },
+    fileExplorer: { rootPath: root },
     runPanel: panel,
     bottomPanelManager: {
       async openPanel(id) {
@@ -379,24 +379,48 @@ test("a file restored before its folder opens is probed again once it arrives", 
   // Startup restores the open tabs first and opens the workspace afterwards, so
   // the first probe has no root to resolve against. Caching that answer would
   // hide Run for a file that runs perfectly well.
-  const api = resolvingApi({ available: false, code: "NO_ACTIVE_WORKSPACE" });
-  const { action, editor } = setup({ file: fileNode(), api });
-  editor.fileExplorer.rootPath = "";
+  const api = resolvingApi({ available: true });
+  const { action, editor } = setup({ file: fileNode(), api, root: "" });
 
   action.refresh();
   await flush();
-  assert.equal(action.element.hidden, true, "no workspace, no runtime to resolve");
+  assert.equal(api.requests.length, 0, "there is no root to resolve against yet");
+  assert.equal(action.element.hidden, true);
 
-  api.resolveRun = (request) => {
-    api.requests.push(request);
-    return Promise.resolve({ available: true });
-  };
   editor.fileExplorer.rootPath = "/project";
   action.refresh();
   await flush();
 
-  assert.equal(api.requests.length, 2, "the folder arriving re-asks the question");
-  assert.equal(api.requests[1].projectRoot, "/project");
+  assert.equal(api.requests.length, 1, "the folder arriving asks the question");
+  assert.equal(api.requests[0].projectRoot, "/project");
+  assert.equal(action.element.hidden, false);
+  assert.equal(action.element.dataset.mode, "run");
+});
+
+test("returning to an already-answered tab does not hide Run again", async () => {
+  // Every answer is kept, not just the last one. Re-probing on each tab switch
+  // would hide the control for as long as the probe takes, which reads as the
+  // button flickering away.
+  const api = resolvingApi({ available: true });
+  const { action, editor } = setup({ file: fileNode(), api });
+  await flush();
+  assert.equal(api.requests.length, 1);
+
+  editor.tabManager.activeFile = fileNode({
+    id: 2,
+    name: "app.js",
+    path: "/project/app.js",
+    language: "javascript",
+  });
+  action.refresh();
+  await flush();
+  assert.equal(api.requests.length, 2);
+
+  // Back to the first tab: answered already, so no third probe and no gap.
+  editor.tabManager.activeFile = fileNode();
+  action.refresh();
+
+  assert.equal(api.requests.length, 2, "the answer was reused");
   assert.equal(action.element.hidden, false);
   assert.equal(action.element.dataset.mode, "run");
 });

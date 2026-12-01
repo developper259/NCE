@@ -16,14 +16,22 @@ class RunAction {
     this.panel = null;
 
     /**
-     * What the last runtime probe said about the active file.
+     * What the runtime probe has said, per file.
+     *
+     * Keyed by workspace, path, language and strategy, because those are what
+     * the probe resolves against. Keeping every answer, not just the last one,
+     * is what stops the control from blinking: switching back to a tab that was
+     * already answered repaints from the cache instead of hiding Run again
+     * while a fresh probe runs.
      *
      * `available` is deliberately three-valued: `null` means the probe has not
      * answered yet, which is not the same as "missing". Only a real `false`
      * hides the control, so a slow or failed probe never removes a button that
      * would have worked.
      */
-    this.runtime = { key: null, available: null, reason: null };
+    this.runtimeAnswers = new Map();
+    /** The key the control is currently showing an answer for. */
+    this.runtimeKey = null;
 
     this.element = document.createElement("div");
     this.element.className = "run-action";
@@ -101,20 +109,24 @@ class RunAction {
     // asked about again once the folder arrives, not answered from a cache
     // entry that was recorded when there was no workspace at all.
     const key = [workspace, file.path, target.language, target.strategy].join("\u0000");
-    if (this.runtime.key === key) return;
-    this.runtime = { key, available: null, reason: null };
+    this.runtimeKey = key;
+    if (this.runtimeAnswers.has(key)) return;
 
     const api = this.editor.api;
     if (typeof api?.resolveRun !== "function") {
       // A build without the probe cannot be asked, and the main process still
       // refuses a start with a real reason. Do not hide a control that works.
-      this.runtime.available = true;
+      this.runtimeAnswers.set(key, { available: true, reason: null });
       return;
     }
 
     if (!workspace) {
-      this.runtime.available = false;
-      this.runtime.reason = "Open a folder before running a file.";
+      // Not cached: the folder arriving is a different question, and this
+      // answer would be wrong the moment it does.
+      this.runtimeAnswers.set(key, {
+        available: false,
+        reason: "Open a folder before running a file.",
+      });
       return;
     }
 
@@ -129,16 +141,16 @@ class RunAction {
 
     Promise.resolve(api.resolveRun(request))
       .then((result) => {
-        if (this.runtime.key !== key) return;
-        this.runtime.available = result?.available === true;
-        this.runtime.reason = result?.reason || null;
-        this.render();
+        this.runtimeAnswers.set(key, {
+          available: result?.available === true,
+          reason: result?.reason || null,
+        });
+        if (this.runtimeKey === key) this.render();
       })
       .catch(() => {
-        if (this.runtime.key !== key) return;
         // A probe that could not answer is not proof the runtime is missing.
-        this.runtime.available = true;
-        this.render();
+        this.runtimeAnswers.set(key, { available: true, reason: null });
+        if (this.runtimeKey === key) this.render();
       });
   }
 
@@ -161,14 +173,14 @@ class RunAction {
     const file = this.editor.tabManager?.activeFile;
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
     if (!target.runnable) return { mode: "hidden", reason: target.reason };
-    if (this.runtime.available === false)
+
+    const answer = this.runtimeAnswers.get(this.runtimeKey);
+    if (answer?.available === false)
       return {
         mode: "hidden",
-        reason:
-          this.runtime.reason ||
-          `The ${target.label} runtime is not installed.`,
+        reason: answer.reason || `The ${target.label} runtime is not installed.`,
       };
-    if (this.runtime.available !== true) return { mode: "checking" };
+    if (answer?.available !== true) return { mode: "checking" };
     return { mode: "run", target };
   }
 
