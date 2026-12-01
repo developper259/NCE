@@ -254,6 +254,12 @@ class RunController {
     this.entries = [];
     this.characters = 0;
     this.droppedEntries = 0;
+    // The facts line describes the run whose output was just cleared. Leaving
+    // the target in place would keep that line on screen above an empty log,
+    // so clearing output also forgets what produced it.
+    this.target = null;
+    this.runtime = null;
+    this.exit = null;
     this.notify();
   }
 

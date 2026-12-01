@@ -501,6 +501,56 @@ test("output keeps arriving after Clear", async () => {
   assert.doesNotMatch(h.panel.log.renderedText, /before/);
 });
 
+// ---- The facts line -------------------------------------------------------
+
+// The line naming the file, its language and its runtime describes a run. It
+// has no business being on screen before one has happened.
+
+test("the facts line is hidden before any run", () => {
+  const h = harness({ file: fileNode() });
+
+  assert.equal(h.panel.info.hidden, true);
+  assert.equal(h.panel.infoFile.textContent, "");
+});
+
+test("the facts line appears once a run starts", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+
+  assert.equal(h.panel.info.hidden, false);
+  assert.equal(h.panel.infoFile.textContent, "main.py");
+  assert.equal(h.panel.infoLanguage.textContent, "Python");
+});
+
+test("Clear hides the facts line again", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "running" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "before\n" });
+  assert.equal(h.panel.info.hidden, false);
+
+  h.panel.onClear();
+
+  assert.equal(h.panel.info.hidden, true);
+  assert.equal(h.panel.infoFile.textContent, "");
+  assert.equal(h.panel.infoResult.textContent, "");
+});
+
+test("Clear forgets the run it described, not just its text", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "runtime", runId: "run-1", executable: "python", version: "3.12.1", source: "project-venv" });
+  h.send({ type: "state", runId: "run-1", state: "success" });
+  h.send({ type: "exit", runId: "run-1", exitCode: 0, durationMs: 120 });
+
+  h.panel.onClear();
+
+  assert.equal(h.panel.controller.target, null);
+  assert.equal(h.panel.controller.runtime, null);
+  assert.equal(h.panel.controller.exit, null);
+  assert.equal(h.panel.infoRuntime.textContent, "");
+});
+
 test("the panel header no longer repeats the panel name", () => {
   const h = harness({ file: fileNode() });
   assert.equal(h.panel.element.querySelector?.(".run-panel-title"), null);

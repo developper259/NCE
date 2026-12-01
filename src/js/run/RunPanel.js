@@ -239,7 +239,18 @@ class RunPanel {
     const { target, runtime, exit } = this.controller;
     const hasRun = Boolean(target);
     this.info.hidden = !hasRun;
-    if (!hasRun) return;
+    if (!hasRun) {
+      // Empty the spans as well as hiding them. A hidden block that still holds
+      // the last file's name is one CSS change away from showing it again.
+      this.infoFile.textContent = "";
+      this.infoFile.title = "";
+      this.infoLanguage.textContent = "";
+      this.infoRuntime.textContent = "";
+      this.infoRuntime.title = "";
+      this.infoResult.textContent = "";
+      delete this.infoResult.dataset.state;
+      return;
+    }
 
     this.infoFile.textContent = target.name || target.path || "";
     this.infoFile.title = target.path || "";

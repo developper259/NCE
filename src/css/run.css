@@ -187,6 +187,13 @@
   line-height: 1.4;
 }
 
+/* The facts line describes a run. Before one has started there is nothing to
+   state, and `display: flex` above would otherwise win over the hidden
+   attribute, leaving an empty bordered strip where the file name goes. */
+.run-panel-info[hidden] {
+  display: none;
+}
+
 .run-panel-info-file {
   overflow: hidden;
   max-width: 40%;
