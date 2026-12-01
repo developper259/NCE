@@ -474,14 +474,62 @@ class RunPanel {
   // ---- commands -----------------------------------------------------------
 
   /**
+   * Ask what to do with unsaved changes before running.
+   *
+   * Run executes the file on disk, so a dirty buffer has to be resolved first:
+   * Save writes it, Don't Save runs what is already on disk, Cancel aborts.
+   * The prompt is the editor's own, so the wording and the buttons match the
+   * one shown when closing a tab.
+   *
+   * Returns "proceed" when the run may continue, or "cancel" when it may not.
+   */
+  async resolveUnsavedChanges(file) {
+    if (file.isSaved !== false) return "proceed";
+
+    const popup = this.editor.savePopupManager;
+    if (typeof popup?.confirmClose !== "function") {
+      // Without the prompt there is no way to ask, and running a buffer the
+      // disk does not have would execute something other than what is shown.
+      return "cancel";
+    }
+
+    let choice;
+    try {
+      choice = await popup.confirmClose(file.id);
+    } catch {
+      return "cancel";
+    }
+
+    if (choice === "save") {
+      const saved = await this.saveFile(file);
+      return saved ? "proceed" : "cancel";
+    }
+    if (choice === "dontSave") return "proceed";
+    return "cancel";
+  }
+
+  /**
    * Run the active file.
    *
-   * Unsaved changes are never silently ignored: the file is saved first, and
-   * if the save fails the run does not happen.
+   * Unsaved changes are never silently ignored: they are resolved with the
+   * save prompt first, and a cancel means the file is not run at all.
    */
   async run() {
     if (this.controller.isLive) return { success: false, code: "ALREADY_RUNNING" };
+    // Claim the run before the first await. The save prompt and the save itself
+    // are asynchronous, so a second click would otherwise get past the guard
+    // above and start a second process while the first was still asking.
+    this.controller.begin(null, null);
+    try {
+      return await this.startRun();
+    } catch (error) {
+      this.controller.reset();
+      this.render();
+      throw error;
+    }
+  }
 
+  async startRun() {
     const file = this.editor.tabManager?.activeFile;
     // Run saves the file before starting, so an unsaved file is still runnable.
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
@@ -505,18 +553,27 @@ class RunPanel {
       return { success: false, code: "UNAVAILABLE", reason: "Running files is unavailable in this build." };
     }
 
-    // Save before running so the program sees exactly what is on screen.
-    if (file.isSaved === false) {
-      const saved = await this.saveFile(file);
-      if (!saved) {
-        this.controller.reset();
-        this.render();
-        return {
-          success: false,
-          code: "NOT_SAVED",
-          reason: "The file could not be saved, so it was not run.",
-        };
-      }
+    // Resolve the dirty buffer before anything else: Save writes it, Don't Save
+    // runs the file as it is on disk, Cancel aborts without starting.
+    if ((await this.resolveUnsavedChanges(file)) === "cancel") {
+      this.controller.reset();
+      this.render();
+      return {
+        success: false,
+        code: "CANCELLED",
+        reason: "The file was not saved, so it was not run.",
+      };
+    }
+
+    // A file that was never saved has no path on disk to execute yet.
+    if (!file.path) {
+      this.controller.reset();
+      this.render();
+      return {
+        success: false,
+        code: "NOT_SAVED",
+        reason: "Save the file before running it.",
+      };
     }
 
     // A snapshot of the target, so a later tab switch cannot change what the

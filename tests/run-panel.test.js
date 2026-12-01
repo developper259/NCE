@@ -565,7 +565,39 @@ test("a runner exception becomes a readable failure", async () => {
 
 // ---- Files ----------------------------------------------------------------
 
-test("an unsaved file is saved before it runs", async () => {
+test("an unsaved file is offered the save prompt before it runs", async () => {
+  let saved = 0;
+  const choices = [];
+  const file = fileNode({ isSaved: false });
+  const h = harness({
+    file,
+    api: {
+      async startRun(request) {
+        h.calls.push(["start", request]);
+        return { ok: true, runId: "run-1" };
+      },
+    },
+  });
+  h.editor.savePopupManager = {
+    async confirmClose(id) {
+      choices.push(id);
+      return "save";
+    },
+  };
+  h.editor.tabManager.saveFileOnce = async (target) => {
+    saved += 1;
+    target.isSaved = true;
+    return true;
+  };
+
+  const result = await h.panel.run();
+  assert.deepEqual(choices, [file.id], "the prompt is shown for the active file");
+  assert.equal(saved, 1);
+  assert.equal(result.success, true);
+  assert.equal(h.calls.length, 1, "the file runs after saving");
+});
+
+test("Don't Save runs the file as it is on disk", async () => {
   let saved = 0;
   const file = fileNode({ isSaved: false });
   const h = harness({
@@ -577,25 +609,71 @@ test("an unsaved file is saved before it runs", async () => {
       },
     },
   });
-  h.editor.tabManager.saveFileOnce = async (target) => {
+  h.editor.savePopupManager = { confirmClose: async () => "dontSave" };
+  h.editor.tabManager.saveFileOnce = async () => {
     saved += 1;
-    target.isSaved = true;
     return true;
   };
 
   const result = await h.panel.run();
-  assert.equal(saved, 1);
+  assert.equal(saved, 0, "nothing is written to disk");
+  assert.equal(result.success, true);
+  assert.equal(h.calls.length, 1, "the file still runs");
+});
+
+test("Cancel does not run the file", async () => {
+  const file = fileNode({ isSaved: false });
+  const h = harness({ file });
+  h.editor.savePopupManager = { confirmClose: async () => "cancel" };
+  h.editor.tabManager.saveFileOnce = async () => true;
+
+  const result = await h.panel.run();
+  assert.equal(result.success, false);
+  assert.equal(result.code, "CANCELLED");
+  assert.equal(h.calls.length, 0, "no process is started");
+});
+
+test("a saved file is never prompted", async () => {
+  let prompted = 0;
+  const h = harness({ file: fileNode() });
+  h.editor.savePopupManager = {
+    async confirmClose() {
+      prompted += 1;
+      return "cancel";
+    },
+  };
+
+  const result = await h.panel.run();
+  assert.equal(prompted, 0);
   assert.equal(result.success, true);
 });
 
-test("a file that cannot be saved is not run", async () => {
-  const file = fileNode({ isSaved: false });
-  const h = harness({ file });
+test("a save that fails after choosing Save does not run the file", async () => {
+  const h = harness({ file: fileNode({ isSaved: false }) });
+  h.editor.savePopupManager = { confirmClose: async () => "save" };
   h.editor.tabManager.saveFileOnce = async () => false;
 
   const result = await h.panel.run();
   assert.equal(result.success, false);
-  assert.equal(result.code, "NOT_SAVED");
+  assert.equal(h.calls.length, 0);
+});
+
+test("a file that was never saved is not run even after Don't Save", async () => {
+  const h = harness({ file: fileNode({ isSaved: false, path: "" }) });
+  h.editor.savePopupManager = { confirmClose: async () => "dontSave" };
+
+  const result = await h.panel.run();
+  assert.equal(result.success, false);
+  assert.equal(result.code, "NOT_RUNNABLE", "a file with no path cannot be run");
+  assert.equal(h.calls.length, 0, "there is no path on disk to execute");
+});
+
+test("without the prompt an unsaved file is not run", async () => {
+  const h = harness({ file: fileNode({ isSaved: false }) });
+
+  const result = await h.panel.run();
+  assert.equal(result.success, false);
+  assert.equal(result.code, "CANCELLED");
   assert.equal(h.calls.length, 0);
 });
 
