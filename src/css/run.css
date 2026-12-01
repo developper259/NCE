@@ -27,6 +27,13 @@
   );
 }
 
+/* The control is not offered at all when the active language has no runtime on
+   this machine, or while the probe is still answering. `display: flex` above
+   wins over the hidden attribute on its own, so the state is stated here. */
+.run-action[hidden] {
+  display: none;
+}
+
 .run-action-button {
   display: inline-flex;
   align-items: center;

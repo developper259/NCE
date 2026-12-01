@@ -135,6 +135,7 @@ function setup({ file, panelState = {}, api = {} } = {}) {
   const editor = {
     api,
     tabManager: { activeFile: file },
+    fileExplorer: { rootPath: "/project" },
     runPanel: panel,
     bottomPanelManager: {
       async openPanel(id) {
@@ -148,46 +149,53 @@ function setup({ file, panelState = {}, api = {} } = {}) {
   return { action, editor, calls, controller, panel };
 }
 
-// ---- enabled / disabled ---------------------------------------------------
+/** Let the runtime probe's promise settle. */
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
 
-test("Run is enabled for a saved Python file", () => {
+// ---- offered / not offered ------------------------------------------------
+
+test("Run is shown for a saved Python file", () => {
   const { action } = setup({ file: fileNode() });
+  assert.equal(action.element.hidden, false);
   assert.equal(action.button.disabled, false);
   assert.equal(action.element.dataset.mode, "run");
   assert.equal(action.label.textContent, "Run");
 });
 
-test("Run is disabled with a reason for TypeScript", () => {
+test("Run is not shown for TypeScript", () => {
   const { action } = setup({ file: fileNode({ name: "a.ts", language: "typescript" }) });
-  assert.equal(action.button.disabled, true);
-  assert.equal(action.element.dataset.mode, "disabled");
+  assert.equal(action.element.hidden, true);
+  assert.equal(action.element.dataset.mode, "hidden");
   assert.match(action.button.title, /build step/);
 });
 
-test("Run is disabled for an unsupported language", () => {
+test("Run is not shown for an unsupported language", () => {
   const { action } = setup({ file: fileNode({ name: "a.rb", language: "ruby" }) });
-  assert.equal(action.button.disabled, true);
+  assert.equal(action.element.hidden, true);
   assert.match(action.button.title, /not supported/);
 });
 
-test("Run is disabled when no file is open", () => {
+test("Run is not shown when no file is open", () => {
   const { action } = setup({ file: null });
-  assert.equal(action.button.disabled, true);
+  assert.equal(action.element.hidden, true);
   assert.match(action.button.title, /Open a file/);
 });
 
-test("Run is disabled for an unsaved file, and says why", () => {
+test("an unsaved file stays clickable so Run can ask about it", () => {
   const { action } = setup({ file: fileNode({ isSaved: false }) });
-  assert.equal(action.button.disabled, true);
-  assert.match(action.button.title, /Save the file/);
+  assert.equal(action.element.hidden, false);
+  assert.equal(action.button.disabled, false);
+  assert.equal(action.element.dataset.mode, "run");
 });
 
 test("the button carries an accessible label in every state", () => {
   const enabled = setup({ file: fileNode() });
   assert.equal(enabled.action.button.getAttribute("aria-label"), "Run main.py");
 
-  const disabled = setup({ file: fileNode({ language: "ruby", name: "a.rb" }) });
-  assert.match(disabled.action.button.getAttribute("aria-label"), /not supported/);
+  const hidden = setup({ file: fileNode({ language: "ruby", name: "a.rb" }) });
+  assert.match(hidden.action.button.getAttribute("aria-label"), /not supported/);
 
   const stopping = setup({ file: fileNode(), panelState: { isStopping: true } });
   assert.match(stopping.action.button.getAttribute("aria-label"), /Waiting/);
@@ -230,7 +238,7 @@ test("a stopping run cannot be clicked into a second stop", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("a disabled control does nothing when clicked", async () => {
+test("a control that is not offered does nothing when clicked", async () => {
   const { action, calls } = setup({ file: fileNode({ language: "ruby", name: "a.rb" }) });
   await action.onClick();
   assert.equal(calls.length, 0);
@@ -238,15 +246,15 @@ test("a disabled control does nothing when clicked", async () => {
 
 test("refresh follows the active file", () => {
   const { action, editor } = setup({ file: fileNode() });
-  assert.equal(action.button.disabled, false);
+  assert.equal(action.element.hidden, false);
 
   editor.tabManager.activeFile = fileNode({ name: "a.ts", language: "typescript" });
   action.refresh();
-  assert.equal(action.button.disabled, true);
+  assert.equal(action.element.hidden, true);
 
   editor.tabManager.activeFile = fileNode({ name: "b.js", language: "javascript" });
   action.refresh();
-  assert.equal(action.button.disabled, false);
+  assert.equal(action.element.hidden, false);
 });
 
 test("the control mounts at the end of the tab strip", () => {
@@ -265,4 +273,103 @@ test("the control mounts at the end of the tab strip", () => {
   const action = new RunAction({ tabManager: { activeFile: fileNode() } });
   assert.equal(action.mount(), true);
   assert.equal(parent.children[1], action.element);
+});
+
+// ---- runtime availability -------------------------------------------------
+
+/** An api whose Run:resolve probe answers with `answer`. */
+function resolvingApi(answer) {
+  const requests = [];
+  return {
+    requests,
+    resolveRun(request) {
+      requests.push(request);
+      return Promise.resolve(answer);
+    },
+  };
+}
+
+test("the control is not shown when the language runtime is not installed", async () => {
+  const api = resolvingApi({ available: false, code: "RUNTIME_UNAVAILABLE" });
+  const { action } = setup({ file: fileNode(), api });
+
+  await flush();
+
+  assert.equal(action.element.hidden, true, "Run is not offered at all");
+  assert.equal(action.element.dataset.mode, "hidden");
+  assert.equal(action.button.disabled, true);
+  assert.equal(api.requests.length, 1, "the probe is asked once");
+  assert.equal(api.requests[0].language, "python");
+  assert.equal(api.requests[0].target, "/project/main.py");
+});
+
+test("the control is shown once the runtime is confirmed", async () => {
+  const api = resolvingApi({ available: true, executable: "python", version: "3.12.1" });
+  const { action } = setup({ file: fileNode(), api });
+
+  await flush();
+
+  assert.equal(action.element.hidden, false);
+  assert.equal(action.element.dataset.mode, "run");
+  assert.equal(action.button.disabled, false);
+});
+
+test("the control stays hidden while the probe has not answered", () => {
+  const api = { resolveRun: () => new Promise(() => {}) };
+  const { action } = setup({ file: fileNode(), api });
+
+  assert.equal(action.element.hidden, true, "a pending probe does not promise a runtime");
+  assert.equal(action.element.dataset.mode, "checking");
+  assert.equal(action.button.disabled, true);
+});
+
+test("a probe that fails does not hide a control that would have worked", async () => {
+  const api = { resolveRun: () => Promise.reject(new Error("ipc unavailable")) };
+  const { action } = setup({ file: fileNode(), api });
+
+  await flush();
+
+  assert.equal(action.element.hidden, false);
+  assert.equal(action.element.dataset.mode, "run");
+});
+
+test("a build without the probe keeps the control", () => {
+  const { action } = setup({ file: fileNode(), api: {} });
+
+  assert.equal(action.element.hidden, false);
+  assert.equal(action.element.dataset.mode, "run");
+});
+
+test("switching files re-probes instead of reusing the previous answer", async () => {
+  const api = resolvingApi({ available: false, code: "RUNTIME_UNAVAILABLE" });
+  const { action, editor } = setup({ file: fileNode(), api });
+  await flush();
+  assert.equal(action.element.hidden, true);
+
+  api.resolveRun = (request) => {
+    api.requests.push(request);
+    return Promise.resolve({ available: true });
+  };
+  editor.tabManager.activeFile = fileNode({
+    id: 2,
+    name: "app.js",
+    path: "/project/app.js",
+    language: "javascript",
+  });
+  action.refresh();
+  await flush();
+
+  assert.equal(api.requests.length, 2);
+  assert.equal(api.requests[1].language, "javascript");
+  assert.equal(action.element.hidden, false);
+});
+
+test("a live run still becomes Stop even when the probe said unavailable", async () => {
+  const api = resolvingApi({ available: false, code: "RUNTIME_UNAVAILABLE" });
+  const { action } = setup({ file: fileNode(), api, panelState: { canStop: true } });
+
+  await flush();
+
+  assert.equal(action.element.hidden, false, "a running process is always stoppable");
+  assert.equal(action.element.dataset.mode, "stop");
 });

@@ -15,6 +15,16 @@ class RunAction {
     this.editor = editor;
     this.panel = null;
 
+    /**
+     * What the last runtime probe said about the active file.
+     *
+     * `available` is deliberately three-valued: `null` means the probe has not
+     * answered yet, which is not the same as "missing". Only a real `false`
+     * hides the control, so a slow or failed probe never removes a button that
+     * would have worked.
+     */
+    this.runtime = { key: null, available: null, reason: null };
+
     this.element = document.createElement("div");
     this.element.className = "run-action";
 
@@ -57,9 +67,65 @@ class RunAction {
   }
 
   /**
+   * Ask the main process whether this file's runtime is installed.
+   *
+   * Only the main process can look at the machine, so the renderer cannot
+   * answer this itself. The answer is cached per file, because the control is
+   * repainted on every tab change and every run event and must not spawn a
+   * probe each time.
+   */
+  syncRuntime(file, target) {
+    const key = [file.path, target.language, target.strategy].join("\u0000");
+    if (this.runtime.key === key) return;
+    this.runtime = { key, available: null, reason: null };
+
+    const api = this.editor.api;
+    if (typeof api?.resolveRun !== "function") {
+      // A build without the probe cannot be asked, and the main process still
+      // refuses a start with a real reason. Do not hide a control that works.
+      this.runtime.available = true;
+      return;
+    }
+
+    const root = this.editor.fileExplorer?.rootPath;
+    if (typeof root !== "string" || !root.trim()) {
+      this.runtime.available = false;
+      this.runtime.reason = "Open a folder before running a file.";
+      return;
+    }
+
+    const request = {
+      strategy: target.strategy,
+      projectRoot: root,
+      workspaceRoot: root,
+      target: file.path,
+      language: target.language,
+      name: file.name,
+    };
+
+    Promise.resolve(api.resolveRun(request))
+      .then((result) => {
+        if (this.runtime.key !== key) return;
+        this.runtime.available = result?.available === true;
+        this.runtime.reason = result?.reason || null;
+        this.render();
+      })
+      .catch(() => {
+        if (this.runtime.key !== key) return;
+        // A probe that could not answer is not proof the runtime is missing.
+        this.runtime.available = true;
+        this.render();
+      });
+  }
+
+  /**
    * What the button should say and do right now.
    *
-   * `mode` is one of: run, stop, stopping, disabled.
+   * `mode` is one of: run, stop, stopping, disabled, checking, hidden.
+   * Only `run`, `stop` and `stopping` are actually shown. Everything else means
+   * NCE does not offer Run for this file: no file is open, the file cannot be
+   * run, or its runtime is not installed on this machine. A live process is
+   * always shown, because stopping it must stay reachable.
    */
   resolveMode() {
     const panel = this.getPanel();
@@ -68,17 +134,43 @@ class RunAction {
       if (controller.isStopping) return { mode: "stopping" };
       if (controller.canStop) return { mode: "stop" };
     }
-    const target = RunPanel.describeRunTarget(this.editor.tabManager?.activeFile);
-    if (!target.runnable) return { mode: "disabled", reason: target.reason };
+    const file = this.editor.tabManager?.activeFile;
+    const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
+    if (!target.runnable) return { mode: "hidden", reason: target.reason };
+    if (this.runtime.available === false)
+      return {
+        mode: "hidden",
+        reason:
+          this.runtime.reason ||
+          `The ${target.label} runtime is not installed.`,
+      };
+    if (this.runtime.available !== true) return { mode: "checking" };
     return { mode: "run", target };
   }
 
   render() {
+    const file = this.editor.tabManager?.activeFile;
+    // Unsaved changes are a step Run performs (it asks, then saves or runs what
+    // is on disk), not a reason to refuse the click.
+    const described = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
+    if (described.runnable) this.syncRuntime(file, described);
+
     const { mode, reason } = this.resolveMode();
+    // Run is offered only for a file that is open and whose runtime is present.
+    const notOffered = mode !== "run" && mode !== "stop" && mode !== "stopping";
 
     this.element.dataset.mode = mode;
-    this.button.disabled = mode === "disabled" || mode === "stopping";
+    this.element.hidden = notOffered;
+    this.button.disabled = notOffered || mode === "stopping";
     this.button.setAttribute("aria-disabled", String(this.button.disabled));
+
+    if (notOffered) {
+      this.icon.dataset.icon = "run";
+      this.label.textContent = "Run";
+      this.button.title = reason || "This file cannot be run";
+      this.button.setAttribute("aria-label", this.button.title);
+      return;
+    }
 
     if (mode === "stop" || mode === "stopping") {
       this.icon.dataset.icon = "stop";
@@ -91,18 +183,13 @@ class RunAction {
 
     this.icon.dataset.icon = "run";
     this.label.textContent = "Run";
-    if (mode === "disabled") {
-      this.button.title = reason || "This file cannot be run";
-      this.button.setAttribute("aria-label", this.button.title);
-      return;
-    }
-    this.button.title = `Run ${this.editor.tabManager?.activeFile?.name || "the active file"}`;
+    this.button.title = `Run ${file?.name || "the active file"}`;
     this.button.setAttribute("aria-label", this.button.title);
   }
 
   async onClick() {
     const { mode } = this.resolveMode();
-    if (mode === "disabled" || mode === "stopping") return;
+    if (mode !== "run" && mode !== "stop") return;
 
     if (mode === "stop") {
       this.render();
