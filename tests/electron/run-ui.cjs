@@ -115,12 +115,16 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
   if (view.log.querySelectorAll(".run-panel-line-stdout").length === 0)
     throw new Error("no stdout line was rendered");
 
-  // The facts row names the file, the runtime and the exit code.
+  // The facts row names the file, the runtime version and the exit code.
   if (view.info.hidden) throw new Error("the run facts are hidden after a run");
   if (!/main\.py/.test(view.infoFile.textContent))
     throw new Error(`the file name is not shown: ${view.infoFile.textContent}`);
-  if (!/python/i.test(view.infoRuntime.textContent))
-    throw new Error(`the runtime is not shown: ${view.infoRuntime.textContent}`);
+  // The header states the version alone; the runtime's name lives in the
+  // tooltip, so the check is on a version number, not on the word "python".
+  if (!/\d+\.\d+/.test(view.infoRuntime.textContent))
+    throw new Error(`the runtime version is not shown: ${view.infoRuntime.textContent}`);
+  if (!/python/i.test(view.infoRuntime.title))
+    throw new Error(`the runtime name is missing from the tooltip: ${view.infoRuntime.title}`);
   const pythonRuntime = view.infoRuntime.textContent;
   if (!/exit 0/.test(view.infoResult.textContent))
     throw new Error(`the exit code is not shown: ${view.infoResult.textContent}`);

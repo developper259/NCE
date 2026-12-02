@@ -3513,7 +3513,8 @@ app.whenReady().then(() => {
           );
         }
         assert.equal(runResult.stdoutRendered, true);
-        assert.match(runResult.runtimeShown, /python/i);
+        // The header shows the version; the executable name is in the tooltip.
+        assert.match(runResult.runtimeShown, /\d+\.\d+/);
         // The panel no longer draws a status label: the run's state lives on
         // the controller and in the control's own mode, which the helper reads.
         assert.equal(runResult.successState, "success");

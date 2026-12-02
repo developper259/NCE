@@ -391,6 +391,7 @@ class RunPanel {
       this.infoFile.textContent = "";
       this.infoFile.title = "";
       this.infoLanguage.textContent = "";
+      this.infoRuntime.hidden = true;
       this.infoRuntime.textContent = "";
       this.infoRuntime.title = "";
       this.infoResult.textContent = "";
@@ -404,14 +405,19 @@ class RunPanel {
     const spec = RunPanel.RUNNABLE[String(target.language || "").toLowerCase()];
     this.infoLanguage.textContent = spec ? spec.label : "";
 
-    if (runtime) {
-      // The interpreter and its version, nothing else. Where it was found
-      // (project venv or PATH) is a detail of how NCE resolved it, not
-      // something the person reading the output asked to see.
-      const version = runtime.version ? ` ${runtime.version}` : "";
-      this.infoRuntime.textContent = `${runtime.executable}${version}`;
-      this.infoRuntime.title = `${runtime.executable}${version}`;
+    if (runtime && runtime.version) {
+      // The version alone. The runtime's name is already the language label
+      // beside it, and the directory it lives in is a detail of how NCE
+      // resolved it: a managed runtime resolves to an absolute path inside the
+      // app's own tools directory, which filled the header with noise. The
+      // full path and the name stay available in the tooltip.
+      this.infoRuntime.hidden = false;
+      this.infoRuntime.textContent = runtime.version;
+      this.infoRuntime.title = `${NCEPath.basename(runtime.executable) || runtime.executable} ${runtime.version}`;
     } else {
+      // Nothing to say, and an empty flex item still costs a gap, so the span
+      // is hidden rather than left blank.
+      this.infoRuntime.hidden = true;
       this.infoRuntime.textContent = "";
       this.infoRuntime.title = "";
     }

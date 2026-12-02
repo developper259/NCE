@@ -156,7 +156,7 @@ function fileNode(overrides = {}) {
 function setup({ file, root = "/project", api = {} } = {}) {
   const document = createDocument();
   const globals = loadGlobals(
-    ["src/js/run/RunController.js", "src/js/run/RunPanel.js"],
+    ["src/js/core/Path.js", "src/js/run/RunController.js", "src/js/run/RunPanel.js"],
     "RunPanel",
     { document, window: {} },
   );
@@ -332,7 +332,7 @@ test("a system message is marked as NCE talking, not the program", async () => {
   assert.equal(entry.kind, "system");
 });
 
-test("the runtime is shown once the main process reports it", async () => {
+test("the runtime version is shown once the main process reports it", async () => {
   const h = harness({ file: fileNode() });
   await h.panel.run();
   h.send({
@@ -342,13 +342,13 @@ test("the runtime is shown once the main process reports it", async () => {
     version: "3.12.1",
     source: "project-venv",
   });
-  assert.match(h.panel.infoRuntime.textContent, /3\.12\.1/);
-  assert.match(h.panel.infoRuntime.textContent, /python/);
+  assert.equal(h.panel.infoRuntime.textContent, "3.12.1");
 });
 
-// Where the interpreter was found is how NCE resolved it, not something the
-// output header needs to state. The line is the interpreter and its version.
-test("the runtime line names no source, neither PATH nor project venv", async () => {
+// The header states the version and nothing else. The runtime's name is
+// already the language label beside it, and where it was found is how NCE
+// resolved it, not something the reader asked to see.
+test("the runtime line is the version alone, with no name and no source", async () => {
   const fromVenv = harness({ file: fileNode() });
   await fromVenv.panel.run();
   fromVenv.send({
@@ -358,9 +358,10 @@ test("the runtime line names no source, neither PATH nor project venv", async ()
     version: "3.12.1",
     source: "project-venv",
   });
-  assert.equal(fromVenv.panel.infoRuntime.textContent, "/project/.venv/bin/python 3.12.1");
-  // No separator and no source label: the path itself may contain "venv", so
-  // the check is on the suffix the old line appended, not on the word.
+  assert.equal(fromVenv.panel.infoRuntime.textContent, "3.12.1");
+  // The name is not lost, it moved to the tooltip.
+  assert.equal(fromVenv.panel.infoRuntime.title, "python 3.12.1");
+  assert.doesNotMatch(fromVenv.panel.infoRuntime.textContent, /python/);
   assert.doesNotMatch(fromVenv.panel.infoRuntime.textContent, /\s·\s/);
   assert.doesNotMatch(fromVenv.panel.infoRuntime.textContent, /project venv/);
   assert.doesNotMatch(fromVenv.panel.infoRuntime.title, /project venv|\(PATH\)/);
@@ -374,16 +375,51 @@ test("the runtime line names no source, neither PATH nor project venv", async ()
     version: "3.11.4",
     source: "path",
   });
-  assert.equal(fromPath.panel.infoRuntime.textContent, "python3 3.11.4");
-  assert.doesNotMatch(fromPath.panel.infoRuntime.textContent, /PATH/);
+  assert.equal(fromPath.panel.infoRuntime.textContent, "3.11.4");
+  assert.doesNotMatch(fromPath.panel.infoRuntime.textContent, /python|PATH/);
 });
 
-test("a runtime with no version is just the interpreter", async () => {
+// A managed runtime resolves to an absolute path inside the app's own tools
+// directory. Neither the path nor the executable name belongs in the header.
+test("a managed runtime shows its version, not its name or its directory", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({
+    type: "runtime",
+    runId: "run-1",
+    executable: "/Applications/NCE.app/Contents/Resources/internal-node/24.22.3/bin/node",
+    version: "24.22.3",
+    source: "managed",
+  });
+  assert.equal(h.panel.infoRuntime.textContent, "24.22.3");
+  assert.doesNotMatch(h.panel.infoRuntime.textContent, /node|Applications|Resources|internal-node/);
+  assert.equal(h.panel.infoRuntime.title, "node 24.22.3");
+});
+
+// Windows executables resolve with backslashes, which a naive split on "/"
+// would leave whole in the tooltip.
+test("a Windows runtime path is reduced to its executable name in the tooltip", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({
+    type: "runtime",
+    runId: "run-1",
+    executable: "C:\\Users\\me\\AppData\\Local\\NCE\\tools\\python\\3.12.16\\python.exe",
+    version: "3.12.16",
+    source: "managed",
+  });
+  assert.equal(h.panel.infoRuntime.textContent, "3.12.16");
+  assert.equal(h.panel.infoRuntime.title, "python.exe 3.12.16");
+  assert.doesNotMatch(h.panel.infoRuntime.title, /Users|AppData|tools/);
+});
+
+test("a runtime with no version shows nothing and hides the slot", async () => {
   const h = harness({ file: fileNode() });
   await h.panel.run();
   h.send({ type: "runtime", runId: "run-1", executable: "python", version: null, source: "path" });
 
-  assert.equal(h.panel.infoRuntime.textContent, "python");
+  assert.equal(h.panel.infoRuntime.textContent, "");
+  assert.equal(h.panel.infoRuntime.hidden, true);
 });
 
 test("a successful run reports the exit code and no state word", async () => {
