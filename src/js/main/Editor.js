@@ -625,8 +625,13 @@ class Editor {
    * caller that is only moving the caret wants the editor to be the selected
    * surface, so key bindings and the caret still apply, but it must not steal
    * focus from whatever the user is actually typing into.
+   *
+   * The name matters: this used to be selectOutput(), which collided with the
+   * this.selectOutput DOM layer assigned in the constructor. The instance
+   * property shadowed the method, so every caller of editor.selectOutput()
+   * threw a TypeError and the rest of the caret move never ran.
    */
-  selectOutput() {
+  selectWithoutFocus() {
     this.setSelected(true, { focus: false });
     this.cursorController.enable();
   }

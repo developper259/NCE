@@ -33,6 +33,12 @@ function searchEditor(text) {
     return elements.get(selector);
   };
   editor.selectOutput = { replaceChildren() {}, children: [] };
+  // The editor exposes a method for selecting itself without taking the
+  // keyboard. Stub it under its real name: stubbing it as `selectOutput` used
+  // to hide a name collision with the DOM layer of the same name.
+  editor.selectWithoutFocus = () => {};
+  editor.cursorController.disable = () => {};
+  editor.cursorController.isRowVisible = () => true;
   const TAB_TYPES = loadGlobal("src/js/types/Tab.js", "TAB_TYPES");
   const SearchController = loadGlobal("src/js/controller/SearchController.js", "SearchController", {
     addEvent() {},
@@ -96,7 +102,7 @@ test("typing in the search bar never takes the keyboard focus", () => {
   const { editor, search } = searchEditor("alpha beta alpha");
   const focused = [];
   editor.focusOutput = () => focused.push("editor");
-  editor.selectOutput = () => focused.push("editor-selected");
+  editor.selectWithoutFocus = () => focused.push("editor-selected");
   editor.cursorController.setCursorPosition = (row, column, options = {}) => {
     focused.push(options.focus === true ? "editor-focus" : "caret-only");
   };
@@ -137,7 +143,7 @@ test("moving the caret only takes focus when the caller asks for it", () => {
   const { editor } = createEditor("one\ntwo");
   const calls = [];
   editor.focusOutput = () => calls.push("focus");
-  editor.selectOutput = () => calls.push("select");
+  editor.selectWithoutFocus = () => calls.push("select");
   editor.setSelected = (value, options = {}) => calls.push(`selected:${options.focus !== false}`);
   const CursorController = loadGlobal("src/js/controller/CursorController.js", "CursorController", {
     roundX: Math.round,
@@ -166,6 +172,72 @@ test("moving the caret only takes focus when the caller asks for it", () => {
     calls.includes("selected:false"),
     "selection is applied without taking the keyboard",
   );
+});
+
+test("the editor's no-focus selection method is not shadowed by its DOM layer", () => {
+  // Regression: Editor assigned this.selectOutput = <div> in the constructor
+  // and also defined a selectOutput() method. The instance property won, so
+  // editor.selectOutput() threw a TypeError. CursorController calls it on every
+  // caret move that must not steal focus, which is exactly what search next /
+  // previous does, so the counter never advanced past the first match.
+  const Editor = loadGlobal("src/js/main/Editor.js", "Editor", {
+    document: { addEventListener() {} },
+    window: {},
+  });
+  const editor = Object.create(Editor.prototype);
+  editor.selectOutput = { nodeType: 1 };
+  editor.setSelected = () => {};
+  editor.cursorController = { enable() {} };
+
+  assert.equal(typeof editor.selectOutput, "object", "the DOM layer keeps the name");
+  assert.equal(typeof editor.selectWithoutFocus, "function");
+  assert.doesNotThrow(() => editor.selectWithoutFocus());
+});
+
+test("next and previous advance the counter through every match", () => {
+  const { search } = searchEditor("needle a\nneedle b\nneedle c\nneedle d");
+  search.isOpen = true;
+  search.input.value = "needle";
+  search.onInput();
+
+  assert.equal(search.results.length, 4);
+  assert.equal(search.currentIndex, 0);
+  assert.equal(search.counter.textContent, "1/4");
+
+  search.next();
+  assert.equal(search.currentIndex, 1);
+  assert.equal(search.counter.textContent, "2/4");
+
+  search.next();
+  assert.equal(search.currentIndex, 2);
+  assert.equal(search.counter.textContent, "3/4");
+
+  search.previous();
+  assert.equal(search.currentIndex, 1);
+  assert.equal(search.counter.textContent, "2/4");
+
+  // Wrapping past the last match returns to the first, not to zero by accident.
+  search.next();
+  search.next();
+  assert.equal(search.currentIndex, 3);
+  assert.equal(search.counter.textContent, "4/4");
+  search.next();
+  assert.equal(search.currentIndex, 0);
+  assert.equal(search.counter.textContent, "1/4");
+});
+
+test("a search with no match clears the selected index", () => {
+  const { search } = searchEditor("alpha beta");
+  search.isOpen = true;
+  search.input.value = "alpha";
+  search.onInput();
+  assert.equal(search.currentIndex, 0);
+
+  search.input.value = "nothing-here";
+  search.onInput();
+  assert.equal(search.results.length, 0);
+  assert.equal(search.currentIndex, -1);
+  assert.equal(search.counter.textContent, "0/0");
 });
 
 test("search overlay virtualizes 100000 matches in the horizontal viewport", () => {

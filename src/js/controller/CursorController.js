@@ -341,7 +341,7 @@ class CursorController {
     // that is only repositioning it (a search result, a reveal, a click that
     // already focused the editor) would otherwise pull focus out of whatever
     // the user is typing into. A click passes focus: true to restore it.
-    if (options.focus === false) this.editor.selectOutput?.();
+    if (options.focus === false) this.editor.selectWithoutFocus?.();
     else this.editor.focusOutput();
 
     if (this.isNewPosition(row, column)) {

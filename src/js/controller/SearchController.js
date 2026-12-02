@@ -684,9 +684,18 @@ class SearchController {
     if (!this.counter) return;
 
     if (this.results.length === 0) {
+      // No matches means no selected match. Leaving the index where it was
+      // would make the next search start from a stale position.
+      this.currentIndex = -1;
       this.counter.textContent = this.input?.value ? "0/0" : "";
 
       return;
+    }
+
+    // A refresh can shrink the result list under the index (an edit, a filter
+    // change). Clamp instead of rendering an out-of-range position.
+    if (this.currentIndex >= this.results.length) {
+      this.currentIndex = this.results.length - 1;
     }
 
     this.counter.textContent = `${this.currentIndex + 1}/${this.results.length}`;
