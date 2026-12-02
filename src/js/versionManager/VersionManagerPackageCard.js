@@ -24,9 +24,16 @@ class VersionManagerPackageCard {
     const name = VersionManagerUI.element("span", "nce-vm-card-name", packageInfo.name);
     const description = VersionManagerUI.element("span", "nce-vm-card-description", packageInfo.description);
     const meta = VersionManagerUI.element("span", "nce-vm-card-meta");
+    // A language bundles several components at different versions, so it has no
+    // single version to show. It used to print an em dash there, which reads as
+    // missing data; the count says what the entry actually is.
+    const versionLabel = version
+      || (packageInfo.componentCount
+        ? `${packageInfo.componentCount} components`
+        : "—");
     meta.append(
       VersionManagerUI.element("span", "nce-vm-card-category", VersionManagerModel.categorySummary(packageInfo)),
-      VersionManagerUI.element("span", "nce-vm-card-version", version || "—"),
+      VersionManagerUI.element("span", "nce-vm-card-version", versionLabel),
     );
     open.append(top, name, description, meta);
     open.addEventListener("click", () => manager.openDetail(packageInfo.id));
@@ -55,7 +62,10 @@ class VersionManagerPackageCard {
       } else if (!packageInfo.supported) {
         foot.appendChild(VersionManagerUI.element("span", "nce-vm-card-hint", "Not available on this platform"));
       } else {
-        foot.appendChild(VersionManagerUI.button(`Install ${packageInfo.name}`, () => manager.installFullLanguage(packageInfo.id), {
+        // Same label as every package card. The environment's name is already
+        // the card title, and repeating it here made this button 243px wide in
+        // a 248px foot, against 84px for "Install" on a package card.
+        foot.appendChild(VersionManagerUI.button("Install", () => manager.installFullLanguage(packageInfo.id), {
           className: "nce-vm-button nce-vm-button-primary nce-vm-card-action",
           focusKey: `vm-install-${packageInfo.id}`,
           icon: "fi-rr-download",

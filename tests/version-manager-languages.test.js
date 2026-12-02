@@ -563,3 +563,69 @@ test("a language that owns a visible package keeps a single card", async () => {
   assert.equal(cards.length, 1);
   assert.ok(byFocusKey(manager.main, "vm-details-python"));
 });
+
+test("a language card carries the same fields as a package card", async () => {
+  // The JavaScript entry is derived from the language definition rather than
+  // from a package, and it used to be the odd card out: an em dash where the
+  // version goes, and a summary long enough to be clipped to two lines while
+  // every other card fit. Both read as missing or broken data.
+  const javascript = javascriptLanguageView();
+  const { manager } = setup({
+    languages: [javascript],
+    views: { javascript },
+    packages: [packageInfo({ id: "git", name: "Git", categories: ["git"] })],
+  });
+  await manager.show();
+  await flush();
+
+  const cardOf = (focusKey) => {
+    const main = byFocusKey(manager.main, focusKey);
+    assert.ok(main, `${focusKey} card exists`);
+    return main.parent;
+  };
+  const textIn = (card, className) => walk(card, (node) => node.classList?.contains(className))[0]
+    ?.textContent;
+
+  const languageCard = cardOf("vm-details-javascript");
+  const packageCard = cardOf("vm-details-git");
+
+  // Same shape: every card exposes a category and a version slot.
+  for (const card of [languageCard, packageCard]) {
+    assert.ok(textIn(card, "nce-vm-card-category"), "the card states its category");
+    assert.ok(textIn(card, "nce-vm-card-version"), "the card fills its version slot");
+  }
+
+  // The language has no single version, so the slot says what it is instead of
+  // printing a dash that reads as missing data.
+  assert.equal(textIn(languageCard, "nce-vm-card-version"), "3 components");
+  // A package card still shows its own version, not a count.
+  assert.match(textIn(packageCard, "nce-vm-card-version"), /^\d+\.\d+\.\d+$/);
+
+  // The summary has to fit the two-line clamp every other card fits. At the
+  // real card width (248px of text at 11.5px/16.675px) three lines are clipped.
+  const summary = textIn(languageCard, "nce-vm-card-description");
+  assert.ok(summary && summary.length <= 70,
+    `the language summary fits the card's two-line clamp (got ${summary?.length} chars)`);
+
+  // The action button reads exactly like a package card's. It used to say
+  // "Install JavaScript & TypeScript", which measured 243px in a 248px foot
+  // against 84px for "Install", so the language card's button filled the row
+  // while every other card's sat at the right edge.
+  const actionOf = (card) => walk(card, (node) => node.classList?.contains("nce-vm-card-action"))[0];
+  const languageAction = actionOf(languageCard);
+  const packageAction = actionOf(packageCard);
+  assert.ok(languageAction && packageAction, "both cards offer an action");
+  assert.equal(languageAction.className, packageAction.className,
+    "the language action uses the same button classes as a package action");
+  assert.equal(languageAction.dataset.focusKey, "vm-install-javascript");
+  // The label itself is the thing that differed: the language button repeated
+  // the environment name, the package button does not.
+  const actionLabel = (button) => walk(button, (node) => node.tagName === "span")[0]?.textContent;
+  assert.equal(actionLabel(languageAction), "Install");
+  assert.equal(actionLabel(packageAction), "Install");
+
+  // And the card still opens the whole environment, not a package.
+  manager.openDetail("javascript");
+  assert.ok(textOf(manager.main).includes("Inclus dans cette installation"),
+    "the language card opens the environment detail");
+});

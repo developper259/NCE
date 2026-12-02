@@ -63,8 +63,11 @@ class VersionManagerCatalog {
       supported,
       capabilities: ["install"],
       // The components carry different versions, so a single number would be
-      // misleading. The detail page lists them.
+      // misleading. The detail page lists them, and the card shows the count
+      // instead of a dash, which read as missing data rather than as a
+      // deliberate "several versions".
       installableVersion: "",
+      componentCount: (view?.components || language.components || []).length,
       state: applying
         ? "installing"
         : installed

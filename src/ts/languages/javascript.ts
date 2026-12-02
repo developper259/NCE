@@ -14,7 +14,7 @@ export const javascript: LanguageDefinition = {
   id: "javascript",
   name: "JavaScript & TypeScript",
   description: "Ajoutez les suggestions de code, la navigation et la détection des erreurs pour vos projets JavaScript et TypeScript.",
-  summary: "Suggestions de code, navigation et détection des erreurs pour vos projets JavaScript et TypeScript.",
+  summary: "Complétion, navigation et erreurs pour JavaScript et TypeScript.",
   benefits: [
     {
       title: "Suggestions de code",
