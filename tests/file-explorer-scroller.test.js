@@ -499,7 +499,7 @@ test("twenty thousand visible files mount only viewport rows", () => {
     Sidebar: class {}, FileOperations: class {}, window: { api: {} },
     document: { createElement: element, createDocumentFragment() { const fragment = element(); fragment.nodeType = 11; return fragment; } },
     FastDOMNode,
-    USERCONFIG_FILE_ICONS: { default: "icon" },
+    FileIconResolver: loadGlobal("src/js/core/FileIconResolver.js", "FileIconResolver"),
   });
   const explorer = Object.create(FileExplorer.prototype);
   explorer.activeFilePath = null;

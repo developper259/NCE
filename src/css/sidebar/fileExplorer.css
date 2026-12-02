@@ -90,8 +90,24 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  color: var(--accent-caret);
+  /*
+   * Each icon carries its own colour in --file-icon-color, set from the
+   * resolver. The fallback only covers an icon that somehow arrives without
+   * one. This used to be var(--accent-caret), which is orange, and that single
+   * rule is what made every file in the explorer look the same.
+   */
+  color: var(--file-icon-color, var(--text-secondary));
   flex-shrink: 0;
+}
+
+/*
+ * Hover and selection repaint the row text, never the icon: the colour is the
+ * thing that identifies the file type, so it has to survive both states.
+ */
+.file-item:hover .file-icon,
+.file-item.active-file .file-icon,
+.file-item:focus-visible .file-icon {
+  color: var(--file-icon-color, var(--text-secondary));
 }
 
 .file-spacer {

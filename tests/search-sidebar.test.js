@@ -19,7 +19,7 @@ const SearchSidebar = loadGlobal(
     },
     SearchResultsScroller: class {},
     NCEPath: { equals: (left, right) => left === right },
-    USERCONFIG_FILE_ICONS: { default: "file" },
+    FileIconResolver: loadGlobal("src/js/core/FileIconResolver.js", "FileIconResolver"),
     AbortController,
     requestAnimationFrame(callback) {
       animationFrameRequests++;

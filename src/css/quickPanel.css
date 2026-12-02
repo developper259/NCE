@@ -221,6 +221,14 @@
   text-align: center;
 }
 
+/*
+ * File entries in Quick Open carry their own colour, like everywhere else.
+ * This has to come after the rule above or the generic accent would win.
+ */
+.quick-panel-item > i.file-icon {
+  color: var(--file-icon-color, var(--text-secondary));
+}
+
 .quick-panel-item > i.language-logo-javascript { color: #f7df1e; }
 .quick-panel-item > i.language-logo-typescript { color: #3178c6; }
 .quick-panel-item > i.language-logo-python { color: #3776ab; }

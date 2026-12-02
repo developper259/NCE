@@ -613,6 +613,8 @@ class QuickPanel {
       const icon = document.createElement("i");
       icon.className = item.icon;
       icon.setAttribute("aria-hidden", "true");
+      // File entries carry their own colour; other entries keep the accent.
+      if (item.iconColor) icon.style.setProperty("--file-icon-color", item.iconColor);
       row.appendChild(icon);
     }
 

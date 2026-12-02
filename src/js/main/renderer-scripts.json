@@ -5,6 +5,7 @@
   "js/manager/ThemeManager.js",
   "js/core/Path.js",
   "js/core/FileType.js",
+  "js/core/FileIconResolver.js",
   "js/core/Tools.js",
   "js/core/ThreeWayMerge.js",
   "js/core/LineDiff.js",

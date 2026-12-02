@@ -149,6 +149,7 @@ class ManualContextManager {
     return map.entries.filter((entry) => entry.type === "file" && entry.binary !== true)
       .map((entry) => ({ id: entry.path, label: entry.relativePath,
         icon: `${this.editor.fileExplorer?.getFileIcon?.(entry.name) || "fi fi-rr-file"} file-icon`,
+        iconColor: this.editor.fileExplorer?.getFileIconColor?.(entry.name) || "#94A3B8",
         data: entry }));
   }
 
@@ -157,9 +158,9 @@ class ManualContextManager {
     const map = await this.editor.api?.getProjectMap?.(root, root, { maxDepth: 20, maxFiles: 5000 });
     if (!this.workspaceRoot() || !NCEPath.equals(root, this.workspaceRoot())) return [];
     const entries = map?.success ? map.entries.filter((entry) => entry.type === "directory") : [];
-    return [{ id: ".", label: ".", icon: "fi fi-rr-folder", data: { path: ".", relativePath: "." } },
+    return [{ id: ".", label: ".", icon: "fi fi-rr-folder", iconColor: "#E5B94E", data: { path: ".", relativePath: "." } },
       ...entries.map((entry) => ({ id: entry.path, label: entry.relativePath,
-        icon: "fi fi-rr-folder", data: entry }))];
+        icon: "fi fi-rr-folder", iconColor: "#E5B94E", data: entry }))];
   }
 
   getBudgetTokens() {

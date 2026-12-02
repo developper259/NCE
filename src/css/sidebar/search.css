@@ -354,6 +354,12 @@
   margin-right: 5px;
   flex: 0 0 auto;
   text-align: center;
+  color: var(--file-icon-color, var(--text-secondary));
+}
+
+.search-sidebar-file-header:hover .search-sidebar-file-icon,
+.search-sidebar-file-header.is-active .search-sidebar-file-icon {
+  color: var(--file-icon-color, var(--text-secondary));
 }
 
 .search-sidebar-file-name {

@@ -921,6 +921,7 @@ class SearchSidebar extends Sidebar {
       const icon = dom.createFastElement("i");
       icon.setClassName(`${item.icon} search-sidebar-file-icon`);
       icon.setAttribute("aria-hidden", "true");
+      if (item.iconColor) icon.setCSSVariable("--file-icon-color", item.iconColor);
 
       const fileName = dom.createFastElement("span");
       fileName.setClassName("search-sidebar-file-name");
@@ -1047,10 +1048,18 @@ class SearchSidebar extends Sidebar {
   }
 
   getFileIcon(filename) {
-    const name = (filename || "").toLowerCase();
-    const ext = name.includes(".") ? name.split(".").pop() : name;
+    if (typeof FileIconResolver !== "undefined") {
+      return FileIconResolver.iconFor(filename);
+    }
+    return USERCONFIG_FILE_ICONS.default;
+  }
 
-    return USERCONFIG_FILE_ICONS[ext] || USERCONFIG_FILE_ICONS.default;
+  /** Colour for a file icon, from the same resolver as the explorer. */
+  getFileIconColor(filename) {
+    if (typeof FileIconResolver !== "undefined") {
+      return FileIconResolver.colorFor(filename);
+    }
+    return "#94A3B8";
   }
 
   focusInput() {

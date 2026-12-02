@@ -836,7 +836,11 @@ class FileExplorer extends Sidebar {
       fileItem.appendChild(arrowElement);
 
       const iconElement = createElement("i");
-      iconElement.setClassName("fi fi-rr-folder file-icon");
+      const folderIcon = typeof FileIconResolver !== "undefined"
+        ? FileIconResolver.resolveFolder(file.name, file.expanded === true)
+        : { icon: "fi fi-rr-folder", color: "#E5B94E" };
+      iconElement.setClassName(`${folderIcon.icon} file-icon`);
+      iconElement.setCSSVariable("--file-icon-color", folderIcon.color);
       fileItem.appendChild(iconElement);
     } else {
       const spacer = createElement("span");
@@ -845,6 +849,7 @@ class FileExplorer extends Sidebar {
 
       const iconElement = createElement("i");
       iconElement.setClassName(`${this.getFileIcon(file.name)} file-icon`);
+      this.applyIconColor(iconElement, file.name);
       fileItem.appendChild(iconElement);
     }
 
@@ -868,11 +873,16 @@ class FileExplorer extends Sidebar {
     fileItemFast.appendChild(spacerFast);
 
     const iconElement = domManager.createFastElement("i");
-    iconElement.setClassName(
-      file.type === "folder"
-        ? "fi fi-rr-folder file-icon"
-        : `${this.getFileIcon(file.name || "")} file-icon`,
-    );
+    if (file.type === "folder") {
+      const folderIcon = typeof FileIconResolver !== "undefined"
+        ? FileIconResolver.resolveFolder(file.name, file.expanded === true)
+        : { icon: "fi fi-rr-folder", color: "#E5B94E" };
+      iconElement.setClassName(`${folderIcon.icon} file-icon`);
+      iconElement.setCSSVariable("--file-icon-color", folderIcon.color);
+    } else {
+      iconElement.setClassName(`${this.getFileIcon(file.name || "")} file-icon`);
+      this.applyIconColor(iconElement, file.name || "");
+    }
     fileItemFast.appendChild(iconElement);
 
     const input = document.createElement("input");
@@ -1163,9 +1173,36 @@ class FileExplorer extends Sidebar {
     return pathsSet;
   }
 
+  /**
+   * Icon class for a file name. The resolution itself lives in
+   * FileIconResolver so the explorer, the search sidebar, Quick Open and the
+   * agent picker cannot drift apart.
+   */
   getFileIcon(filename) {
-    const ext = filename.split(".").pop().toLowerCase();
-    return USERCONFIG_FILE_ICONS[ext] || USERCONFIG_FILE_ICONS.default;
+    if (typeof FileIconResolver !== "undefined") {
+      return FileIconResolver.iconFor(filename);
+    }
+    return USERCONFIG_FILE_ICONS.default;
+  }
+
+  /** Icon colour for a file name, as a CSS colour string. */
+  getFileIconColor(filename) {
+    if (typeof FileIconResolver !== "undefined") {
+      return FileIconResolver.colorFor(filename);
+    }
+    return "#94A3B8";
+  }
+
+  /**
+   * Paint a file icon element with its own colour.
+   *
+   * The colour travels as a CSS custom property rather than an inline `color`
+   * so the stylesheet stays in charge of how it is applied, and so a hover or
+   * selected row cannot repaint the icon through a broader `color` rule.
+   */
+  applyIconColor(iconElement, fileName) {
+    if (!iconElement?.setCSSVariable) return;
+    iconElement.setCSSVariable("--file-icon-color", this.getFileIconColor(fileName));
   }
 
   findFileByPath(files, targetPath) {

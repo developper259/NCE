@@ -51,6 +51,7 @@ class QuickOpen {
       id: entry.path,
       label: entry.relativePath,
       icon: `${this.editor.fileExplorer.getFileIcon(entry.name)} file-icon`,
+      iconColor: this.editor.fileExplorer.getFileIconColor?.(entry.name) || "#94A3B8",
       data: entry,
     }));
     return this.cachedFiles;

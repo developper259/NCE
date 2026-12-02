@@ -678,6 +678,7 @@ test("File Explorer distinguishes no workspace, empty workspace and files", () =
   const FileExplorer = loadGlobal("src/js/sidebar/FileExplorer.Sidebar.js", "FileExplorer", {
     Sidebar, FileOperations: class {}, document, window: { api: {} },
     USERCONFIG_FILE_ICONS: {}, USERCONFIG_FOLDER_ICON: "folder",
+    FileIconResolver: loadGlobal("src/js/core/FileIconResolver.js", "FileIconResolver"),
     buildFileContextMenu() {}, buildFolderContextMenu() {},
     buildBackgroundContextMenu() {}, buildProjectContextMenu() {},
   });
