@@ -294,6 +294,10 @@ contextBridge.exposeInMainWorld("api", {
   resolveRun: (request) => ipcRenderer.invoke("Run:resolve", request),
   listRuns: () => ipcRenderer.invoke("Run:list"),
   describeTerminalRun: (request) => ipcRenderer.invoke("Run:describeTerminal", request),
+  // The main process owns the shell grammar, so the renderer asks it for the
+  // finished line instead of quoting a command itself.
+  buildTerminalCommandLine: (request) =>
+    ipcRenderer.invoke("Run:buildTerminalCommand", request),
   onRunEvent: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("Run:event", listener);

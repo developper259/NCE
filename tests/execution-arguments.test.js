@@ -194,7 +194,32 @@ test("a path with spaces survives PowerShell quoting", () => {
     { executable: "python.exe", args: ["C:\\My Files\\main.py"], cwd: "C:\\My Files" },
     "powershell",
   );
-  assert.equal(line, `Set-Location 'C:\\My Files'; 'python.exe' 'C:\\My Files\\main.py'`);
+  // `&` is the call operator: without it PowerShell reads `'python.exe'` as a
+  // string literal and fails with a ParserError instead of running anything.
+  // `-LiteralPath` stops a bracket or wildcard in the directory being expanded.
+  assert.equal(
+    line,
+    `Set-Location -LiteralPath 'C:\\My Files'; & 'python.exe' 'C:\\My Files\\main.py'`,
+  );
+});
+
+test("a PowerShell command line is a real invocation, not a string literal", () => {
+  const { launcher } = makeLauncher();
+  const line = launcher.buildCommandLine(
+    {
+      executable: "C:\\Users\\me\\AppData\\Local\\NCE\\resources\\internal-node\\24.22.3\\node.exe",
+      args: ["eyfge.js"],
+      cwd: "C:\\Users\\me\\Documents\\test",
+    },
+    "pwsh.exe",
+  );
+  // The exact shape of the bug this replaces:
+  //   Set-Location 'C:\...'; 'node' 'eyfge.js'
+  // which PowerShell parses as two strings and a ParserError.
+  assert.equal(
+    line,
+    "Set-Location -LiteralPath 'C:\\Users\\me\\Documents\\test'; & 'C:\\Users\\me\\AppData\\Local\\NCE\\resources\\internal-node\\24.22.3\\node.exe' 'eyfge.js'",
+  );
 });
 
 test("a single quote in an argument cannot break out of PowerShell quoting", () => {

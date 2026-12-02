@@ -1,4 +1,4 @@
-const test = require("node:test");
+﻿const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -147,6 +147,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
       appearance: { theme: "system" },
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
+      run: { node: { path: "" }, python: { path: "" } },
       lsp: { enabled: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
@@ -299,6 +300,7 @@ test("missing known defaults are merged while unknown properties survive", async
       appearance: { theme: "system" },
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
+      run: { node: { path: "" }, python: { path: "" } },
       lsp: { enabled: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
@@ -333,6 +335,7 @@ test("queued concurrent writes leave a complete latest settings document", async
       appearance: { theme: "system" },
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
+      run: { node: { path: "" }, python: { path: "" } },
       lsp: { enabled: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });

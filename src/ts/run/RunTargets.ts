@@ -6,17 +6,16 @@ import path from "path";
  * What NCE can actually run, and how it finds the runtime to run it with.
  *
  * This module is the single source of truth shared by the Run supervisor and
- * the agent process runner. It exists so the two cannot drift: a file the UI
- * offers to run is a file the engine can resolve a runtime for, and a runtime
- * the engine refuses is a runtime the UI refuses too.
+ * the agent process runner for *what* can be run. Which executable runs it is
+ * decided by `RuntimeResolver`, which is the single source of truth for *how*.
  *
  * Two rules are deliberate and load-bearing:
  *
  * - TypeScript is absent. Node cannot execute `.ts` without a loader, so
  *   advertising it would promise something the engine cannot deliver.
- * - Node is resolved from PATH only, never from NCE's embedded runtime. The
- *   embedded runtime belongs to the language servers; borrowing it here would
- *   run the user's program on a private Node they cannot see or upgrade.
+ * - A runtime is always an absolute path. The resolver may fall back to the
+ *   system PATH, but it resolves the name to a real file first, so nothing here
+ *   ever hands a bare `node` or `python` to a process launcher.
  */
 
 /** Languages NCE can run as a single file. */
@@ -62,14 +61,6 @@ export const UNRUNNABLE_LANGUAGES: Readonly<Record<string, string>> =
     typescript:
       "TypeScript needs a build step. Run the compiled JavaScript, or use the terminal.",
   });
-
-export interface ResolvedRuntime {
-  executable: string;
-  /** Arguments that must precede the script, e.g. `py -3` on Windows. */
-  prefix: string[];
-  /** Where the runtime came from, so the UI can say it precisely. */
-  source: "project-venv" | "path";
-}
 
 export interface RunTargetDescription {
   runnable: boolean;
@@ -130,9 +121,15 @@ export function isRunStrategy(value: unknown): value is RunTarget["strategy"] {
 /**
  * Filesystem and PATH probing for runtimes.
  *
- * Kept as a class so tests can substitute the two filesystem primitives
- * without spawning anything, and so the version cache is per-instance rather
- * than global state that outlives a window.
+ * This class no longer decides which runtime to use: `RuntimeResolver` owns
+ * that decision, and it is the only place that does. What remains here is the
+ * version probe, which asks a known executable what version it is, and the
+ * existence checks it needs. Keeping the two apart is what stops Run and Run in
+ * Terminal from resolving runtimes differently.
+ *
+ * It is a class so tests can substitute the filesystem primitives without
+ * spawning anything, and so the version cache is per-instance rather than
+ * global state that outlives a window.
  */
 /**
  * Where a project virtual environment keeps its interpreter.
@@ -191,40 +188,6 @@ export class RuntimeProbe {
         if (await this.executableExists(pathApi.join(directory, `${name}${extension}`)))
           return true;
     return false;
-  }
-
-  /**
-   * Resolve the runtime for a language inside a project.
-   *
-   * Python prefers the project's own virtual environment, because that is the
-   * interpreter the project's dependencies were installed into. Node has no
-   * project-local equivalent, so it comes from PATH.
-   */
-  async resolve(
-    runtime: RunRuntime,
-    projectRoot: string,
-    platform: NodeJS.Platform = process.platform,
-  ): Promise<ResolvedRuntime | null> {
-    if (runtime === "python") {
-      for (const candidate of pythonVenvCandidates(projectRoot, platform))
-        if (await this.executableExists(candidate))
-          return { executable: candidate, prefix: [], source: "project-venv" };
-
-      for (const name of platform === "win32"
-        ? ["python", "python3", "py"]
-        : ["python3", "python"])
-        if (await this.executableOnPath(name))
-          return {
-            executable: name,
-            prefix: name === "py" ? ["-3"] : [],
-            source: "path",
-          };
-      return null;
-    }
-
-    return (await this.executableOnPath("node"))
-      ? { executable: "node", prefix: [], source: "path" }
-      : null;
   }
 
   /**

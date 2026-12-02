@@ -21,6 +21,8 @@ export interface Settings {
   appearance: { theme: ThemePreference };
   agent: { hiddenModels: string[] };
   terminal: { shell: string; args: string };
+  /** Explicit runtime executables; empty means resolve them. */
+  run: { node: { path: string }; python: { path: string } };
   lsp: {
     enabled: boolean;
     servers: Record<string, LspServerConfiguration>;
@@ -111,6 +113,15 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   appearance: Object.freeze({ theme: "system" as ThemePreference }),
   agent: { hiddenModels: [] as string[] },
   terminal: { shell: "", args: "" },
+  /**
+   * Explicit runtime executables, by runtime.
+   *
+   * Empty means "resolve it": NCE's embedded Node, then the Version Manager,
+   * then the PATH. A path set here is used as given, because a user who names
+   * an interpreter means that interpreter, and silently running a different
+   * one would be worse than failing.
+   */
+  run: { node: { path: "" }, python: { path: "" } },
   lsp: Object.freeze({
     enabled: DEFAULT_LSP_SETTINGS.enabled,
     servers: Object.freeze({}) as Record<string, LspServerConfiguration>,
@@ -132,6 +143,8 @@ const KNOWN_KEYS = new Set([
   "agent.hiddenModels",
   "terminal.shell",
   "terminal.args",
+  "run.node.path",
+  "run.python.path",
   "lsp.enabled",
   "lsp.servers",
   ...Object.keys(DEFAULT_KEYBINDINGS).map((action) => `keybindings.${action}`),
@@ -308,6 +321,10 @@ export class SettingsManager {
       terminal: {
         shell: this.settings.terminal.shell,
         args: this.settings.terminal.args,
+      },
+      run: {
+        node: { path: this.settings.run?.node?.path ?? "" },
+        python: { path: this.settings.run?.python?.path ?? "" },
       },
       lsp: {
         enabled: this.settings.lsp.enabled,
@@ -489,6 +506,18 @@ export class SettingsManager {
     merged.terminal.args = this.isValid("terminal.args", merged.terminal.args)
       ? merged.terminal.args.trim()
       : fallback.terminal.args;
+    // Runtime paths are validated like any other path setting: a string, no
+    // NUL, bounded length. An invalid value falls back to "resolve it", which
+    // is the safe state, rather than to a path that cannot exist.
+    merged.run = isObject(merged.run) ? merged.run : {};
+    for (const runtime of ["node", "python"] as const) {
+      const section = isObject(merged.run[runtime]) ? merged.run[runtime] : {};
+      const key = `run.${runtime}.path`;
+      section.path = this.isValid(key, section.path)
+        ? String(section.path).trim()
+        : fallback.run[runtime].path;
+      merged.run[runtime] = section;
+    }
     const normalizedLsp = sanitizeLspSettings(merged.lsp);
     merged.lsp = this.isValid("lsp.enabled", normalizedLsp.enabled)
       ? normalizedLsp
@@ -605,6 +634,10 @@ export class SettingsManager {
     }
     if (key === "terminal.args") {
       return typeof value === "string" && value.length <= 4096 && !value.includes("\0");
+    }
+    if (key === "run.node.path" || key === "run.python.path") {
+      // A path, not a command line: bounded like git.path, and NUL-free.
+      return typeof value === "string" && value.length <= 2048 && !value.includes("\0");
     }
     if (key === "lsp.enabled") {
       return typeof value === "boolean";

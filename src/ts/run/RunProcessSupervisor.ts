@@ -8,9 +8,14 @@ import {
   RuntimeProbe,
   describeRunTarget,
   isRunStrategy,
-  type ResolvedRuntime,
   type RunTarget,
 } from "./RunTargets";
+import {
+  RuntimeResolver,
+  type ResolvedRuntime,
+  type RuntimeResolverOptions,
+} from "./RuntimeResolver";
+import { buildShellCommandLine } from "./ShellCommand";
 import { MAX_ARGUMENTS, MAX_ARGUMENT_BYTES } from "./RunArguments";
 
 /**
@@ -117,12 +122,41 @@ export class RunProcessSupervisor {
   private readonly probe = new RuntimeProbe();
   private readonly ipc: IpcHandlerRegistrar;
   private runCounter = 0;
+  /**
+   * The one runtime resolver, shared by panel runs and terminal runs.
+   *
+   * It is built from the window's own services (the Version Manager's managed
+   * tools and NCE's embedded runtime) so a run uses exactly what the app knows
+   * is installed, not a second opinion.
+   */
+  private readonly runtimes: RuntimeResolver;
 
   constructor(
     private readonly window: Window,
     ipc: IpcHandlerRegistrar = ipcMain as unknown as IpcHandlerRegistrar,
+    runtimeOptions: RuntimeResolverOptions = {},
   ) {
     this.ipc = ipc;
+    this.runtimes = new RuntimeResolver({
+      managedTools: this.window.app?.versionManager?.managedTools ?? null,
+      internalRuntime: this.window.resolveInternalRuntime ?? null,
+      configuredExecutable: (runtime) => this.configuredRuntime(runtime),
+      ...runtimeOptions,
+    });
+  }
+
+  /**
+   * An explicitly configured runtime, from settings.
+   *
+   * This is priority one in the resolver: a user who names an interpreter gets
+   * that interpreter. An empty or absent setting returns null, which means
+   * "resolve it normally".
+   */
+  private configuredRuntime(runtime: "node" | "python"): string | null {
+    const settings = this.window.app?.settings;
+    if (!settings || typeof settings.get !== "function") return null;
+    const value = settings.get(`run.${runtime}.path`);
+    return typeof value === "string" && value.trim() ? value.trim() : null;
   }
 
   handleIPC(): void {
@@ -139,6 +173,51 @@ export class RunProcessSupervisor {
     this.ipc.handle("Run:describeTerminal", async (_event, request: unknown) =>
       this.describeTerminalCommand(request),
     );
+    this.ipc.handle("Run:buildTerminalCommand", async (_event, request: unknown) =>
+      this.buildTerminalCommandLine(request),
+    );
+  }
+
+  /**
+   * Turn an already-resolved command into a line for a specific shell.
+   *
+   * The renderer writes this line into the integrated terminal, so the quoting
+   * has to match the shell that will read it. Doing it here keeps one copy of
+   * the shell grammar in the main process, where it can be tested without a
+   * terminal, instead of a second copy in the renderer that can drift.
+   */
+  private buildTerminalCommandLine(request: unknown): {
+    ok: boolean;
+    command?: string;
+    error?: { code: string; message: string };
+  } {
+    if (!request || typeof request !== "object")
+      return { ok: false, error: { code: "INVALID_REQUEST", message: "A command is required." } };
+    const input = request as Record<string, unknown>;
+    if (typeof input.executable !== "string" || !input.executable.trim())
+      return { ok: false, error: { code: "INVALID_REQUEST", message: "An executable is required." } };
+
+    const args: string[] = [];
+    if (input.args !== undefined) {
+      if (!Array.isArray(input.args))
+        return { ok: false, error: { code: "INVALID_REQUEST", message: "Arguments must be an array." } };
+      if (input.args.length > MAX_ARGUMENTS)
+        return { ok: false, error: { code: "INVALID_REQUEST", message: "Too many arguments." } };
+      for (const value of input.args) {
+        if (typeof value !== "string" || value.includes("\0"))
+          return { ok: false, error: { code: "INVALID_ARGUMENT", message: "An argument is not a valid string." } };
+        if (Buffer.byteLength(value, "utf8") > MAX_ARGUMENT_BYTES)
+          return { ok: false, error: { code: "INVALID_ARGUMENT", message: "An argument is too long." } };
+        args.push(value);
+      }
+    }
+
+    const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : null;
+    const shell = typeof input.shell === "string" ? input.shell : "";
+    return {
+      ok: true,
+      command: buildShellCommandLine({ executable: input.executable, args, cwd }, shell),
+    };
   }
 
   /** Every live run, so the renderer can rebuild its per-file view. */
@@ -215,15 +294,24 @@ export class RunProcessSupervisor {
         reason: description.reason,
       };
 
-    const runtime = await this.probe.resolve(description.target.runtime, workspace);
-    if (!runtime) return { available: false, code: "RUNTIME_UNAVAILABLE" as const };
+    const resolution = await this.runtimes.resolve(description.target.runtime, workspace);
+    if (!resolution.available)
+      return {
+        available: false,
+        code: resolution.error.code,
+        reason: resolution.error.message,
+        expectedPath: resolution.error.expectedPath,
+      };
 
-    const version = await this.probe.version(runtime.executable, runtime.prefix);
+    const runtime = resolution.runtime;
+    const version =
+      runtime.version ??
+      (await this.probe.version(runtime.executablePath, runtime.prefix));
     return {
       available: true,
       language: description.target.language,
       label: description.target.label,
-      executable: runtime.executable,
+      executable: runtime.executablePath,
       version,
       source: runtime.source,
     };
@@ -380,21 +468,32 @@ export class RunProcessSupervisor {
     const runId = `run-${Date.now()}-${++this.runCounter}`;
     this.emit({ type: "state", runId, state: "resolving" });
 
-    const runtime = await this.probe.resolve(target.runtime, projectRoot);
-    if (!runtime)
+    const resolution = await this.runtimes.resolve(target.runtime, projectRoot);
+    if (!resolution.available)
       return this.fail(
-        "RUNTIME_UNAVAILABLE",
-        `${target.label} was not found on this machine.`,
+        resolution.error.code,
+        resolution.error.message,
         `Cannot run ${path.basename(targetPath)}`,
       );
+    const runtime = resolution.runtime;
 
-    const version = await this.probe.version(runtime.executable, runtime.prefix);
+    const version =
+      runtime.version ??
+      (await this.probe.version(runtime.executablePath, runtime.prefix));
     this.emit({
       type: "runtime",
       runId,
-      executable: runtime.executable,
+      executable: runtime.executablePath,
       version,
       source: runtime.source,
+    });
+    this.logLaunch({
+      target,
+      runtime,
+      version,
+      cwd: projectRoot,
+      targetPath,
+      mode: input.mode,
     });
 
     this.emit({ type: "state", runId, state: "starting" });
@@ -427,6 +526,36 @@ export class RunProcessSupervisor {
     });
   }
 
+  /**
+   * Write one diagnostic block per launch.
+   *
+   * The point is to answer "which runtime ran this, and why that one?" from a
+   * log alone, without guessing. Environment variables are never printed: they
+   * routinely carry tokens.
+   */
+  private logLaunch(details: {
+    target: RunTarget;
+    runtime: ResolvedRuntime;
+    version: string | null;
+    cwd: string;
+    targetPath: string;
+    mode: "panel" | "terminal";
+  }): void {
+    const { target, runtime, version, cwd, targetPath, mode } = details;
+    console.log(
+      [
+        `[Execution] Language: ${target.label}`,
+        `[Execution] Runtime: ${runtime.name}`,
+        `[Execution] Runtime version: ${version ?? "unknown"}`,
+        `[Execution] Runtime source: ${runtime.source}`,
+        `[Execution] Executable: ${runtime.executablePath}`,
+        `[Execution] Working directory: ${cwd}`,
+        `[Execution] Target file: ${targetPath}`,
+        `[Execution] Execution mode: ${mode}`,
+      ].join("\n"),
+    );
+  }
+
   private spawnRun(
     runId: string,
     runtime: ResolvedRuntime,
@@ -437,7 +566,7 @@ export class RunProcessSupervisor {
   ): RunStartResult {
     let child: ChildProcess;
     try {
-      child = spawn(runtime.executable, args, {
+      child = spawn(runtime.executablePath, args, {
         cwd,
         shell: false,
         windowsHide: true,
@@ -567,19 +696,32 @@ export class RunProcessSupervisor {
       return { ok: false, error: { code: "INVALID_TARGET", message: "The file could not be found on disk." } };
     }
 
-    const runtime = await this.probe.resolve(description.target.runtime, projectRoot);
-    if (!runtime)
+    const resolution = await this.runtimes.resolve(description.target.runtime, projectRoot);
+    if (!resolution.available)
       return {
         ok: false,
         error: {
-          code: "RUNTIME_UNAVAILABLE",
-          message: `${description.target.label} was not found on this machine.`,
+          code: resolution.error.code,
+          message: resolution.error.message,
         },
       };
+    const runtime = resolution.runtime;
+
+    const version =
+      runtime.version ??
+      (await this.probe.version(runtime.executablePath, runtime.prefix));
+    this.logLaunch({
+      target: description.target,
+      runtime,
+      version,
+      cwd: projectRoot,
+      targetPath,
+      mode: "terminal",
+    });
 
     return {
       ok: true,
-      executable: runtime.executable,
+      executable: runtime.executablePath,
       args: [...runtime.prefix, path.relative(projectRoot, targetPath), ...input.args],
       cwd: projectRoot,
     };

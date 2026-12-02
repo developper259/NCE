@@ -38,6 +38,29 @@ function createWindow(workspaceRoot) {
 }
 
 /**
+ * The supervisor's third argument, pinning runtime resolution for a test.
+ *
+ * Without it these tests would depend on whatever Node the host happens to
+ * have: the resolver prefers NCE's embedded runtime, then PATH. A test that
+ * asserts "this program ran" should not care which of those it ran on, so the
+ * harness pins the host's own Node and the resolution order is asserted
+ * separately, in runtime-resolver.test.js.
+ */
+function runtimeOptions() {
+  return {
+    internalRuntime: async () => null,
+    findOnPath: async (name) => (name === "node" ? process.execPath : null),
+    isExecutable: async (candidate) => {
+      try {
+        return fs.statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/**
  * Collect every event the supervisor emits, in order, and let a test wait for
  * a particular one.
  */
@@ -47,6 +70,7 @@ function createHarness(workspaceRoot) {
   const supervisor = new (loadSupervisor())(
     createWindow(workspaceRoot),
     { handle() {} },
+    runtimeOptions(),
   );
 
   // Replace the transport: the supervisor sends through window.webContents.
@@ -223,7 +247,10 @@ test("the runtime is named before the program starts", { skip: !hasNode }, async
 
   const runtime = h.events.find((event) => event.type === "runtime");
   assert.ok(runtime, "no runtime event");
-  assert.equal(runtime.executable, "node");
+  // The executable is the absolute path the resolver found, never a bare name:
+  // handing a launcher `node` is exactly the bug this asserts against.
+  assert.equal(runtime.executable, process.execPath);
+  assert.equal(path.isAbsolute(runtime.executable), true);
   assert.match(String(runtime.version), /^\d+\./);
 });
 
@@ -566,14 +593,14 @@ test("a Python traceback arrives on stderr and the exit code is non-zero", { ski
 test("a project virtualenv is preferred over the PATH interpreter", async () => {
   // Resolution is asserted directly instead of by running a fake interpreter:
   // a shell-script stand-in only works on POSIX, and the priority rule is what
-  // this test is about. The probe is real, only its two filesystem primitives
+  // this test is about. The resolver is real, only its filesystem primitives
   // are replaced, so the candidate order under test is the production one.
-  const { RuntimeProbe, pythonVenvCandidates } = require(
-    path.join(root, "dist/ts/run/RunTargets.js"),
+  const { RuntimeResolver, projectRuntimeCandidates } = require(
+    path.join(root, "dist/ts/run/RuntimeResolver.js"),
   );
 
   for (const platform of ["win32", "darwin"]) {
-    const candidates = pythonVenvCandidates("/project", platform);
+    const candidates = projectRuntimeCandidates("python", "/project", platform);
     assert.deepEqual(
       candidates,
       platform === "win32"
@@ -585,25 +612,26 @@ test("a project virtualenv is preferred over the PATH interpreter", async () => 
       `${platform}: the virtualenv layout must match the platform`,
     );
 
-    const probe = new RuntimeProbe();
-    const existing = new Set([candidates[0]]);
     const probed = [];
-    probe.executableExists = async (candidate) => {
-      probed.push(candidate);
-      return existing.has(candidate);
-    };
-    probe.executableOnPath = async (name) => {
-      probed.push(`PATH:${name}`);
-      return true;
-    };
+    const resolver = new RuntimeResolver({
+      platform,
+      isExecutable: async (candidate) => {
+        probed.push(candidate);
+        return candidate === candidates[0];
+      },
+      findOnPath: async (name) => {
+        probed.push(`PATH:${name}`);
+        return `/usr/bin/${name}`;
+      },
+    });
 
-    const resolved = await probe.resolve("python", "/project", platform);
+    const resolved = await resolver.resolve("python", "/project");
     assert.equal(
-      resolved.source,
-      "project-venv",
+      resolved.runtime.source,
+      "project",
       `${platform}: the project virtualenv must win over PATH`,
     );
-    assert.equal(resolved.executable, candidates[0]);
+    assert.equal(resolved.runtime.executablePath, candidates[0]);
     assert.ok(
       !probed.some((entry) => entry.startsWith("PATH:")),
       `${platform}: PATH must not be consulted when the virtualenv exists`,
@@ -612,12 +640,13 @@ test("a project virtualenv is preferred over the PATH interpreter", async () => 
 
   // The regression this guards: a PATH interpreter must never be chosen while
   // the project virtualenv is present.
-  const probe = new RuntimeProbe();
-  probe.executableExists = async (candidate) =>
-    candidate === pythonVenvCandidates("/project", process.platform)[0];
-  probe.executableOnPath = async () => true;
-  const resolved = await probe.resolve("python", "/project");
-  assert.equal(resolved.source, "project-venv");
+  const resolver = new RuntimeResolver({
+    isExecutable: async (candidate) =>
+      candidate === projectRuntimeCandidates("python", "/project")[0],
+    findOnPath: async () => "/usr/bin/python3",
+  });
+  const resolved = await resolver.resolve("python", "/project");
+  assert.equal(resolved.runtime.source, "project");
 });
 
 // ---- Teardown -------------------------------------------------------------

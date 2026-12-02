@@ -117,6 +117,16 @@ export class Window {
   agentApprovalManager: AgentApprovalManager | undefined;
   agentProcessRunner: AgentProcessRunner | undefined;
   runProcessSupervisor: RunProcessSupervisor | undefined;
+  /**
+   * NCE's embedded runtime, for the Run supervisor.
+   *
+   * The LSP engine already resolves it for language servers; this exposes the
+   * same resolution to the execution path so a JavaScript file runs on the Node
+   * NCE ships instead of whichever Node happens to be on the PATH.
+   */
+  resolveInternalRuntime:
+    | ((runtime: "node" | "python") => Promise<{ executable: string; version: string } | null>)
+    | undefined;
   terminalManager: TerminalManager | undefined;
   gitManager: GitManager | undefined;
   lspManager: LspManager | undefined;
@@ -328,6 +338,17 @@ export class Window {
     };
     this.agentApprovalManager = new AgentApprovalManager(this, this.ipc);
     this.agentProcessRunner = new AgentProcessRunner(this, this.ipc);
+    // The embedded Node is resolved once per request and only for JavaScript:
+    // Python has no embedded runtime, so it stays null and the resolver moves
+    // on to the Version Manager and then the PATH.
+    this.resolveInternalRuntime = async (runtime) => {
+      if (runtime !== "node") return null;
+      const resolved = await resolveInternalNodeRuntime({
+        isPackaged: app.isPackaged,
+        appPath: app.getAppPath(),
+      });
+      return { executable: resolved.executable, version: resolved.version };
+    };
     // Run owns its own supervisor: it is not the agent, so it does not ask the
     // agent's approval manager for permission to run the user's own file.
     this.runProcessSupervisor = new RunProcessSupervisor(this, this.ipc);

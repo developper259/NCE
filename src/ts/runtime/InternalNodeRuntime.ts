@@ -7,9 +7,16 @@ import { promises as fsp } from "node:fs";
  *
  * This is a standalone Node binary staged at build time into the app
  * resources, outside app.asar. It runs NCE internals (language servers and
- * internal tools). It is deliberately separate from any Node.js a user's
- * project selects: changing the project runtime must never change the runtime
- * used to launch a language server.
+ * internal tools) and it is the default runtime for running a user's
+ * JavaScript, so a machine with no Node installed can still run a `.js` file.
+ *
+ * Two boundaries are deliberate:
+ *
+ * - The language server keeps its own resolution. Changing the runtime a
+ *   project runs on must never change the runtime a language server runs on.
+ * - The version is not written here. The build stages exactly one directory
+ *   under `internal-node/`, and that directory is the truth; a version bump in
+ *   `scripts/internal-node-config.cjs` must not need an edit in this file.
  *
  * No Electron fuse is involved. In particular RunAsNode stays disabled and
  * utilityProcess is not used, because LSPs need a piped stdin.
@@ -39,12 +46,52 @@ export interface InternalNodeRuntimeOptions {
   platform?: NodeJS.Platform;
 }
 
-/** Pinned version. Keep in sync with scripts/internal-node-config.cjs. */
+/**
+ * Pinned version, used only when nothing is staged to read a version from.
+ * Keep in sync with scripts/internal-node-config.cjs.
+ */
 export const INTERNAL_NODE_VERSION = "24.22.3";
 const RESOURCE_DIR = "internal-node";
 
 function executableName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "node.exe" : "node";
+}
+
+/**
+ * The version actually staged under an `internal-node` directory.
+ *
+ * The build writes exactly one version directory, so reading it is more
+ * reliable than a constant: a build that stages a newer Node cannot end up
+ * looking for the old one. Versions are compared numerically, so `24.9.0` sorts
+ * below `24.22.3` rather than above it as a string would.
+ */
+function stagedVersion(resourcesDir: string): string | null {
+  const root = path.join(resourcesDir, RESOURCE_DIR);
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(root);
+  } catch {
+    return null;
+  }
+  const versions = entries
+    .filter((entry) => /^\d+\.\d+\.\d+$/.test(entry))
+    .sort((left, right) => {
+      const a = left.split(".").map(Number);
+      const b = right.split(".").map(Number);
+      for (let index = 0; index < 3; index += 1) {
+        if (a[index] !== b[index]) return b[index] - a[index];
+      }
+      return 0;
+    });
+  return versions[0] ?? null;
+}
+
+/** The version to look for: an explicit one, the staged one, then the pin. */
+function resolveVersion(
+  resourcesDir: string,
+  options: InternalNodeRuntimeOptions,
+): string {
+  return options.version || stagedVersion(resourcesDir) || INTERNAL_NODE_VERSION;
 }
 
 function resourcesRoot(options: InternalNodeRuntimeOptions): string | null {
@@ -77,7 +124,7 @@ function hasStagedRuntime(
   const candidate = path.join(
     resourcesDir,
     RESOURCE_DIR,
-    options.version || INTERNAL_NODE_VERSION,
+    resolveVersion(resourcesDir, options),
     executableName(options.platform || process.platform),
   );
   try {
@@ -100,7 +147,7 @@ export async function resolveInternalNodeRuntime(
       "The internal Node.js runtime is unavailable: no application resources path was found.",
     );
   }
-  const version = options.version || INTERNAL_NODE_VERSION;
+  const version = resolveVersion(root, options);
   const platform = options.platform || process.platform;
   const executable = path.join(
     root,
@@ -143,7 +190,7 @@ export function internalNodeRuntimePath(
   return path.join(
     root,
     RESOURCE_DIR,
-    options.version || INTERNAL_NODE_VERSION,
+    resolveVersion(root, options),
     executableName(options.platform || process.platform),
   );
 }

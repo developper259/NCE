@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 
 /**
  * End-to-end environment journeys.
@@ -147,9 +147,30 @@ async function environment(archives) {
     resolver,
     close: async () => {
       await server.close();
-      await fs.rm(userData, { recursive: true, force: true });
+      await removeTemp(userData);
     },
   };
+}
+
+/**
+ * Remove a temporary directory, tolerating a Windows lock.
+ *
+ * A test that just launched a process on Windows can still hold a handle on the
+ * directory it ran in for a moment after the process exits, and `rm` then fails
+ * with EBUSY. That is a teardown race, not a test failure, so it is retried and
+ * then ignored: a leftover temp directory is harmless, a red suite is not.
+ */
+async function removeTemp(target, attempts = 5) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      await fs.rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (error?.code !== "EBUSY" && error?.code !== "EPERM" && error?.code !== "ENOTEMPTY")
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
 }
 
 async function waitFor(read, timeoutMs = 20_000) {
@@ -181,7 +202,7 @@ test("journey A: installing through PackageManager makes the package resolvable"
   });
   t.after(async () => {
     await env.close();
-    await fs.rm(archive.dir, { recursive: true, force: true });
+    await removeTemp(archive.dir);
   });
 
   // Before: nothing installed, and the resolver says why.
@@ -219,7 +240,7 @@ test("journey A: a stale record never counts as a working installation", async (
   });
   t.after(async () => {
     await env.close();
-    await fs.rm(archive.dir, { recursive: true, force: true });
+    await removeTemp(archive.dir);
   });
 
   const installed = await env.packages.install("typescript-language-server");
@@ -255,9 +276,9 @@ test("journey B: an installed server launches through the embedded Node.js runti
   const workspace = await tempDir("nce-e2e-workspace-");
   t.after(async () => {
     await env.close();
-    await fs.rm(archive.dir, { recursive: true, force: true });
-    await fs.rm(sdk.dir, { recursive: true, force: true });
-    await fs.rm(workspace, { recursive: true, force: true });
+    await removeTemp(archive.dir);
+    await removeTemp(sdk.dir);
+    await removeTemp(workspace);
   });
 
   const sdkInstall = await env.packages.install("typescript");
@@ -375,7 +396,7 @@ test("journey B: a missing embedded runtime is named, never replaced by PATH Nod
   });
   t.after(async () => {
     await env.close();
-    await fs.rm(archive.dir, { recursive: true, force: true });
+    await removeTemp(archive.dir);
   });
   const installed = await env.packages.install("typescript-language-server");
   assert.equal(installed.success, true, installed.error);
@@ -409,7 +430,7 @@ test("journey C: uninstalling clears the inventory and the resolver stops resolv
   });
   t.after(async () => {
     await env.close();
-    await fs.rm(archive.dir, { recursive: true, force: true });
+    await removeTemp(archive.dir);
   });
 
   const installed = await env.packages.install("typescript-language-server");

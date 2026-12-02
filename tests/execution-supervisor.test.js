@@ -32,12 +32,35 @@ function loadArguments() {
   return require(argumentsPath);
 }
 
+/**
+ * Pin runtime resolution for a test.
+ *
+ * The resolver prefers NCE's embedded runtime and then the PATH, so without
+ * this a test would run on whichever Node the host has. These tests are about
+ * arguments and lifecycle, not about which Node was chosen; the resolution
+ * order has its own test file.
+ */
+function runtimeOptions() {
+  return {
+    internalRuntime: async () => null,
+    findOnPath: async (name) => (name === "node" ? process.execPath : null),
+    isExecutable: async (candidate) => {
+      try {
+        return fs.statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
 function createHarness(workspaceRoot) {
   const events = [];
   const waiters = [];
   const supervisor = new (loadSupervisor())(
     { window: null, watcher: { getWatchedPath: () => workspaceRoot } },
     { handle() {} },
+    runtimeOptions(),
   );
 
   supervisor.emit = (event) => {
@@ -373,7 +396,8 @@ test("the terminal command is described, not executed", { skip: !hasNode }, asyn
   });
 
   assert.equal(described.ok, true);
-  assert.equal(described.executable, "node");
+  assert.equal(described.executable, process.execPath);
+  assert.equal(path.isAbsolute(described.executable), true);
   assert.equal(described.cwd, path.resolve(dir));
   // The script path and the arguments are separate argv entries.
   assert.equal(described.args.length, 2);
