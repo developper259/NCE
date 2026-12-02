@@ -1,0 +1,96 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { loadGlobal } = require("./helpers/runtime");
+
+// A minimal DOM: the panel only creates elements, appends them and sets text.
+class FakeElement {
+  constructor(tagName) {
+    this.tagName = String(tagName).toUpperCase();
+    this.className = "";
+    this.dataset = {};
+    this.children = [];
+    this.textContent = "";
+    this.hidden = false;
+    this.listeners = new Map();
+  }
+
+  append(...nodes) { this.children.push(...nodes); }
+  appendChild(node) { this.children.push(node); return node; }
+  replaceChildren(...nodes) { this.children = [...nodes]; }
+  setAttribute() {}
+  removeAttribute() {}
+  addEventListener(name, callback) { this.listeners.set(name, callback); }
+  removeEventListener(name) { this.listeners.delete(name); }
+  querySelector() { return null; }
+  focus() {}
+  remove() {}
+}
+
+function createPanel() {
+  const ProblemsPanel = loadGlobal("src/js/lsp/ProblemsPanel.js", "ProblemsPanel", {
+    document: { createElement: (tagName) => new FakeElement(tagName) },
+  });
+  const panel = new ProblemsPanel({ fileExplorer: { rootPath: "/ws" } }, {});
+  return { panel, ProblemsPanel };
+}
+
+test("the Problems summary reads as three severity segments, not one bold string", () => {
+  const { panel } = createPanel();
+  panel.render([{
+    path: "/ws/a.ts",
+    uri: "file:///ws/a.ts",
+    diagnostics: [
+      { severity: 1, message: "Error one", range: { start: { line: 0, character: 0 } } },
+      { severity: 1, message: "Error two", range: { start: { line: 1, character: 0 } } },
+      { severity: 2, message: "Warning one", range: { start: { line: 2, character: 0 } } },
+      { severity: 3, message: "Info one", range: { start: { line: 3, character: 0 } } },
+    ],
+  }]);
+
+  // The words are unchanged: the text is what the panel always said.
+  assert.equal(panel.summary.textContent, "2 errors, 1 warning, 1 info");
+
+  const items = panel.summary.children.filter(
+    (child) => child.className === "problems-panel-summary-item",
+  );
+  assert.deepEqual(
+    items.map((item) => [item.dataset.severity, item.textContent]),
+    [
+      ["error", "2 errors"],
+      ["warning", "1 warning"],
+      ["info", "1 info"],
+    ],
+  );
+
+  // Severity is carried per segment, the way the bottom bar does it.
+  assert.equal(items[0].dataset.count, "2");
+  assert.equal(items[1].dataset.count, "1");
+  // Info has no severity colour in the palette; it stays plain header text.
+  assert.equal(items[2].dataset.count, "1");
+
+  // The separators are their own muted spans, so the counts are not one run.
+  const separators = panel.summary.children.filter(
+    (child) => child.className === "problems-panel-summary-separator",
+  );
+  assert.deepEqual(separators.map((node) => node.textContent), [", ", ", "]);
+});
+
+test("a zero count is not coloured, so an empty severity stays quiet", () => {
+  const { panel } = createPanel();
+  panel.render([{
+    path: "/ws/a.ts",
+    uri: "file:///ws/a.ts",
+    diagnostics: [
+      { severity: 1, message: "Only an error", range: { start: { line: 0, character: 0 } } },
+    ],
+  }]);
+
+  assert.equal(panel.summary.textContent, "1 error, 0 warnings, 0 info");
+  const items = panel.summary.children.filter(
+    (child) => child.className === "problems-panel-summary-item",
+  );
+  assert.equal(items[0].dataset.count, "1");
+  // No data-count means the CSS severity rule cannot match: zero is not a state.
+  assert.equal(items[1].dataset.count, undefined);
+  assert.equal(items[2].dataset.count, undefined);
+});

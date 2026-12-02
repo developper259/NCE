@@ -1808,6 +1808,43 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
       .startsWith("2 errors, 1 warning, 1 info"),
     "Problems panel reflects the same counts",
   );
+  // The counts are header text, not a heading: same size and weight as the
+  // server status beside them, and severity carried per segment in the same
+  // colours the bottom bar uses. They used to be one bold grey run.
+  const summary = document.querySelector(".problems-panel-summary");
+  const summaryStyle = getComputedStyle(summary);
+  const serversStyle = getComputedStyle(
+    document.querySelector(".problems-panel-servers"),
+  );
+  check(
+    summaryStyle.fontWeight === serversStyle.fontWeight &&
+      summaryStyle.fontSize === serversStyle.fontSize,
+    `Problems counts match the header text (weight ${summaryStyle.fontWeight} ` +
+      `vs ${serversStyle.fontWeight}, size ${summaryStyle.fontSize} ` +
+      `vs ${serversStyle.fontSize})`,
+  );
+  const summaryItems = [...summary.querySelectorAll(".problems-panel-summary-item")];
+  check(summaryItems.length === 3, "Problems counts are three severity segments");
+  const errorItem = summaryItems.find((item) => item.dataset.severity === "error");
+  const warningItem = summaryItems.find((item) => item.dataset.severity === "warning");
+  const infoItem = summaryItems.find((item) => item.dataset.severity === "info");
+  check(
+    getComputedStyle(errorItem).color === getComputedStyle(
+      document.querySelector('.bottomBar-problem[data-severity="error"]'),
+    ).color,
+    "Problems error count uses the bottom bar's error colour",
+  );
+  check(
+    getComputedStyle(warningItem).color === getComputedStyle(
+      document.querySelector('.bottomBar-problem[data-severity="warning"]'),
+    ).color,
+    "Problems warning count uses the bottom bar's warning colour",
+  );
+  check(
+    getComputedStyle(infoItem).color === summaryStyle.color,
+    `Problems info count stays plain header text (${getComputedStyle(infoItem).color} ` +
+      `vs ${summaryStyle.color})`,
+  );
   check(
     document.querySelector(".bottomBar-terminal-toggle")
       .getAttribute("aria-expanded") === "false",

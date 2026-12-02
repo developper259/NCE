@@ -212,7 +212,27 @@
 }
 
 .problems-panel-summary {
-  font-weight: 600;
+  /* The counts are header text like the server status beside them, not a
+     heading: same size, same weight, same colour by default. Severity is
+     carried by the coloured segments below, the way the bottom bar does it. */
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.problems-panel-summary-item[data-severity="error"][data-count] {
+  color: var(--state-error);
+}
+
+.problems-panel-summary-item[data-severity="warning"][data-count] {
+  color: var(--state-warning);
+}
+
+.problems-panel-summary-separator {
+  color: var(--text-tertiary);
 }
 
 .problems-panel-servers {

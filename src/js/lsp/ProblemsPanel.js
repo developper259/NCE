@@ -64,6 +64,7 @@ class ProblemsPanel {
     this.summary.textContent = `${counts.errors} error${counts.errors === 1 ? "" : "s"}, `
       + `${counts.warnings} warning${counts.warnings === 1 ? "" : "s"}, `
       + `${counts.infos} info`;
+    this.renderSummary(counts);
     this.list.replaceChildren();
     this.empty.hidden = entries.length > 0;
     const root = this.editor.fileExplorer?.rootPath || "";
@@ -110,6 +111,40 @@ class ProblemsPanel {
       more.textContent = `${entries.length - 500} more problems not shown.`;
       this.list.appendChild(more);
     }
+  }
+
+  /**
+   * Write the counts as three severity segments.
+   *
+   * The bottom bar already reports these same numbers, one coloured pair per
+   * severity. The panel header used to flatten them into one bold grey string,
+   * which read as a different kind of text from everything else in the panel
+   * and hid which count belonged to which severity. Same words, same colours,
+   * same weight as the rest of the header.
+   */
+  renderSummary(counts) {
+    const segments = [
+      { severity: "error", count: counts.errors, noun: "error" },
+      { severity: "warning", count: counts.warnings, noun: "warning" },
+      { severity: "info", count: counts.infos, noun: "info" },
+    ];
+    this.summary.replaceChildren();
+    segments.forEach(({ severity, count, noun }, index) => {
+      if (index > 0) {
+        const separator = document.createElement("span");
+        separator.className = "problems-panel-summary-separator";
+        separator.textContent = ", ";
+        this.summary.appendChild(separator);
+      }
+      const item = document.createElement("span");
+      item.className = "problems-panel-summary-item";
+      item.dataset.severity = severity;
+      // Only a non-zero count is coloured, exactly like the bottom bar: a zero
+      // is not a state worth drawing attention to.
+      if (count > 0) item.dataset.count = String(count);
+      item.textContent = `${count} ${noun}${count === 1 ? "" : "s"}`;
+      this.summary.appendChild(item);
+    });
   }
 
   setServerStatus(text) {
