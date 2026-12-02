@@ -1058,7 +1058,11 @@ class LspController {
     const row = Math.min(Math.max(location.range.start.line + 1, 1), file.lines.length);
     const column = Math.min(location.range.start.character, file.lines[row - 1]?.getText?.().length || 0);
     this.editor.selectController?.unSelectAll?.();
-    this.editor.cursorController.setCursorPosition(row, column, { ensureVisible: true });
+    // Opening a definition is a deliberate navigation, so it does take focus.
+    this.editor.cursorController.setCursorPosition(row, column, {
+      ensureVisible: true,
+      focus: true,
+    });
     this.editor.focusOutput?.();
     // The line view and bottom panel can still be reflowing; reassert the caret
     // once layout settles so it is visible without requiring another action.

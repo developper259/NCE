@@ -521,7 +521,10 @@ test("search result navigation awaits opening and the requested progressive line
   await navigation;
 
   assert.deepEqual(calls.scrolls, [4505]);
-  assert.deepEqual(calls.positions, [[4501, 7]]);
+  assert.equal(calls.positions.length, 1);
+  assert.equal(calls.positions[0][0], 4501);
+  assert.equal(calls.positions[0][1], 7);
+  assert.equal(calls.positions[0][2].focus, true);
   assert.equal(calls.carets, 1);
   assert.equal(animationFrameRequests, 0);
 });
@@ -535,7 +538,10 @@ test("search result navigation reuses an already open file", async () => {
   assert.equal(calls.waits[0].target, file);
   assert.equal(calls.waits[0].line, 3);
   assert.deepEqual(calls.scrolls, [7]);
-  assert.deepEqual(calls.positions, [[3, 2]]);
+  assert.equal(calls.positions.length, 1);
+  assert.equal(calls.positions[0][0], 3);
+  assert.equal(calls.positions[0][1], 2);
+  assert.equal(calls.positions[0][2].focus, true);
 });
 
 test("search result navigation aborts when the user focuses another tab", async () => {

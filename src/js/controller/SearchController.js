@@ -222,7 +222,9 @@ class SearchController {
     this.search(this.input.value);
 
     this.currentIndex = this.results.length > 0 ? 0 : -1;
-    this.goToResult(true, true);
+    // Typing must not move the keyboard focus: the caret still jumps to the
+    // first match, but the user keeps typing in the search input.
+    this.goToResult(true, true, { focus: false });
     this.saveActiveTabState();
   }
 
@@ -282,7 +284,7 @@ class SearchController {
   refreshCurrentSearch() {
     this.search(this.input?.value || "");
     this.currentIndex = this.results.length > 0 ? 0 : -1;
-    this.goToResult(true, true);
+    this.goToResult(true, true, { focus: false });
     this.saveActiveTabState();
   }
 
@@ -470,7 +472,9 @@ class SearchController {
 
     this.goToResult(true, true);
 
-    this.editor.focusOutput();
+    // Enter and Shift+Enter are typed into the search input, so the focus
+    // stays there: the counter and the highlighted match are the feedback.
+    this.focusInput();
   }
 
   previous() {
@@ -484,10 +488,10 @@ class SearchController {
 
     this.goToResult(true, false);
 
-    this.editor.focusOutput();
+    this.focusInput();
   }
 
-  goToResult(allowScroll = true, isNext = false) {
+  goToResult(allowScroll = true, isNext = false, options = {}) {
     const result = this.results[this.currentIndex];
 
     if (!result) return;
@@ -508,9 +512,12 @@ class SearchController {
       this.scrollToResult(result);
     }
 
+    // A search result is a caret move, never a focus change: the search input
+    // keeps the keyboard so the query can be edited without clicking back in.
     this.editor.cursorController.setCursorPosition(
       result.row,
       result.column + result.length,
+      { focus: options.focus === true },
     );
 
     this.refreshSelectionDOM();
@@ -695,5 +702,9 @@ class SearchController {
     if (!this.isOpen) return;
 
     this.search(this.input.value);
+    // The document changed under an open search bar. Re-highlight, but leave
+    // the keyboard where it is: this runs while the user is typing.
+    this.refreshSelectionDOM();
+    this.updateCounter();
   }
 }

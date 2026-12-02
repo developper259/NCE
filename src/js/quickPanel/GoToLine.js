@@ -31,7 +31,11 @@ class GoToLine {
     const lineController = this.editor.lineController;
     const isVisible = cursor.isRowVisible(targetLine);
     this.editor.selectController?.unSelectAll?.();
-    cursor.setCursorPosition(targetLine, 0, { ensureVisible: isVisible });
+    cursor.setCursorPosition(targetLine, 0, {
+      ensureVisible: isVisible,
+      // Go to Line is a deliberate jump: the editor takes the keyboard.
+      focus: true,
+    });
     if (!isVisible) {
       const displayIndex = lineController.getDisplayIndexForCursor(targetLine);
       const centeredStart = displayIndex - Math.floor(lineController.maxViewLines / 2);

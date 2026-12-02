@@ -1030,6 +1030,9 @@ class SearchSidebar extends Sidebar {
       this.editor.cursorController.setCursorPosition(
         result.line,
         result.column,
+        // Opening a result from the sidebar is a deliberate navigation, so the
+        // editor takes the keyboard.
+        { focus: true },
       );
 
       this.editor.cursorController.updateCaretPosition();

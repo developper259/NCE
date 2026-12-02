@@ -319,7 +319,10 @@ class CursorController {
 
     // Reapply even an unchanged position so clicks can restore focus and show
     // the caret after it was hidden or the editor lost focus.
-    this.setCursorPosition(posReal.row, posReal.column, options);
+    this.setCursorPosition(posReal.row, posReal.column, {
+      ...options,
+      focus: true,
+    });
 
     return posReal;
   }
@@ -334,14 +337,19 @@ class CursorController {
 
     const { row, column } = this.normalizePosition(r, c);
 
-    this.editor.focusOutput();
+    // Moving the caret must not steal the keyboard focus by default: a caller
+    // that is only repositioning it (a search result, a reveal, a click that
+    // already focused the editor) would otherwise pull focus out of whatever
+    // the user is typing into. A click passes focus: true to restore it.
+    if (options.focus === false) this.editor.selectOutput?.();
+    else this.editor.focusOutput();
 
     if (this.isNewPosition(row, column)) {
       this.row = row;
       this.column = column;
 
       this.editor.lineController.setFocusLine(this.row);
-      this.editor.setSelected(true);
+      this.editor.setSelected(true, { focus: options.focus !== false });
 
       if (!this.editor.isOnInit && options.emitEvent !== false) {
         this.editor.events.callEvent(Events.CURSOR_CHANGE, {

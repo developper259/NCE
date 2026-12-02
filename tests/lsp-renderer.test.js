@@ -685,7 +685,7 @@ test("definition navigation accepts Windows paths with a different drive-letter 
   assert.equal(navigated, true);
   assert.deepEqual(notifications, []);
   assert.equal(clearedSelections, 1);
-  assert.deepEqual(plain(positions), [[2, 2, { ensureVisible: true }]]);
+  assert.deepEqual(plain(positions), [[2, 2, { ensureVisible: true, focus: true }]]);
 });
 
 test("Problems status shows progress without server readiness", () => {

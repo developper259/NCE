@@ -616,6 +616,21 @@ class Editor {
     this.cursorController.enable();
   }
 
+  /**
+   * Mark the editor as the selected surface without taking the keyboard focus.
+   *
+   * Focus and selection are two different things here, and conflating them is
+   * what broke typing in the search bar: moving the caret called focusOutput(),
+   * which pulled the keyboard out of the search input on every keystroke. A
+   * caller that is only moving the caret wants the editor to be the selected
+   * surface, so key bindings and the caret still apply, but it must not steal
+   * focus from whatever the user is actually typing into.
+   */
+  selectOutput() {
+    this.setSelected(true, { focus: false });
+    this.cursorController.enable();
+  }
+
   onClick(e) {
     const t = e.target;
     const c = t.classList;
@@ -636,12 +651,14 @@ class Editor {
     }
   }
 
-  setSelected(selected) {
+  setSelected(selected, options = {}) {
     if (this.selected == selected) return;
 
     this.selected = selected;
     if (selected) {
-      this.nativeTextInput?.focus();
+      // A caller may want the editor selected without taking focus, so that
+      // typing elsewhere keeps working while the caret still tracks the file.
+      if (options.focus !== false) this.nativeTextInput?.focus();
       this.events.callEvent(Events.CURSOR_ENABLED);
     } else {
       this.nativeTextInput?.blur();

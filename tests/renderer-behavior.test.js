@@ -88,6 +88,86 @@ test("search close clears results and closes the visible search bar", () => {
   assert.equal(editor.domManager.getElement(".search-bar-expand").attributes["aria-expanded"], "false");
 });
 
+test("typing in the search bar never takes the keyboard focus", () => {
+  // The regression this guards: every keystroke ran a search, the search moved
+  // the caret, and moving the caret called focusOutput(), which pulled the
+  // keyboard into the editor. Typing in the search input stopped working after
+  // the first letter. The caret may follow the match; the focus may not.
+  const { editor, search } = searchEditor("alpha beta alpha");
+  const focused = [];
+  editor.focusOutput = () => focused.push("editor");
+  editor.selectOutput = () => focused.push("editor-selected");
+  editor.cursorController.setCursorPosition = (row, column, options = {}) => {
+    focused.push(options.focus === true ? "editor-focus" : "caret-only");
+  };
+
+  search.isOpen = true;
+  search.input.value = "alpha";
+  search.onInput();
+
+  assert.equal(search.results.length, 2, "the search must still find the matches");
+  assert.equal(search.currentIndex, 0, "the first match is still selected");
+  assert.ok(
+    !focused.includes("editor") && !focused.includes("editor-focus"),
+    `typing must not focus the editor, got ${JSON.stringify(focused)}`,
+  );
+  assert.ok(focused.includes("caret-only"), "the caret still moves to the match");
+});
+
+test("Enter in the search bar keeps the focus in the input", () => {
+  const { editor, search } = searchEditor("alpha beta alpha");
+  const focused = [];
+  editor.focusOutput = () => focused.push("editor");
+  editor.cursorController.setCursorPosition = () => {};
+  editor.cursorController.disable = () => {};
+  search.isOpen = true;
+  search.input.value = "alpha";
+  search.search("alpha");
+  search.currentIndex = 0;
+
+  search.next();
+  assert.equal(search.currentIndex, 1, "Enter still advances to the next match");
+  assert.ok(
+    !focused.includes("editor"),
+    "Enter must not hand the keyboard to the editor",
+  );
+});
+
+test("moving the caret only takes focus when the caller asks for it", () => {
+  const { editor } = createEditor("one\ntwo");
+  const calls = [];
+  editor.focusOutput = () => calls.push("focus");
+  editor.selectOutput = () => calls.push("select");
+  editor.setSelected = (value, options = {}) => calls.push(`selected:${options.focus !== false}`);
+  const CursorController = loadGlobal("src/js/controller/CursorController.js", "CursorController", {
+    roundX: Math.round,
+    roundY: Math.round,
+    realColumnToViewColumn: (_line, column) => column,
+    viewColumnToRealColumn: (_line, column) => column,
+    Events: loadGlobal("src/js/core/Event.js", "Events"),
+  });
+  const cursor = new CursorController(editor);
+
+  // The default is unchanged: a caret move still focuses the editor, so every
+  // existing caller keeps its behaviour.
+  cursor.setCursorPosition(2, 1);
+  assert.ok(calls.includes("focus"), "the default still focuses the editor");
+
+  // A caller that is only repositioning the caret can opt out, which is what
+  // keeps the keyboard in the search input while the user types.
+  calls.length = 0;
+  cursor.setCursorPosition(1, 0, { focus: false });
+  assert.ok(
+    !calls.includes("focus"),
+    `an opt-out must not steal focus, got ${JSON.stringify(calls)}`,
+  );
+  assert.ok(calls.includes("select"), "the editor is still the selected surface");
+  assert.ok(
+    calls.includes("selected:false"),
+    "selection is applied without taking the keyboard",
+  );
+});
+
 test("search overlay virtualizes 100000 matches in the horizontal viewport", () => {
   const { editor } = createEditor("x".repeat(1_000_000));
   const SearchController = loadGlobal("src/js/controller/SearchController.js", "SearchController", {
