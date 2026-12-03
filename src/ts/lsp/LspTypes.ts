@@ -250,6 +250,10 @@ export interface LspServerConfiguration {
 
 export interface LspSettingsValue {
   enabled: boolean;
+  /** Show a hover automatically when the pointer rests on a symbol. */
+  hoverAuto: boolean;
+  /** How long the pointer must rest before the automatic hover, in ms. */
+  hoverDelay: number;
   servers: Record<string, LspServerConfiguration>;
 }
 

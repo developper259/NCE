@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { LspServerConfiguration } from "../lsp/LspTypes";
-import { DEFAULT_LSP_SETTINGS, isValidLspServers, sanitizeLspSettings } from "../lsp/LspSettings";
+import { DEFAULT_LSP_SETTINGS, isValidLspServers, sanitizeLspSettings, MAX_HOVER_DELAY, MIN_HOVER_DELAY } from "../lsp/LspSettings";
 import { isValidGitBranchName } from "./GitBranchName";
 
 export interface Settings {
@@ -25,6 +25,8 @@ export interface Settings {
   run: { node: { path: string }; python: { path: string } };
   lsp: {
     enabled: boolean;
+    hoverAuto: boolean;
+    hoverDelay: number;
     servers: Record<string, LspServerConfiguration>;
   };
   keybindings: Record<string, string | null>;
@@ -124,6 +126,8 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   run: { node: { path: "" }, python: { path: "" } },
   lsp: Object.freeze({
     enabled: DEFAULT_LSP_SETTINGS.enabled,
+    hoverAuto: DEFAULT_LSP_SETTINGS.hoverAuto,
+    hoverDelay: DEFAULT_LSP_SETTINGS.hoverDelay,
     servers: Object.freeze({}) as Record<string, LspServerConfiguration>,
   }),
   keybindings: DEFAULT_KEYBINDINGS,
@@ -146,6 +150,8 @@ const KNOWN_KEYS = new Set([
   "run.node.path",
   "run.python.path",
   "lsp.enabled",
+  "lsp.hoverAuto",
+  "lsp.hoverDelay",
   "lsp.servers",
   ...Object.keys(DEFAULT_KEYBINDINGS).map((action) => `keybindings.${action}`),
 ]);
@@ -328,6 +334,8 @@ export class SettingsManager {
       },
       lsp: {
         enabled: this.settings.lsp.enabled,
+        hoverAuto: this.settings.lsp.hoverAuto,
+        hoverDelay: this.settings.lsp.hoverDelay,
         servers: JSON.parse(JSON.stringify(this.settings.lsp.servers)),
       },
       keybindings: Object.fromEntries(
@@ -523,6 +531,8 @@ export class SettingsManager {
       ? normalizedLsp
       : {
           enabled: fallback.lsp.enabled,
+          hoverAuto: fallback.lsp.hoverAuto,
+          hoverDelay: fallback.lsp.hoverDelay,
           servers: sanitizeLspSettings(fallback.lsp).servers,
         };
 
@@ -641,6 +651,13 @@ export class SettingsManager {
     }
     if (key === "lsp.enabled") {
       return typeof value === "boolean";
+    }
+    if (key === "lsp.hoverAuto") {
+      return typeof value === "boolean";
+    }
+    if (key === "lsp.hoverDelay") {
+      return typeof value === "number" && Number.isFinite(value) &&
+        value >= MIN_HOVER_DELAY && value <= MAX_HOVER_DELAY;
     }
     if (key === "lsp.servers") {
       return isValidLspServers(value);

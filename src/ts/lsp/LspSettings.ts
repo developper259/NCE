@@ -42,13 +42,23 @@ export function isValidLspServers(value: unknown): boolean {
 
 export const DEFAULT_LSP_SETTINGS: LspSettingsValue = Object.freeze({
   enabled: true,
+  hoverAuto: true,
+  hoverDelay: 300,
   servers: {},
 });
 
+/** Bounds for the automatic hover delay, in milliseconds. */
+export const MIN_HOVER_DELAY = 0;
+export const MAX_HOVER_DELAY = 2_000;
+
 /** Defensive read of settings.json values, independent of the UI schema. */
 export function sanitizeLspSettings(value: unknown): LspSettingsValue {
-  if (!isObject(value)) return { enabled: true, servers: {} };
+  if (!isObject(value)) return { enabled: true, hoverAuto: true, hoverDelay: 300, servers: {} };
   const enabled = typeof value.enabled === "boolean" ? value.enabled : true;
+  const hoverAuto = typeof value.hoverAuto === "boolean" ? value.hoverAuto : true;
+  const hoverDelay = typeof value.hoverDelay === "number" && Number.isFinite(value.hoverDelay)
+    ? Math.round(Math.max(MIN_HOVER_DELAY, Math.min(MAX_HOVER_DELAY, value.hoverDelay)))
+    : 300;
   const servers: Record<string, LspServerConfiguration> = {};
   if (isObject(value.servers)) {
     for (const [id, configuration] of Object.entries(value.servers)) {
@@ -61,5 +71,5 @@ export function sanitizeLspSettings(value: unknown): LspSettingsValue {
       };
     }
   }
-  return { enabled, servers };
+  return { enabled, hoverAuto, hoverDelay, servers };
 }

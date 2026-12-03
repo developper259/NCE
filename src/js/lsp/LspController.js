@@ -31,6 +31,9 @@ class LspController {
     this.disposed = false;
     this.unsubscribe = [];
     this.pointerLeaveHandler = () => this.hideHover();
+    this.pointerMoveHandler = (event) => this.handlePointerMove(event);
+    this.hoverTimer = null;
+    this.hoverPointer = null;
     this.pointerDownHandler = (event) => {
       if (this.completionWidget.isVisible &&
           !event.target?.closest?.(".lsp-completion")) this.completionWidget.hide();
@@ -69,6 +72,7 @@ class LspController {
       if (typeof unsubscribe === "function") this.unsubscribe.push(unsubscribe);
     }
     editor.editorOBJ?.addEventListener("pointerleave", this.pointerLeaveHandler);
+    editor.editorOBJ?.addEventListener("pointermove", this.pointerMoveHandler, { passive: true });
     editor.editorOBJ?.addEventListener("wheel", this.wheelHandler, { passive: true });
     document.addEventListener("pointerdown", this.pointerDownHandler, true);
     // Window capture runs before the editor's document-level key handler so the
@@ -119,6 +123,7 @@ class LspController {
       this.overlayFrame = null;
     }
     this.editor.editorOBJ?.removeEventListener("pointerleave", this.pointerLeaveHandler);
+    this.editor.editorOBJ?.removeEventListener("pointermove", this.pointerMoveHandler);
     this.editor.editorOBJ?.removeEventListener("wheel", this.wheelHandler);
     document.removeEventListener("pointerdown", this.pointerDownHandler, true);
     window.removeEventListener("keydown", this.keyDownHandler, true);
@@ -969,6 +974,79 @@ class LspController {
     return result;
   }
 
+  /**
+   * Automatic hover, after the pointer has rested on a symbol.
+   *
+   * The delay is what makes this usable: a hover fired on every pointermove
+   * would send a request per pixel and the popup would flicker. Moving to
+   * another position cancels the pending request, and leaving the editor
+   * cancels it too, so nothing arrives after the pointer has gone.
+   *
+   * This is off when the user turns it off; the manual command always works.
+   */
+  handlePointerMove(event) {
+    if (!this.autoHoverEnabled()) {
+      this.cancelAutoHover();
+      return;
+    }
+    if (this.hoverPopover?.isVisible) return;
+    const position = this.positionFromPointer(event);
+    if (!position) {
+      this.cancelAutoHover();
+      return;
+    }
+    const previous = this.hoverPointer;
+    this.hoverPointer = position;
+    // Same symbol: the pending request already describes it.
+    if (previous && previous.row === position.row && previous.column === position.column &&
+        this.hoverTimer) return;
+    this.cancelAutoHover();
+    this.hoverPointer = position;
+    const file = this.editor.tabManager?.activeFile;
+    if (!file) return;
+    this.hoverTimer = setTimeout(() => {
+      this.hoverTimer = null;
+      if (this.editor.tabManager?.activeFile !== file) return;
+      if (this.hoverPopover?.isVisible) return;
+      const context = this.getActiveContext();
+      if (!context) return;
+      void this.requestHover(context, LspPositions.position(position.row, position.column));
+    }, this.autoHoverDelay());
+  }
+
+  cancelAutoHover() {
+    if (this.hoverTimer) clearTimeout(this.hoverTimer);
+    this.hoverTimer = null;
+  }
+
+  /** Read the hover settings, falling back to the documented defaults. */
+  autoHoverSettings() {
+    const settings = this.editor.settingsManager?.get?.("lsp") || this.editor.settings?.lsp || {};
+    return {
+      enabled: settings.hoverAuto !== false,
+      delay: Number.isFinite(settings.hoverDelay) ? settings.hoverDelay : 300,
+    };
+  }
+
+  autoHoverEnabled() {
+    return this.autoHoverSettings().enabled;
+  }
+
+  autoHoverDelay() {
+    const delay = this.autoHoverSettings().delay;
+    return Math.max(0, Math.min(2_000, delay));
+  }
+
+  /** Map a pointer event to a document position, or null outside the text. */
+  positionFromPointer(event) {
+    const cursor = this.editor.cursorController || this.editor.cursorOBJ;
+    if (!cursor?.positionFromClientCoordinates) return null;
+    const position = cursor.positionFromClientCoordinates(event.clientX, event.clientY);
+    if (!position || !Number.isSafeInteger(position.row) || !Number.isSafeInteger(position.column))
+      return null;
+    return { row: position.row, column: position.column };
+  }
+
   async requestHover(context, position) {
     const { file, record } = context;
     const token = ++this.hoverToken;
@@ -1024,6 +1102,8 @@ class LspController {
     // Bumping the token cancels a hover request that is still in flight, so its
     // answer cannot reopen the popover after the caret left the symbol.
     this.hoverToken += 1;
+    this.cancelAutoHover();
+    this.hoverPointer = null;
     this.hoverPopover.hide();
   }
 

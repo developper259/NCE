@@ -629,14 +629,53 @@ test("completion details resolve only for supporting servers", async () => {
   assert.equal(renders, 1);
 });
 
-test("hover is requested on demand only", () => {
+// Hover is automatic after the pointer rests on a symbol, and configurable.
+// The manual command stays available whatever the setting says.
+test("automatic hover is delayed, cancellable and configurable", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
   const source = fs.readFileSync(
     path.join(__dirname, "..", "src/js/lsp/LspController.js"),
     "utf8",
   );
-  assert.doesNotMatch(source, /addEventListener\("pointermove"/);
-  assert.doesNotMatch(source, /requestHoverAt|handlePointerMove/);
+  // The manual command is still there.
   assert.match(source, /async hover\(\)/);
+
+  const controller = Object.create(LspController.prototype);
+  controller.hoverToken = 0;
+  controller.hoverTimer = null;
+  controller.hoverPointer = null;
+  controller.hoverPopover = { isVisible: false, hide() {} };
+  controller.editor = {
+    tabManager: { activeFile: { id: 1, path: "/ws/a.ts", row: 1, column: 1 } },
+    settingsManager: { get: () => ({ hoverAuto: true, hoverDelay: 5 }) },
+    cursorController: {
+      positionFromClientCoordinates: () => ({ row: 2, column: 4 }),
+    },
+  };
+  const requested = [];
+  controller.getActiveContext = () => ({ file: controller.editor.tabManager.activeFile, record: {} });
+  controller.requestHover = (_context, position) => { requested.push(position); return Promise.resolve(null); };
+
+  // A pointer move schedules, it does not request immediately.
+  controller.handlePointerMove({ clientX: 10, clientY: 10 });
+  assert.deepEqual(requested, []);
+  assert.ok(controller.hoverTimer, "the request is pending");
+
+  // Moving to another position cancels the pending one.
+  controller.editor.cursorController.positionFromClientCoordinates = () => ({ row: 5, column: 0 });
+  controller.handlePointerMove({ clientX: 10, clientY: 40 });
+  assert.equal(requested.length, 0);
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(plain(requested), [{ line: 4, character: 0 }]);
+
+  // Turning the setting off stops the automatic request; the manual one still
+  // goes through requestHover.
+  controller.editor.settingsManager = { get: () => ({ hoverAuto: false, hoverDelay: 5 }) };
+  controller.handlePointerMove({ clientX: 10, clientY: 10 });
+  assert.equal(controller.hoverTimer, null);
+  assert.equal(controller.autoHoverEnabled(), false);
 });
 
 test("definition navigation accepts Windows paths with a different drive-letter case", async () => {

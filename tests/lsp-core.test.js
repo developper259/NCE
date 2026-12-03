@@ -269,6 +269,23 @@ test("LSP settings reject malformed server entries", () => {
   assert.equal(isValidLspServers({ "Bad Id": {} }), false);
 });
 
+test("LSP settings default the automatic hover and bound its delay", () => {
+  // Missing values take the documented defaults.
+  const defaults = sanitizeLspSettings({ enabled: true, servers: {} });
+  assert.equal(defaults.hoverAuto, true);
+  assert.equal(defaults.hoverDelay, 300);
+
+  // A delay outside the bounds is clamped, not rejected: a settings file that
+  // says 99999 should still leave hover working.
+  assert.equal(sanitizeLspSettings({ hoverDelay: 99_999 }).hoverDelay, 2_000);
+  assert.equal(sanitizeLspSettings({ hoverDelay: -5 }).hoverDelay, 0);
+  assert.equal(sanitizeLspSettings({ hoverDelay: 12.6 }).hoverDelay, 13);
+  // A non-number falls back to the default rather than to zero.
+  assert.equal(sanitizeLspSettings({ hoverDelay: "fast" }).hoverDelay, 300);
+  assert.equal(sanitizeLspSettings({ hoverAuto: false }).hoverAuto, false);
+  assert.equal(sanitizeLspSettings({ hoverAuto: "no" }).hoverAuto, true);
+});
+
 test("diagnostics isolate servers, clear empty sets and reject stale versions", () => {
   const store = new LspDiagnosticsStore();
   store.setServerName("a", "Server A");
@@ -312,8 +329,19 @@ test("SettingsManager persists validated LSP settings", async () => {
   const manager = new SettingsManager(root);
   try {
     const settings = await manager.initialize();
-    assert.deepEqual(settings.lsp, { enabled: true, servers: {} });
+    assert.deepEqual(settings.lsp, {
+      enabled: true,
+      hoverAuto: true,
+      hoverDelay: 300,
+      servers: {},
+    });
     assert.equal(await manager.set("lsp.enabled", false), true);
+    assert.equal(await manager.set("lsp.hoverAuto", false), true);
+    assert.equal(await manager.set("lsp.hoverDelay", 600), true);
+    // Out of bounds and wrong types are refused, not silently clamped.
+    assert.equal(await manager.set("lsp.hoverDelay", 99_999), false);
+    assert.equal(await manager.set("lsp.hoverDelay", "fast"), false);
+    assert.equal(await manager.set("lsp.hoverAuto", "yes"), false);
     assert.equal(await manager.set("lsp.servers", {
       clangd: { enabled: true, path: "/usr/bin/clangd", args: [] },
     }), true);
@@ -321,9 +349,14 @@ test("SettingsManager persists validated LSP settings", async () => {
     assert.equal(await manager.set("lsp.servers", { "bad id": {} }), false);
     const stored = manager.getAll();
     assert.equal(stored.lsp.enabled, false);
+    assert.equal(stored.lsp.hoverAuto, false);
+    assert.equal(stored.lsp.hoverDelay, 600);
     assert.equal(stored.lsp.servers.clangd.path, "/usr/bin/clangd");
     const reloaded = new SettingsManager(root);
-    assert.equal((await reloaded.initialize()).lsp.enabled, false);
+    const reloadedSettings = await reloaded.initialize();
+    assert.equal(reloadedSettings.lsp.enabled, false);
+    assert.equal(reloadedSettings.lsp.hoverAuto, false);
+    assert.equal(reloadedSettings.lsp.hoverDelay, 600);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
