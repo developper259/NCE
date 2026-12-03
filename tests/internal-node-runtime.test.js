@@ -156,6 +156,31 @@ test("the staged runtime reports its pinned version", () => {
   assert.ok(fs.existsSync(path.join(dir, "LICENSE")), "Node license must ship with the binary");
 });
 
+test("development finds the staged runtime from a nested app path", async () => {
+  // The Electron smoke driver is launched from tests/electron, so Electron
+  // reports <root>/tests/electron as the app path while the build stages the
+  // binary in <root>/resources. Walking up a single level found <root>/tests
+  // and then gave up, so every JavaScript run in the smoke suite was refused
+  // with "the internal Node.js runtime is unavailable" and the Run control
+  // stayed hidden. The walk has to keep going until it finds the runtime.
+  const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nce-app-nested-"));
+  try {
+    const dir = path.join(appRoot, "resources", config.RESOURCE_DIR, config.VERSION);
+    fs.mkdirSync(dir, { recursive: true });
+    const binary = path.join(dir, process.platform === "win32" ? "node.exe" : "node");
+    fs.writeFileSync(binary, "stub");
+    fs.chmodSync(binary, 0o755);
+    const nested = path.join(appRoot, "tests", "electron");
+    fs.mkdirSync(nested, { recursive: true });
+
+    const dev = await resolveInternalNodeRuntime({ appPath: nested, isPackaged: false });
+    assert.equal(dev.executable, binary);
+    assert.equal(dev.source, "development");
+  } finally {
+    fs.rmSync(appRoot, { recursive: true, force: true });
+  }
+});
+
 test("development finds the staged runtime when getAppPath() is the dist folder", async () => {
   // `npm start` runs dist/main.js, so Electron reports <root>/dist as the app
   // path while the build stages the binary in <root>/resources. Looking only in

@@ -104,13 +104,18 @@ function resourcesRoot(options: InternalNodeRuntimeOptions): string | null {
   if (options.isPackaged === false || !electronResources) {
     if (!options.appPath) return null;
     const direct = path.join(options.appPath, "resources");
-    // With `npm start`, Electron derives getAppPath() from dist/main.js, so it
-    // returns <root>/dist while the build stages the binary in <root>/resources.
-    // Walk up one level when the direct location has no staged runtime. This is
-    // development only: packaged layouts and explicit overrides are untouched.
-    if (hasStagedRuntime(direct, options)) return direct;
-    const parent = path.join(options.appPath, "..", "resources");
-    if (hasStagedRuntime(parent, options)) return parent;
+    // The staged runtime sits at the application root, but getAppPath() does
+    // not always point there: `npm start` derives it from dist/main.js and
+    // returns <root>/dist, and the Electron smoke driver is launched from
+    // tests/electron, so it returns <root>/tests/electron. Walking up a fixed
+    // number of levels only ever fixed one of those. Walk up until a staged
+    // runtime is found, and stop at the filesystem root.
+    for (let current = options.appPath; ; current = path.dirname(current)) {
+      const candidate = path.join(current, "resources");
+      if (hasStagedRuntime(candidate, options)) return candidate;
+      const parent = path.dirname(current);
+      if (parent === current) break;
+    }
     return direct;
   }
   return electronResources;
