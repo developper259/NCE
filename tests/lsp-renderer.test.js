@@ -1297,6 +1297,53 @@ test("an unsupported inlay hint request stays silent", async () => {
   assert.equal(controller.inlayVersion, -1);
 });
 
+// ---- Teardown ----------------------------------------------------------------
+
+// A debounce that survives destroy fires against a torn-down editor: it reads a
+// file that is gone, or it draws into a detached overlay. Only the signature
+// timer used to be cleared.
+test("destroy clears every debounce the controller owns", () => {
+  // destroy() detaches document and window listeners, so the VM context needs
+  // them; nothing here asserts on them.
+  const noop = () => {};
+  const documentStub = { addEventListener: noop, removeEventListener: noop };
+  const windowStub = { addEventListener: noop, removeEventListener: noop };
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", {
+    LspPositions,
+    document: documentStub,
+    window: windowStub,
+  });
+  const controller = Object.create(LspController.prototype);
+  Object.assign(controller, {
+    unsubscribe: [],
+    disposed: false,
+    overlayFrame: null,
+    requestToken: 0,
+    navigationToken: 0,
+    referencesToken: 0,
+    symbolsToken: 0,
+    formatToken: 0,
+    inlayToken: 0,
+    changeQueues: new Map([[1, Promise.resolve()]]),
+    completionSession: { file: {} },
+    documents: new Map(),
+    editor: { editorOBJ: null, diagnosticsOutput: null },
+  });
+  // Real timers that would keep the process alive if they were not cleared.
+  const fields = ["signatureTimer", "hoverTimer", "autoCompletionTimer", "highlightTimer", "inlayTimer"];
+  for (const field of fields) controller[field] = setTimeout(() => {}, 60_000);
+
+  controller.destroy();
+
+  for (const field of fields) assert.equal(controller[field], null, `${field} was not cleared`);
+  // A pending answer must not land on the editor being destroyed.
+  assert.equal(controller.requestToken, 1);
+  assert.equal(controller.inlayToken, 1);
+  assert.equal(controller.changeQueues.size, 0);
+  assert.equal(controller.completionSession, null);
+});
+
 // ---- Document synchronization races -------------------------------------------
 
 function syncFixture(file, api) {

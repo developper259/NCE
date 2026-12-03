@@ -151,8 +151,24 @@ class LspController {
     for (const unsubscribe of this.unsubscribe.splice(0)) {
       try { unsubscribe(); } catch {}
     }
-    if (this.signatureTimer) clearTimeout(this.signatureTimer);
-    this.signatureTimer = null;
+    // Every debounce this controller owns, not just the signature one. A timer
+    // that survives destroy fires against a torn-down editor: it reads a file
+    // that is gone, or it draws into a detached overlay.
+    for (const field of [
+      "signatureTimer", "hoverTimer", "autoCompletionTimer", "highlightTimer", "inlayTimer",
+    ]) {
+      if (this[field]) clearTimeout(this[field]);
+      this[field] = null;
+    }
+    // A pending answer must not be applied to the editor being destroyed.
+    this.requestToken += 1;
+    this.navigationToken += 1;
+    this.referencesToken += 1;
+    this.symbolsToken += 1;
+    this.formatToken += 1;
+    this.inlayToken += 1;
+    this.changeQueues.clear();
+    this.completionSession = null;
     if (this.overlayFrame !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.overlayFrame);
       this.overlayFrame = null;
