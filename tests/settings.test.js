@@ -148,7 +148,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
       run: { node: { path: "" }, python: { path: "" } },
-      lsp: { enabled: true, hoverAuto: true, hoverDelay: 300, servers: {} },
+      lsp: { enabled: true, hoverAuto: true, hoverDelay: 300, inlayHints: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
   } finally {
@@ -301,7 +301,7 @@ test("missing known defaults are merged while unknown properties survive", async
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
       run: { node: { path: "" }, python: { path: "" } },
-      lsp: { enabled: true, hoverAuto: true, hoverDelay: 300, servers: {} },
+      lsp: { enabled: true, hoverAuto: true, hoverDelay: 300, inlayHints: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
     const disk = await readSettings(root);
@@ -336,7 +336,7 @@ test("queued concurrent writes leave a complete latest settings document", async
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
       run: { node: { path: "" }, python: { path: "" } },
-      lsp: { enabled: true, hoverAuto: true, hoverDelay: 300, servers: {} },
+      lsp: { enabled: true, hoverAuto: true, hoverDelay: 300, inlayHints: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
     assert.equal(await manager.set("editor.tabWidth", 17), false);

@@ -28,6 +28,7 @@ import type {
   LspDocumentChange,
   LspDocumentHighlight,
   LspDocumentInfo,
+  LspInlayHint,
   LspErrorCode,
   LspFailure,
   LspResult,
@@ -209,6 +210,7 @@ export class LspManager {
     ipc.handle("Lsp:workspaceSymbols", async (_event, payload) => this.workspaceSymbols(payload));
     ipc.handle("Lsp:signatureHelp", async (_event, payload) => this.signatureHelp(payload));
     ipc.handle("Lsp:documentHighlight", async (_event, payload) => this.documentHighlight(payload));
+    ipc.handle("Lsp:inlayHints", async (_event, payload) => this.inlayHints(payload));
     ipc.handle("Lsp:restartServer", async (_event, payload) => this.restartServer(payload));
     ipc.handle("Lsp:applyEditResult", async (_event, payload) => this.finishApplyEdit(payload));
   }
@@ -763,6 +765,27 @@ export class LspManager {
     }
   }
 
+  async inlayHints(payload: unknown): Promise<LspResult<{ hints: LspInlayHint[] }>> {
+    try {
+      const { document, routes } = await this.featureContext(payload, { position: false, range: false });
+      if (!routes.some((route) => route.session.capabilities.inlayHints))
+        throw new LspManagerError("LSP_NO_PROVIDER", "No language server provides inlay hints.");
+      const input = asObject(payload);
+      const range = input?.range;
+      if (range !== undefined && !validateRange(range))
+        throw new LspManagerError("LSP_INVALID_ARGUMENT", "A valid hint range is required.");
+      const hints = await this.router.inlayHints(routes, {
+        textDocument: { uri: document.uri },
+        // Without a range the server answers for the whole document, which is
+        // what the editor wants: it draws the hints it can see.
+        ...(range ? { range } : {}),
+      });
+      return { success: true, hints };
+    } catch (error) {
+      return toFailure(error);
+    }
+  }
+
   async workspaceSymbols(payload: unknown): Promise<LspResult<{ symbols: unknown[] }>> {
     try {
       const input = asObject(payload);
@@ -935,7 +958,7 @@ export class LspManager {
             completion: false, completionResolve: false, hover: false, definition: false, references: false,
             rename: false, codeAction: false, formatting: false, rangeFormatting: false,
             documentSymbols: false, workspaceSymbols: false, signatureHelp: false,
-            documentHighlight: false,
+            documentHighlight: false, inlayHints: false,
             completionTriggerCharacters: [], signatureHelpTriggerCharacters: [],
           },
         });
@@ -977,6 +1000,7 @@ export class LspManager {
         workspaceSymbols: capabilities.workspaceSymbols,
         signatureHelp: capabilities.signatureHelp,
         documentHighlight: capabilities.documentHighlight,
+        inlayHints: capabilities.inlayHints,
         completionTriggerCharacters: [...capabilities.completionTriggerCharacters],
         signatureHelpTriggerCharacters: [...capabilities.signatureHelpTriggerCharacters],
       },

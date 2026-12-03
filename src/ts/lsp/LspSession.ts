@@ -39,6 +39,7 @@ export interface LspSessionCapabilities {
   signatureHelp: boolean;
   signatureHelpTriggerCharacters: string[];
   documentHighlight: boolean;
+  inlayHints: boolean;
 }
 
 export interface LspSessionEvents {
@@ -148,6 +149,7 @@ const EMPTY_CAPABILITIES: LspSessionCapabilities = {
   signatureHelp: false,
   signatureHelpTriggerCharacters: [],
   documentHighlight: false,
+  inlayHints: false,
 };
 
 function asObject(value: unknown): Record<string, any> | null {
@@ -199,6 +201,7 @@ function normalizeCapabilities(source: Record<string, any>): LspSessionCapabilit
           typeof value === "string" && value.length <= 8).slice(0, 16)
       : [],
     documentHighlight: supports(source.documentHighlightProvider),
+    inlayHints: supports(source.inlayHintProvider),
   };
 }
 
@@ -669,6 +672,7 @@ export class LspSession implements LspServerSessionLike {
         case "textDocument/rangeFormatting": capabilities.rangeFormatting = true; break;
         case "textDocument/documentSymbol": capabilities.documentSymbols = true; break;
         case "textDocument/documentHighlight": capabilities.documentHighlight = true; break;
+        case "textDocument/inlayHint": capabilities.inlayHints = true; break;
         case "textDocument/signatureHelp":
           capabilities.signatureHelp = true;
           if (options && Array.isArray(options.triggerCharacters)) {

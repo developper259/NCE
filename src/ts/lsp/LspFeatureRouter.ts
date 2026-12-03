@@ -1,4 +1,4 @@
-import { uriToPath, validateRange } from "./LspText";
+import { isPosition, uriToPath, validateRange } from "./LspText";
 import type { LspSession } from "./LspSession";
 import type {
   LspCodeAction,
@@ -6,6 +6,7 @@ import type {
   LspDocumentHighlight,
   LspDocumentSymbol,
   LspHoverResult,
+  LspInlayHint,
   LspLocation,
   LspRenamePreparation,
   LspSignatureHelp,
@@ -177,6 +178,26 @@ function normalizeLocation(value: unknown): LspLocation | null {
         : null;
   if (!uri || !range || !uriToPath(uri)) return null;
   return { uri, range };
+}
+
+/**
+ * Flatten an inlay hint label into the text the editor draws.
+ *
+ * The protocol allows a plain string or an array of parts, each a string or a
+ * { value } object. A part may carry a command, which the editor cannot act on
+ * inside a hint, so only the text is kept. A label that yields no text is
+ * dropped rather than drawn as an empty gap.
+ */
+function inlayHintLabel(value: unknown): string {
+  if (typeof value === "string") return value.slice(0, 256);
+  if (!Array.isArray(value)) return "";
+  let text = "";
+  for (const part of value) {
+    if (typeof part === "string") text += part;
+    else if (part && typeof part.value === "string") text += part.value;
+    if (text.length >= 256) break;
+  }
+  return text.slice(0, 256);
 }
 
 function locationResults(value: unknown): LspLocation[] {
@@ -584,6 +605,48 @@ export class LspFeatureRouter {
       if (highlights.length) return highlights;
     }
     return highlights;
+  }
+
+  /**
+   * Type and parameter hints the editor draws inline.
+   *
+   * The protocol returns a list of positions with a label that is either a
+   * string or an array of parts. Only the text is kept: the editor draws hints
+   * as plain text, so a part with its own command would be a button that does
+   * nothing. A hint whose position does not validate is dropped rather than
+   * drawn at a guessed offset.
+   */
+  async inlayHints(
+    routes: LspRoute[],
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<LspInlayHint[]> {
+    const capable = sortedRoutes(routes.filter((route) =>
+      capabilitiesFor(route, "inlayHints")));
+    const results = await Promise.allSettled(capable.map((route) =>
+      route.session.request<any>("textDocument/inlayHint", params, { signal })));
+    const hints: LspInlayHint[] = [];
+    for (const result of results) {
+      if (result.status !== "fulfilled" || !Array.isArray(result.value)) continue;
+      for (const entry of result.value) {
+        if (!entry || !isPosition(entry.position)) continue;
+        const label = inlayHintLabel(entry.label);
+        if (!label) continue;
+        const kind = Number(entry.kind);
+        hints.push({
+          position: { line: entry.position.line, character: entry.position.character },
+          label,
+          ...(kind === 1 || kind === 2 ? { kind } : {}),
+          ...(entry.paddingRight === true ? { paddingRight: true } : {}),
+          ...(entry.paddingLeft === true ? { paddingLeft: true } : {}),
+          ...(typeof entry.tooltip === "string" ? { tooltip: entry.tooltip.slice(0, 2_048) } : {}),
+        });
+        if (hints.length >= MAX_SYMBOLS) return hints;
+      }
+      // One server answering is enough; a second would duplicate the hints.
+      if (hints.length) return hints;
+    }
+    return hints;
   }
 
   async workspaceSymbols(

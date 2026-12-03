@@ -18,6 +18,7 @@ const {
   applyTextEdits,
   pathToUri,
   uriToPath,
+  isRange,
 } = require("../dist/ts/lsp/LspText.js");
 const {
   languageIdForPath,
@@ -250,6 +251,30 @@ test("server registry maps NSH languages and resolves project roots", async () =
   await fs.rm(workspace, { recursive: true, force: true });
 });
 
+// An inverted range is not a range. It used to pass, and every consumer then
+// had to defend itself: a highlight with end before start painted the whole
+// document, and an edit with one deleted the wrong span.
+test("a range whose end precedes its start is rejected", () => {
+  assert.equal(isRange({
+    start: { line: 1, character: 0 },
+    end: { line: 0, character: 5 },
+  }), false);
+  assert.equal(isRange({
+    start: { line: 0, character: 5 },
+    end: { line: 0, character: 2 },
+  }), false);
+  // An empty range is valid: it is a caret, and a hint or a rename is one.
+  assert.equal(isRange({
+    start: { line: 0, character: 3 },
+    end: { line: 0, character: 3 },
+  }), true);
+  // A range that spans lines is valid whatever the columns are.
+  assert.equal(isRange({
+    start: { line: 0, character: 40 },
+    end: { line: 3, character: 0 },
+  }), true);
+});
+
 test("LSP settings reject malformed server entries", () => {
   const sanitized = sanitizeLspSettings({
     enabled: false,
@@ -333,6 +358,7 @@ test("SettingsManager persists validated LSP settings", async () => {
       enabled: true,
       hoverAuto: true,
       hoverDelay: 300,
+      inlayHints: true,
       servers: {},
     });
     assert.equal(await manager.set("lsp.enabled", false), true);

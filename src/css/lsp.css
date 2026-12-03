@@ -29,6 +29,34 @@
   background: color-mix(in srgb, var(--accent-primary) 22%, transparent);
 }
 
+/* Inline hints sit above the text and are not selectable, so a click goes to
+   the editor and the caret lands where the user aimed. */
+.editor-inlay-hints {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 5;
+}
+
+.lsp-inlay-hint {
+  position: absolute;
+  pointer-events: none;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* A parameter name and a type read differently, and a reader scanning a call
+   with five arguments needs to tell them apart. */
+.lsp-inlay-hint-parameter {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
 .lsp-diagnostic {
   position: absolute;
   pointer-events: none;

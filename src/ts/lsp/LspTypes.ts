@@ -104,6 +104,7 @@ export interface LspServerSessionView {
     workspaceSymbols: boolean;
     signatureHelp: boolean;
     documentHighlight: boolean;
+    inlayHints: boolean;
     completionTriggerCharacters: string[];
     signatureHelpTriggerCharacters: string[];
   };
@@ -217,6 +218,17 @@ export interface LspDocumentHighlight {
   kind?: number;
 }
 
+export interface LspInlayHint {
+  position: { line: number; character: number };
+  label: string;
+  /** 1 Type, 2 Parameter; absent means the server did not say. */
+  kind?: number;
+  /** Whether the hint sits after the position rather than before it. */
+  paddingRight?: boolean;
+  paddingLeft?: boolean;
+  tooltip?: string;
+}
+
 export interface LspSignatureHelp {
   signatures: Array<{
     label: string;
@@ -261,6 +273,8 @@ export interface LspSettingsValue {
   hoverAuto: boolean;
   /** How long the pointer must rest before the automatic hover, in ms. */
   hoverDelay: number;
+  /** Draw type and parameter hints inline. */
+  inlayHints: boolean;
   servers: Record<string, LspServerConfiguration>;
 }
 

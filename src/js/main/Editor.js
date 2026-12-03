@@ -25,6 +25,7 @@ class Editor {
     this.searchOutput = this.domManager.getElement(".editor-search-highlight");
     this.diagnosticsOutput = this.domManager.getElement(".editor-diagnostics");
     this.highlightOutput = this.domManager.getElement(".editor-highlight");
+    this.inlayOutput = this.domManager.getElement(".editor-inlay-hints");
 
     this.selected = false;
     this.isActive = false;

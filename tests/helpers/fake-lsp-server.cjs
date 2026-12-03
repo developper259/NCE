@@ -13,7 +13,10 @@ function send(message) {
   process.stdout.write(body);
 }
 
-function range(line = 0, endLine = 0) {
+// A range on one line, from column 0 to column 5. The end line defaults to the
+// start line: a range whose end precedes its start is not a range, and the
+// helper used to produce exactly that for every non-zero line.
+function range(line = 0, endLine = line) {
   return {
     start: { line, character: 0 },
     end: { line: endLine, character: 5 },
@@ -43,6 +46,7 @@ function capabilities() {
     workspaceSymbolProvider: true,
     signatureHelpProvider: { triggerCharacters: ["("] },
     documentHighlightProvider: true,
+    inlayHintProvider: true,
   };
 }
 
@@ -342,6 +346,28 @@ function handleRequest(message) {
         kind: 12,
         location: { uri: lastDocumentUri, range: range(1) },
       }],
+    });
+    return;
+  }
+  if (method === "textDocument/inlayHint") {
+    // One plain string label and one array of parts, which are the two forms a
+    // server may send.
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: [
+        { position: { line: 0, character: 3 }, label: ": string", kind: 1, paddingLeft: true },
+        {
+          position: { line: 1, character: 0 },
+          label: [{ value: "count" }, ": ", { value: "number" }],
+          kind: 2,
+          tooltip: "the number of items",
+        },
+        // A label that yields no text is dropped by the router.
+        { position: { line: 2, character: 0 }, label: [] },
+        // A position that does not validate is dropped too.
+        { position: { line: -1, character: 0 }, label: ": broken" },
+      ],
     });
     return;
   }

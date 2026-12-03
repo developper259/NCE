@@ -27,6 +27,7 @@ export interface Settings {
     enabled: boolean;
     hoverAuto: boolean;
     hoverDelay: number;
+    inlayHints: boolean;
     servers: Record<string, LspServerConfiguration>;
   };
   keybindings: Record<string, string | null>;
@@ -128,6 +129,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
     enabled: DEFAULT_LSP_SETTINGS.enabled,
     hoverAuto: DEFAULT_LSP_SETTINGS.hoverAuto,
     hoverDelay: DEFAULT_LSP_SETTINGS.hoverDelay,
+    inlayHints: DEFAULT_LSP_SETTINGS.inlayHints,
     servers: Object.freeze({}) as Record<string, LspServerConfiguration>,
   }),
   keybindings: DEFAULT_KEYBINDINGS,
@@ -152,6 +154,7 @@ const KNOWN_KEYS = new Set([
   "lsp.enabled",
   "lsp.hoverAuto",
   "lsp.hoverDelay",
+  "lsp.inlayHints",
   "lsp.servers",
   ...Object.keys(DEFAULT_KEYBINDINGS).map((action) => `keybindings.${action}`),
 ]);
@@ -336,6 +339,7 @@ export class SettingsManager {
         enabled: this.settings.lsp.enabled,
         hoverAuto: this.settings.lsp.hoverAuto,
         hoverDelay: this.settings.lsp.hoverDelay,
+        inlayHints: this.settings.lsp.inlayHints,
         servers: JSON.parse(JSON.stringify(this.settings.lsp.servers)),
       },
       keybindings: Object.fromEntries(
@@ -533,6 +537,7 @@ export class SettingsManager {
           enabled: fallback.lsp.enabled,
           hoverAuto: fallback.lsp.hoverAuto,
           hoverDelay: fallback.lsp.hoverDelay,
+          inlayHints: fallback.lsp.inlayHints,
           servers: sanitizeLspSettings(fallback.lsp).servers,
         };
 
@@ -653,6 +658,9 @@ export class SettingsManager {
       return typeof value === "boolean";
     }
     if (key === "lsp.hoverAuto") {
+      return typeof value === "boolean";
+    }
+    if (key === "lsp.inlayHints") {
       return typeof value === "boolean";
     }
     if (key === "lsp.hoverDelay") {

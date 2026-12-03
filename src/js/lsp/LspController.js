@@ -15,6 +15,12 @@ class LspController {
     this.overlayFrame = null;
     this.problemsPanel = null;
     this.highlightNodes = [];
+    this.inlayNodes = [];
+    this.inlayHints = [];
+    this.inlayToken = 0;
+    this.inlayTimer = null;
+    this.inlayVersion = -1;
+    this.inlayPath = "";
     this.highlightToken = 0;
     this.highlightTimer = null;
     this.lastHighlightKey = "";
@@ -77,8 +83,12 @@ class LspController {
         this.updateProblemsStatus();
         this.hideTransientUi();
         this.clearDocumentHighlight();
+        this.clearInlayHints();
         const file = editor.tabManager?.activeFile;
-        if (file) this.scheduleDocumentHighlight(file);
+        if (file) {
+          this.scheduleDocumentHighlight(file);
+          this.scheduleInlayHints(file);
+        }
       });
       if (typeof unsubscribe === "function") this.unsubscribe.push(unsubscribe);
     }
@@ -202,6 +212,8 @@ class LspController {
       }
       // Typing can complete a symbol name, so the occurrences are re-asked.
       this.scheduleDocumentHighlight(file);
+      // The text changed, so the hints for the old version no longer apply.
+      this.scheduleInlayHints(file);
     }
     this.hideHover();
   }
@@ -745,6 +757,119 @@ class LspController {
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
     this.highlightTimer = null;
     for (const node of this.highlightNodes) node.style.display = "none";
+  }
+
+  /**
+   * Draw type and parameter hints inline, after the code they describe.
+   *
+   * The hints are asked for once per document version, not per keystroke: a
+   * server computes them for the whole document and the answer is the same
+   * until the text changes. The version is the cache key, so an edit
+   * invalidates it without a second mechanism.
+   *
+   * A hint is drawn as text in the overlay, positioned at its character
+   * offset. It is not clickable: the protocol allows a hint to carry a command,
+   * but a clickable label inside the text would swallow the caret.
+   */
+  scheduleInlayHints(file) {
+    if (this.inlayTimer) clearTimeout(this.inlayTimer);
+    this.inlayTimer = setTimeout(() => {
+      this.inlayTimer = null;
+      if (this.editor.tabManager?.activeFile !== file) return;
+      void this.refreshInlayHints();
+    }, 250);
+  }
+
+  async refreshInlayHints() {
+    const context = this.getActiveContext();
+    if (!context) return null;
+    const { file, record } = context;
+    if (!this.inlayHintsEnabled()) {
+      this.clearInlayHints();
+      return null;
+    }
+    if (this.inlayVersion === record.version && this.inlayPath === record.path) {
+      // Same text: the hints already drawn still describe it.
+      this.renderInlayHints();
+      return this.inlayHints;
+    }
+    const token = ++this.inlayToken;
+    const result = await this.api.inlayHints?.({ path: record.path });
+    if (token !== this.inlayToken) return null;
+    if (this.editor.tabManager?.activeFile !== file) return null;
+    if (!result?.success) {
+      // A server without the feature is not an error to interrupt for.
+      if (result?.code && result.code !== "LSP_NO_PROVIDER" && result.code !== "LSP_UNSUPPORTED")
+        this.notify(result.error || "Inlay hints failed.", "error");
+      this.clearInlayHints();
+      return null;
+    }
+    this.inlayHints = result.hints || [];
+    this.inlayVersion = record.version;
+    this.inlayPath = record.path;
+    this.renderInlayHints();
+    return this.inlayHints;
+  }
+
+  inlayHintsEnabled() {
+    const settings = this.editor.settingsManager?.get?.("lsp") || this.editor.settings?.lsp || {};
+    return settings.inlayHints !== false;
+  }
+
+  /** Position the cached hints for the current scroll and viewport. */
+  renderInlayHints() {
+    const layer = this.editor.inlayOutput;
+    if (!layer || typeof document === "undefined") return;
+    const hints = this.inlayHints || [];
+    if (!hints.length) {
+      this.clearInlayHints();
+      return;
+    }
+    const lc = this.editor.lineController;
+    const cursor = this.editor.cursorController;
+    if (!lc || !cursor) return;
+    const rects = this.rangesToRects(hints.map((hint) => ({
+      // A hint is a point, not a range: an empty range at its position is what
+      // the shared mapper understands, and it already clips to the viewport.
+      range: { start: hint.position, end: { line: hint.position.line, character: hint.position.character + 1 } },
+      label: hint.label,
+      kind: hint.kind === 2 ? "parameter" : "type",
+      paddingRight: hint.paddingRight === true,
+      paddingLeft: hint.paddingLeft === true,
+      tooltip: hint.tooltip,
+    })), { limit: 400 });
+    while (this.inlayNodes.length < rects.length) {
+      const node = document.createElement("span");
+      node.className = "lsp-inlay-hint";
+      layer.appendChild(node);
+      this.inlayNodes.push(node);
+    }
+    for (let index = 0; index < this.inlayNodes.length; index += 1) {
+      const node = this.inlayNodes[index];
+      const rect = rects[index];
+      if (!rect) {
+        node.style.display = "none";
+        continue;
+      }
+      node.style.display = "inline-block";
+      node.className = `lsp-inlay-hint lsp-inlay-hint-${rect.kind}`;
+      node.textContent = rect.label;
+      node.style.left = `${rect.x}px`;
+      node.style.top = `${Math.round(rect.y)}px`;
+      node.style.marginLeft = rect.paddingLeft ? "2px" : "0";
+      node.style.marginRight = rect.paddingRight ? "2px" : "0";
+      if (rect.tooltip && node.title !== rect.tooltip) node.title = rect.tooltip;
+    }
+  }
+
+  clearInlayHints() {
+    this.inlayToken += 1;
+    this.inlayHints = [];
+    this.inlayVersion = -1;
+    this.inlayPath = "";
+    if (this.inlayTimer) clearTimeout(this.inlayTimer);
+    this.inlayTimer = null;
+    for (const node of this.inlayNodes) node.style.display = "none";
   }
 
   // ---- Feature commands ---------------------------------------------------------

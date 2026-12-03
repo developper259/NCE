@@ -44,6 +44,7 @@ export const DEFAULT_LSP_SETTINGS: LspSettingsValue = Object.freeze({
   enabled: true,
   hoverAuto: true,
   hoverDelay: 300,
+  inlayHints: true,
   servers: {},
 });
 
@@ -53,9 +54,10 @@ export const MAX_HOVER_DELAY = 2_000;
 
 /** Defensive read of settings.json values, independent of the UI schema. */
 export function sanitizeLspSettings(value: unknown): LspSettingsValue {
-  if (!isObject(value)) return { enabled: true, hoverAuto: true, hoverDelay: 300, servers: {} };
+  if (!isObject(value)) return { enabled: true, hoverAuto: true, hoverDelay: 300, inlayHints: true, servers: {} };
   const enabled = typeof value.enabled === "boolean" ? value.enabled : true;
   const hoverAuto = typeof value.hoverAuto === "boolean" ? value.hoverAuto : true;
+  const inlayHints = typeof value.inlayHints === "boolean" ? value.inlayHints : true;
   const hoverDelay = typeof value.hoverDelay === "number" && Number.isFinite(value.hoverDelay)
     ? Math.round(Math.max(MIN_HOVER_DELAY, Math.min(MAX_HOVER_DELAY, value.hoverDelay)))
     : 300;
@@ -71,5 +73,5 @@ export function sanitizeLspSettings(value: unknown): LspSettingsValue {
       };
     }
   }
-  return { enabled, hoverAuto, hoverDelay, servers };
+  return { enabled, hoverAuto, hoverDelay, inlayHints, servers };
 }

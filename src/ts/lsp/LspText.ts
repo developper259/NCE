@@ -49,7 +49,12 @@ export function isPosition(value: unknown): value is LspPosition {
 export function isRange(value: unknown): value is LspRange {
   if (!value || typeof value !== "object") return false;
   const range = value as LspRange;
-  return isPosition(range.start) && isPosition(range.end);
+  if (!isPosition(range.start) || !isPosition(range.end)) return false;
+  // An inverted range is not a range. It used to pass, and every consumer then
+  // had to defend itself: a highlight with end before start painted the whole
+  // document, and an edit with one deleted the wrong span.
+  return range.end.line > range.start.line ||
+    (range.end.line === range.start.line && range.end.character >= range.start.character);
 }
 
 export function positionToOffset(

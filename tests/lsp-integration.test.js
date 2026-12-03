@@ -270,6 +270,22 @@ test("LSP manager runs several servers for one document and routes features", { 
     assert.equal(noPosition.success, false);
     assert.equal(noPosition.code, "LSP_INVALID_ARGUMENT");
 
+    // Inline hints: both label forms kept as text, and the two malformed
+    // entries dropped rather than drawn at a guessed offset.
+    const hints = await manager.inlayHints({ path: documentPath });
+    assert.equal(hints.success, true);
+    assert.equal(hints.hints.length, 2);
+    assert.deepEqual(hints.hints.map((hint) => hint.label), [": string", "count: number"]);
+    assert.deepEqual(hints.hints.map((hint) => hint.kind), [1, 2]);
+    assert.equal(hints.hints[0].paddingLeft, true);
+    assert.equal(hints.hints[1].tooltip, "the number of items");
+    const badRange = await manager.inlayHints({
+      path: documentPath,
+      range: { start: { line: 1, character: 0 }, end: { line: 0, character: 0 } },
+    });
+    assert.equal(badRange.success, false);
+    assert.equal(badRange.code, "LSP_INVALID_ARGUMENT");
+
     assert.equal((await manager.saveDocument({ path: documentPath })).success, true);
     assert.equal((await manager.closeDocument({ path: documentPath })).success, true);
     await waitFor(() => {

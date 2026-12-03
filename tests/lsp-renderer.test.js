@@ -1089,6 +1089,83 @@ test("an unsupported highlight clears the overlay without notifying", async () =
   assert.equal(controller.lastHighlightKey, "");
 });
 
+// ---- Inlay hints -------------------------------------------------------------
+
+// Hints are asked for once per document version. Asking again on every
+// keystroke would be a whole-document request per character.
+test("inlay hints are cached per document version", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  controller.inlayToken = 0;
+  controller.inlayTimer = null;
+  controller.inlayHints = [];
+  controller.inlayNodes = [];
+  controller.inlayVersion = -1;
+  controller.inlayPath = "";
+  controller.editor = { tabManager: { activeFile: { id: 1, path: "/ws/a.ts" } } };
+  controller.getActiveContext = () => ({
+    file: controller.editor.tabManager.activeFile,
+    record: { path: "/ws/a.ts", version: 4 },
+  });
+  let requests = 0;
+  controller.api = {
+    inlayHints: async () => {
+      requests += 1;
+      return { success: true, hints: [{ position: { line: 0, character: 2 }, label: ": string" }] };
+    },
+  };
+  let renders = 0;
+  controller.renderInlayHints = () => { renders += 1; };
+
+  await controller.refreshInlayHints();
+  assert.equal(requests, 1);
+  assert.equal(controller.inlayHints.length, 1);
+  assert.equal(controller.inlayVersion, 4);
+
+  // Same version: the cached hints are redrawn, not re-requested.
+  await controller.refreshInlayHints();
+  assert.equal(requests, 1);
+  assert.equal(renders, 2);
+
+  // A new version invalidates the cache.
+  controller.getActiveContext = () => ({
+    file: controller.editor.tabManager.activeFile,
+    record: { path: "/ws/a.ts", version: 5 },
+  });
+  await controller.refreshInlayHints();
+  assert.equal(requests, 2);
+  assert.equal(controller.inlayVersion, 5);
+});
+
+// A server without the feature clears the hints and says nothing: that is a
+// missing capability, not a failure to report.
+test("an unsupported inlay hint request stays silent", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  controller.inlayToken = 0;
+  controller.inlayTimer = null;
+  controller.inlayHints = [{ position: { line: 0, character: 0 }, label: ": old" }];
+  controller.inlayNodes = [{ style: {} }];
+  controller.inlayVersion = 2;
+  controller.inlayPath = "/ws/a.ts";
+  controller.editor = { tabManager: { activeFile: { id: 1, path: "/ws/a.ts" } } };
+  controller.getActiveContext = () => ({
+    file: controller.editor.tabManager.activeFile,
+    record: { path: "/ws/a.ts", version: 3 },
+  });
+  const notices = [];
+  controller.notify = (message) => notices.push(message);
+  controller.api = { inlayHints: async () => ({ success: false, code: "LSP_NO_PROVIDER" }) };
+
+  assert.equal(await controller.refreshInlayHints(), null);
+  assert.equal(notices.length, 0);
+  assert.equal(controller.inlayHints.length, 0);
+  assert.equal(controller.inlayNodes[0].style.display, "none");
+  assert.equal(controller.inlayVersion, -1);
+});
+
 // ---- Document synchronization races -------------------------------------------
 
 function syncFixture(file, api) {
