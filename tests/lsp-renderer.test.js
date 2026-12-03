@@ -398,6 +398,8 @@ test("completion opens the document before the first request", async () => {
   assert.equal(completionPath, "/ws/main.ts");
   assert.equal(shown.items[0].label, "console");
   assert.equal(shown.session.file, file);
+  assert.equal(shown.session.triggerColumn, 0);
+  assert.equal(shown.prefix, "con");
 });
 
 test("quick panel ownership pauses completion key handling", () => {
@@ -580,6 +582,98 @@ test("completion annotations show a method class or a value type", () => {
   assert.equal(describe({ detail: "var Array: ArrayConstructor", kind: 6 }), "ArrayConstructor");
   assert.equal(describe({ detail: null, kind: 6 }), "");
   assert.equal(describe({}), "");
+});
+
+test("completion ranking prefers exact prefixes, segments, partial matches, then fuzzy matches", () => {
+  const LspCompletionWidget = loadGlobal("src/js/lsp/LspCompletionWidget.js", "LspCompletionWidget");
+  const rank = (items, prefix, session = null) =>
+    LspCompletionWidget.prototype.rankItems.call(LspCompletionWidget.prototype, items, prefix, session)
+      .map((entry) => entry.item.label);
+  const items = [
+    { label: "isPrivate" },
+    { label: "priority" },
+    { label: "xpriority" },
+    { label: "getPrintValue" },
+    { label: "private" },
+    { label: "printf" },
+    { label: "print" },
+    { label: "printValue" },
+  ];
+  const pri = rank(items, "pri");
+  assert.deepEqual(pri.slice(0, 5).sort(), ["print", "printf", "printValue", "private", "priority"].sort());
+  assert.ok(pri.indexOf("getPrintValue") > pri.indexOf("priority"));
+  assert.ok(pri.indexOf("isPrivate") > pri.indexOf("priority"));
+  assert.ok(pri.indexOf("xpriority") > pri.indexOf("getPrintValue"));
+
+  assert.deepEqual(rank([{ label: "getSomething" }, { label: "target_get" }, { label: "forget" }], "get").slice(0, 1), ["getSomething"]);
+  assert.deepEqual(rank([{ label: "getUser" }, { label: "GetUser" }, { label: "getUsage" }], "getUs").slice(0, 2), ["getUsage", "getUser"]);
+  assert.deepEqual(rank([{ label: "get_user" }, { label: "getUser" }, { label: "prefix_get_user" }], "get_user").slice(0, 2), ["get_user", "getUser"]);
+  assert.deepEqual(rank([{ label: "Print" }, { label: "print" }], "Print"), ["Print", "print"]);
+  assert.deepEqual(rank([{ label: "print" }, { label: "pit" }, { label: "pint" }], "pit"), ["pit", "pint", "print"]);
+});
+
+test("completion ranking respects filterText, replacement ranges, server ordering and context", () => {
+  const LspCompletionWidget = loadGlobal("src/js/lsp/LspCompletionWidget.js", "LspCompletionWidget");
+  const rank = (items, prefix, session = null) =>
+    LspCompletionWidget.prototype.rankItems.call(LspCompletionWidget.prototype, items, prefix, session)
+      .map((entry) => entry.item.label);
+  assert.deepEqual(rank([
+    { label: "unrelated", filterText: "print" },
+    { label: "print", filterText: "alternate" },
+  ], "pri"), ["unrelated"]);
+
+  const file = { row: 1, column: 3, lines: makeFile("prefix").lines };
+  assert.deepEqual(rank([
+    { label: "answer", filterText: "pref", textEdit: { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } } } },
+    { label: "prelude", filterText: "prelude" },
+  ], "zz", { file }), ["answer"]);
+
+  assert.deepEqual(rank([
+    { label: "printA", source: "server", sortText: "z" },
+    { label: "printZ", source: "server", sortText: "a" },
+  ], "pri"), ["printZ", "printA"]);
+  assert.deepEqual(rank([
+    { label: "printA", source: "server", sortText: "a" },
+    { label: "printZ", source: "server", sortText: "z", preselect: true },
+  ], "pri"), ["printZ", "printA"]);
+  assert.deepEqual(rank([
+    { label: "value", kind: 6 },
+    { label: "method", kind: 2 },
+  ], "", { triggerCharacter: "." }), ["method", "value"]);
+});
+
+test("completion ranking remains deterministic for large and quickly changing lists", () => {
+  const LspCompletionWidget = loadGlobal("src/js/lsp/LspCompletionWidget.js", "LspCompletionWidget");
+  const rank = (items, prefix) =>
+    LspCompletionWidget.prototype.rankItems.call(LspCompletionWidget.prototype, items, prefix)
+      .map((entry) => entry.item.label);
+  const items = Array.from({ length: 1_000 }, (_, index) => ({ label: `item${index}` }));
+  items.push({ label: "getUser" }, { label: "getUsage" });
+  assert.deepEqual(rank(items, "getUs").slice(0, 2), ["getUsage", "getUser"]);
+  assert.deepEqual(rank(items, "get").slice(0, 2), ["getUsage", "getUser"]);
+  assert.deepEqual(rank(items, "getUs"), rank(items, "getUs"));
+});
+
+test("completion filtering preserves a deliberate selection only while it still matches", () => {
+  const LspCompletionWidget = loadGlobal("src/js/lsp/LspCompletionWidget.js", "LspCompletionWidget");
+  const widget = Object.create(LspCompletionWidget.prototype);
+  widget.items = [{ label: "print" }, { label: "private" }];
+  widget.prefix = "pri";
+  widget.session = null;
+  widget.visibleItems = widget.items;
+  widget.selectedIndex = 0;
+  widget.selectionWasExplicit = true;
+  widget.render = () => {};
+
+  widget.filter({ preferredIdentity: widget.getItemIdentity(widget.visibleItems[widget.selectedIndex]) });
+  assert.equal(widget.visibleItems[widget.selectedIndex].label, "print");
+  assert.equal(widget.selectionWasExplicit, true);
+
+  widget.prefix = "priv";
+  const preferred = widget.getItemIdentity(widget.visibleItems[widget.selectedIndex]);
+  widget.filter({ preferredIdentity: preferred });
+  assert.equal(widget.visibleItems[widget.selectedIndex].label, "private");
+  assert.equal(widget.selectionWasExplicit, false, "a removed selection falls back to the best result");
 });
 
 test("completion details resolve only for supporting servers", async () => {

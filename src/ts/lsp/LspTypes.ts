@@ -142,6 +142,9 @@ export interface LspCompletionItem {
   insertText?: string;
   filterText?: string;
   sortText?: string;
+  preselect?: boolean;
+  /** Optional server-specific relevance score, when one is provided. */
+  relevance?: number;
   textEdit?: LspTextEdit;
   additionalTextEdits?: LspTextEdit[];
   insertTextFormat?: number;

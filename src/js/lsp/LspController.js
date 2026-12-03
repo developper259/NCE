@@ -1016,6 +1016,15 @@ class LspController {
     }
     const requestRow = file.row;
     const requestColumn = file.column;
+    const requestEditVersion = file.editVersion;
+    const previousSession = this.completionSession;
+    let triggerColumn = this.completionPrefixStart(file);
+    if (previousSession?.file === file && previousSession.row === requestRow &&
+        requestColumn >= previousSession.triggerColumn) {
+      triggerColumn = previousSession.triggerColumn;
+    }
+    const requestLine = file.lines[requestRow - 1]?.getText?.() || "";
+    const requestedPrefix = requestLine.slice(triggerColumn, requestColumn);
     const token = ++this.requestToken;
     let result = null;
     try {
@@ -1058,32 +1067,44 @@ class LspController {
     }
     const items = Array.isArray(result.items) ? result.items : [];
     const anchor = this.editor.cD?.getBoundingClientRect?.();
+    const currentLine = file.lines[file.row - 1]?.getText?.() || "";
+    const currentPrefix = file.row === requestRow && file.column >= triggerColumn
+      ? currentLine.slice(triggerColumn, file.column)
+      : requestedPrefix;
     this.completionSession = {
       token,
       file,
       record,
-      row: file.row,
+      row: requestRow,
       column: file.column,
-      editVersion: file.editVersion,
+      editVersion: requestEditVersion,
       items,
-      triggerColumn: file.column,
+      triggerColumn,
+      triggerKind,
+      triggerCharacter,
       // A server that says its list is incomplete is telling the client to ask
       // again once the prefix changes. Keeping the flag lets the widget keep
       // filtering what it has while the next request is in flight, instead of
       // showing a list that no longer matches what was typed.
       incomplete: result.incomplete === true,
-      requestedPrefix: "",
+      requestedPrefix,
     };
     this.completionWidget.show({
       items,
-      prefix: "",
+      prefix: currentPrefix,
       session: this.completionSession,
       anchorRect: anchor,
+      preserveSelection: this.completionWidget.isVisible &&
+        previousSession?.file === file && previousSession.row === requestRow,
       onAccept: (item, session) => this.applyCompletion(item, session),
       onDismiss: () => {
         if (this.completionSession?.token === token) this.completionSession = null;
       },
     });
+    if (result.incomplete === true && currentPrefix !== requestedPrefix) {
+      this.completionSession.requestedPrefix = requestedPrefix;
+      this.scheduleAutoCompletion(file);
+    }
     void this.resolveCompletionDetails(this.completionSession);
     return result;
   }
@@ -1143,6 +1164,13 @@ class LspController {
       session.requestedPrefix = prefix;
       this.scheduleAutoCompletion(file);
     }
+  }
+
+  completionPrefixStart(file) {
+    const line = file?.lines?.[file.row - 1]?.getText?.() || "";
+    let start = Math.min(file.column, line.length);
+    while (start > 0 && LspPositions.isWordCharacter(line[start - 1])) start -= 1;
+    return start;
   }
 
   async applyCompletion(item, session) {

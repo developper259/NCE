@@ -251,6 +251,51 @@ test("server registry maps NSH languages and resolves project roots", async () =
   await fs.rm(workspace, { recursive: true, force: true });
 });
 
+test("completion merges servers without dropping distinct same-name text edits", async () => {
+  const router = new LspFeatureRouter();
+  const edit = (newText) => ({
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } },
+    newText,
+  });
+  const shared = {
+    label: "value",
+    kind: 3,
+    detail: "value completion",
+    insertText: "first",
+    textEdit: edit("first"),
+    preselect: true,
+  };
+  const routes = [
+    {
+      priority: 2,
+      session: {
+        serverId: "first-server",
+        capabilities: { completion: true },
+        async request() {
+          return { isIncomplete: true, items: [shared, { ...shared, insertText: "second", textEdit: edit("second") }] };
+        },
+      },
+    },
+    {
+      priority: 1,
+      session: {
+        serverId: "second-server",
+        capabilities: { completion: true },
+        async request() {
+          return { items: [shared, { ...shared, detail: "another overload", insertText: "first", textEdit: edit("first") }] };
+        },
+      },
+    },
+  ];
+
+  const result = await router.completion(routes, {});
+
+  assert.equal(result.incomplete, true);
+  assert.equal(result.items.length, 3, "the exact duplicate is merged while both distinct edits remain");
+  assert.equal(result.items[0].preselect, true);
+  assert.deepEqual(result.items.map((item) => item.insertText), ["first", "second", "first"]);
+});
+
 // An inverted range is not a range. It used to pass, and every consumer then
 // had to defend itself: a highlight with end before start painted the whole
 // document, and an edit with one deleted the wrong span.

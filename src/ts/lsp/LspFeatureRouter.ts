@@ -260,6 +260,9 @@ function normalizeCompletionItem(value: unknown, source: string): LspCompletionI
   if (typeof object.insertText === "string") item.insertText = object.insertText;
   if (typeof object.filterText === "string") item.filterText = object.filterText;
   if (typeof object.sortText === "string") item.sortText = object.sortText;
+  if (object.preselect === true) item.preselect = true;
+  if (typeof object.relevance === "number" && Number.isFinite(object.relevance))
+    item.relevance = object.relevance;
   if (Number.isSafeInteger(object.insertTextFormat)) item.insertTextFormat = Number(object.insertTextFormat);
   if (object.data !== undefined) item.data = object.data;
   const textEdit = normalizeTextEdit(object.textEdit);
@@ -314,7 +317,19 @@ export class LspFeatureRouter {
       for (const entry of entries) {
         const item = normalizeCompletionItem(entry, source);
         if (!item) continue;
-        const key = `${item.label}\u0000${item.kind ?? ""}\u0000${item.detail ?? ""}`;
+        // Same-name entries can be distinct completions (overloads, imports,
+        // or different text edits). Deduplicate only when their visible and
+        // insertion semantics match, regardless of which server returned them.
+        const key = JSON.stringify([
+          item.label,
+          item.kind ?? null,
+          item.detail ?? "",
+          item.filterText ?? "",
+          item.insertText ?? "",
+          item.insertTextFormat ?? 1,
+          item.textEdit ?? null,
+          item.additionalTextEdits ?? [],
+        ]);
         if (seen.has(key)) continue;
         seen.add(key);
         items.push(item);
