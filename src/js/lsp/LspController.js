@@ -59,6 +59,8 @@ class LspController {
     this.pointerDownHandler = (event) => this.handlePointerDown(event);
     this.hoverPopoverEnterHandler = () => this.handleHoverPopoverEnter();
     this.hoverPopoverLeaveHandler = (event) => this.handleHoverPopoverLeave(event);
+    this.popupRepositionFrame = null;
+    this.popupResizeObserver = null;
     this.wheelHandler = () => this.hideTransientUi();
     this.keyDownHandler = (event) => this.handleKeyDown(event);
 
@@ -67,6 +69,12 @@ class LspController {
     if (!this.api) {
       this.notify("Language server integration is unavailable in this window.", "warning");
       return;
+    }
+
+    if (typeof ResizeObserver === "function") {
+      this.popupResizeObserver = new ResizeObserver(() => this.schedulePopupReposition());
+      if (editor.mainSection) this.popupResizeObserver.observe(editor.mainSection);
+      if (editor.editorOBJ) this.popupResizeObserver.observe(editor.editorOBJ);
     }
 
     const subscribe = (callback) => {
@@ -187,6 +195,12 @@ class LspController {
     this.hoverPopover?.element?.removeEventListener?.("pointerenter", this.hoverPopoverEnterHandler);
     this.hoverPopover?.element?.removeEventListener?.("pointerleave", this.hoverPopoverLeaveHandler);
     this.editor.editorOBJ?.removeEventListener("wheel", this.wheelHandler);
+    this.popupResizeObserver?.disconnect();
+    this.popupResizeObserver = null;
+    if (this.popupRepositionFrame !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.popupRepositionFrame);
+      this.popupRepositionFrame = null;
+    }
     document.removeEventListener("pointerdown", this.pointerDownHandler, true);
     window.removeEventListener("keydown", this.keyDownHandler, true);
     this.completionWidget?.destroy?.();
@@ -1211,8 +1225,10 @@ class LspController {
       }
     };
     await Promise.all(Array.from({ length: Math.min(6, pending.length) }, worker));
-    if (this.completionSession === session && this.completionWidget.isVisible)
+    if (this.completionSession === session && this.completionWidget.isVisible) {
       this.completionWidget.render();
+      this.completionWidget.position();
+    }
   }
 
   updateCompletionPrefix(file) {
@@ -1239,6 +1255,35 @@ class LspController {
       session.requestedPrefix = prefix;
       this.scheduleAutoCompletion(file);
     }
+  }
+
+  schedulePopupReposition() {
+    if (this.popupRepositionFrame !== null || this.disposed) return;
+    this.popupRepositionFrame = requestAnimationFrame(() => {
+      this.popupRepositionFrame = null;
+      if (this.disposed) return;
+      const caret = this.editor.cD?.getBoundingClientRect?.();
+      if (this.completionWidget.isVisible) this.completionWidget.position(caret);
+      if (this.signaturePopover.isVisible && caret) {
+        this.signaturePopover.reposition({
+          left: caret.right,
+          right: caret.right,
+          top: caret.bottom,
+          bottom: caret.bottom,
+        });
+      }
+      if (!this.hoverPopover.isVisible) return;
+      if (this.hoverSource === "pointer") {
+        this.hoverPopover.reposition();
+      } else if (caret) {
+        this.hoverPopover.reposition({
+          left: caret.right,
+          right: caret.right,
+          top: caret.bottom,
+          bottom: caret.bottom,
+        });
+      }
+    });
   }
 
   completionPrefixStart(file) {
@@ -1713,7 +1758,7 @@ class LspController {
     content.className = "lsp-hover-content";
     content.textContent = String(hover.contents || "");
     this.hoverPopover.setContent(content);
-    if (anchorRect) this.hoverPopover.showAt(anchorRect.right, anchorRect.bottom, { width: 480, align: "left" });
+    if (anchorRect) this.hoverPopover.showAt(anchorRect.right, anchorRect.bottom, { align: "left" });
     void this.upgradeHoverMarkdown(content, hover.contents, token);
   }
 
@@ -1731,6 +1776,7 @@ class LspController {
       if (typeof MarkdownRenderer === "undefined") return;
       if (!this.markdownRenderer) this.markdownRenderer = new MarkdownRenderer();
       this.markdownRenderer.render(String(markdown || ""), container, { mode: "strict" });
+      this.hoverPopover.reposition();
     } catch {}
   }
 
@@ -1782,7 +1828,7 @@ class LspController {
     const content = this.renderSignatureContent(result.help);
     const anchor = this.editor.cD?.getBoundingClientRect?.();
     this.signaturePopover.setContent(content);
-    if (anchor) this.signaturePopover.showAt(anchor.right, anchor.bottom, { width: 440 });
+    if (anchor) this.signaturePopover.showAt(anchor.right, anchor.bottom, { placement: "above" });
     return result.help;
   }
 

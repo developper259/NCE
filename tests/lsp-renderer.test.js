@@ -6,6 +6,87 @@ const { loadGlobal } = require("./helpers/runtime");
 
 const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
 
+test("LSP popup placement stays inside the visible editor and flips above near its bottom", () => {
+  const LspPopover = loadGlobal("src/js/lsp/LspPopover.js", "LspPopover");
+  const root = { left: 0, top: 0, right: 1000, bottom: 800 };
+  const viewport = { left: 100, top: 50, right: 800, bottom: 700 };
+  const position = LspPopover.calculatePosition({
+    root,
+    viewport,
+    anchor: { left: 400, right: 420, top: 400, bottom: 420 },
+    width: 300,
+    height: 80,
+  });
+  assert.deepEqual(plain(position), {
+    left: 400,
+    top: 426,
+    maxWidth: 560,
+    maxHeight: 266,
+    placement: "below",
+  });
+
+  const nearBottom = LspPopover.calculatePosition({
+    root,
+    viewport,
+    anchor: { left: 700, right: 720, top: 660, bottom: 680 },
+    width: 200,
+    height: 100,
+  });
+  assert.equal(nearBottom.placement, "above");
+  assert.equal(nearBottom.left + 200, 792);
+  assert.equal(nearBottom.top, 554);
+});
+
+test("LSP popup placement constrains long content to a narrow editor viewport", () => {
+  const LspPopover = loadGlobal("src/js/lsp/LspPopover.js", "LspPopover");
+  const position = LspPopover.calculatePosition({
+    root: { left: 0, top: 0, right: 1000, bottom: 800 },
+    viewport: { left: 30, top: 20, right: 200, bottom: 130 },
+    anchor: { left: 150, right: 150, top: 70, bottom: 80 },
+    width: 500,
+    height: 300,
+    maxWidth: 560,
+    maxHeight: 480,
+  });
+  assert.equal(position.maxWidth, 154);
+  assert.equal(position.maxHeight, 36);
+  assert.equal(position.placement, "below");
+  assert.equal(position.left, 38);
+  assert.equal(position.top, 86);
+});
+
+test("shared LSP popup sizing caps content and repositions after measuring", () => {
+  const LspPopover = loadGlobal("src/js/lsp/LspPopover.js", "LspPopover");
+  const editor = {
+    mainSection: {
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 800 }),
+    },
+    editorOBJ: {
+      getBoundingClientRect: () => ({ left: 200, top: 100, right: 500, bottom: 300 }),
+    },
+  };
+  const style = {};
+  const element = {
+    style,
+    getBoundingClientRect() {
+      return {
+        width: Math.min(500, Number.parseFloat(style.maxWidth) || 500),
+        height: Math.min(400, Number.parseFloat(style.maxHeight) || 400),
+      };
+    },
+  };
+  assert.equal(LspPopover.positionElement(element, editor, {
+    left: 470,
+    right: 470,
+    top: 260,
+    bottom: 275,
+  }), true);
+  assert.equal(style.maxWidth, "284px");
+  assert.equal(style.maxHeight, "146px");
+  assert.equal(style.left, "208px");
+  assert.equal(style.top, "108px");
+});
+
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -709,6 +790,7 @@ test("completion details resolve only for supporting servers", async () => {
   const controller = Object.create(LspController.prototype);
   const resolved = [];
   let renders = 0;
+  let positions = 0;
   const supported = {
     token: 1,
     items: [
@@ -734,7 +816,11 @@ test("completion details resolve only for supporting servers", async () => {
       { serverId: "plain-server", state: "ready", capabilities: { completionResolve: false } },
     ],
   };
-  controller.completionWidget = { isVisible: true, render: () => { renders += 1; } };
+  controller.completionWidget = {
+    isVisible: true,
+    render: () => { renders += 1; },
+    position: () => { positions += 1; },
+  };
   controller.completionSession = supported;
 
   await controller.resolveCompletionDetails(supported);
@@ -743,6 +829,7 @@ test("completion details resolve only for supporting servers", async () => {
   assert.equal(supported.items[0].detail, "(method) Greeter.greet(): boolean");
   assert.equal(supported.items[1].detail, "const known: string");
   assert.equal(renders, 1);
+  assert.equal(positions, 1);
 
   resolved.length = 0;
   controller.completionSession = plainOnly;

@@ -32,6 +32,7 @@ class LspCompletionWidget {
     this.onAccept = null;
     this.onChange = null;
     this.onDismiss = null;
+    this.anchorRect = null;
   }
 
   get isVisible() {
@@ -57,12 +58,13 @@ class LspCompletionWidget {
     this.onAccept = onAccept || null;
     this.onChange = onChange || null;
     this.onDismiss = onDismiss || null;
+    this.anchorRect = anchorRect ? { ...anchorRect } : null;
     this.selectedIndex = 0;
     this.selectionWasExplicit = Boolean(previousIdentity);
     this.element.hidden = false;
     this.viewport.scrollTop = 0;
     this.filter({ preferredIdentity: previousIdentity });
-    this.position(anchorRect);
+    this.position();
     this.ensureScroller();
     this.refreshScroller();
   }
@@ -77,18 +79,14 @@ class LspCompletionWidget {
   }
 
   position(anchorRect) {
-    const container = this.editor.mainSection?.getBoundingClientRect();
-    if (!container || !anchorRect) return;
-    const width = Math.min(340, Math.max(200, container.width * 0.3));
-    this.element.style.width = `${Math.round(width)}px`;
-    const rect = this.element.getBoundingClientRect();
-    let left = anchorRect.left - container.left;
-    left = Math.max(8, Math.min(left, container.width - rect.width - 8));
-    let top = anchorRect.bottom - container.top + 4;
-    if (top + rect.height > container.height - 8)
-      top = Math.max(8, anchorRect.top - container.top - rect.height - 4);
-    this.element.style.left = `${Math.round(left)}px`;
-    this.element.style.top = `${Math.round(top)}px`;
+    if (anchorRect) this.anchorRect = { ...anchorRect };
+    if (!this.anchorRect) return;
+    LspPopover.positionElement(this.element, this.editor, this.anchorRect, {
+      minWidth: 220,
+      maxWidth: 360,
+      maxHeight: 280,
+      gap: 4,
+    });
   }
 
   filter({ preferredIdentity = null } = {}) {
@@ -530,6 +528,7 @@ class LspCompletionWidget {
     this.rowByIdentity.clear();
     this.selectionWasExplicit = false;
     this.session = null;
+    this.anchorRect = null;
     this.onAccept = null;
     this.onChange = null;
     this.onDismiss?.(reason);
