@@ -1089,6 +1089,63 @@ test("an unsupported highlight clears the overlay without notifying", async () =
   assert.equal(controller.lastHighlightKey, "");
 });
 
+// ---- Stale answers -----------------------------------------------------------
+
+// A navigation request is issued against one caret position. If the user moves
+// while the server is answering, navigating then takes them somewhere they did
+// not ask to go.
+test("a navigation answer is dropped when the caret moved", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  controller.navigationToken = 0;
+  const file = { id: 1, path: "/ws/a.ts", row: 1, column: 1, contentGeneration: 3 };
+  const record = { path: "/ws/a.ts", generation: 3 };
+  controller.editor = { tabManager: { activeFile: file } };
+  controller.documents = new Map([[1, record]]);
+  controller.getActiveContext = () => ({ file, record });
+  controller.getPosition = () => ({ line: 0, character: 0 });
+  let navigations = 0;
+  controller.navigateTo = async () => { navigations += 1; };
+  controller.api = {
+    definition: async () => {
+      // The user moves the caret while the server is answering.
+      file.row = 9;
+      file.contentGeneration = 4;
+      return { success: true, locations: [{ path: "/ws/b.ts", range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }] };
+    },
+  };
+
+  assert.equal(await controller.navigateLocations("definition", "Go to Definition"), null);
+  assert.equal(navigations, 0);
+});
+
+// A formatting edit computed for text that has since changed would reformat the
+// wrong span.
+test("a formatting answer is dropped when the text changed", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  controller.formatToken = 0;
+  const file = { id: 1, path: "/ws/a.ts", row: 1, column: 1, contentGeneration: 3 };
+  const record = { path: "/ws/a.ts", generation: 3 };
+  controller.editor = { tabManager: { activeFile: file } };
+  controller.documents = new Map([[1, record]]);
+  controller.getActiveContext = () => ({ file, record });
+  controller.getEditorSelection = () => null;
+  let applied = 0;
+  controller.applyWorkspaceEdit = async () => { applied += 1; return true; };
+  controller.api = {
+    format: async () => {
+      file.contentGeneration = 4;
+      return { success: true, edit: { files: [] } };
+    },
+  };
+
+  assert.equal(await controller.formatDocument(), null);
+  assert.equal(applied, 0);
+});
+
 // ---- Inlay hints -------------------------------------------------------------
 
 // Hints are asked for once per document version. Asking again on every

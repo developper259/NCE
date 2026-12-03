@@ -30,6 +30,10 @@ class LspController {
     this.hoverToken = 0;
     this.signatureToken = 0;
     this.requestToken = 0;
+    this.navigationToken = 0;
+    this.referencesToken = 0;
+    this.symbolsToken = 0;
+    this.formatToken = 0;
     this.completionSession = null;
     this.autoCompletionTimer = null;
     this.signatureTimer = null;
@@ -887,6 +891,23 @@ class LspController {
     return LspPositions.position(file.row, file.column);
   }
 
+  /**
+   * True when the answer still belongs to the request that asked for it.
+   *
+   * A request is issued against one file, at one caret position, over one text.
+   * By the time the server answers, the user may have switched tabs, moved the
+   * caret or typed. Applying that answer then is worse than dropping it: a
+   * "go to definition" navigates away from what the user is reading, and a
+   * formatting edit lands on text it was not computed for. Completion and hover
+   * already guarded themselves; the other features did not.
+   */
+  isAnswerCurrent(file, record, token, tokenField) {
+    if (token !== this[tokenField]) return false;
+    if (this.editor.tabManager?.activeFile !== file) return false;
+    if (!this.isRecordCurrent(file, record)) return false;
+    return true;
+  }
+
   async requestCompletion(triggerKind = 1, triggerCharacter = undefined) {
     let context = this.getActiveContext();
     if (!context) {
@@ -1493,16 +1514,21 @@ class LspController {
   async navigateLocations(method, title) {
     const context = this.getActiveContext();
     if (!context) return null;
+    const { file, record } = context;
+    const token = ++this.navigationToken;
     let result = null;
     try {
       result = await this.api[method]({
-        path: context.record.path,
-        position: this.getPosition(context.file),
+        path: record.path,
+        position: this.getPosition(file),
       });
     } catch (error) {
       console.warn(`[LSP] ${method} failed`, error);
       return null;
     }
+    // The caret or the tab moved while the server was answering: navigating now
+    // would take the user somewhere they did not ask to go.
+    if (!this.isAnswerCurrent(file, record, token, "navigationToken")) return null;
     if (!result?.success) {
       this.reportFailure(result, `${title} failed.`);
       return null;
@@ -1594,11 +1620,14 @@ class LspController {
   async references() {
     const context = this.getActiveContext();
     if (!context) return null;
+    const { file, record } = context;
+    const token = ++this.referencesToken;
     const result = await this.api.references({
-      path: context.record.path,
-      position: this.getPosition(context.file),
+      path: record.path,
+      position: this.getPosition(file),
       includeDeclaration: true,
     });
+    if (!this.isAnswerCurrent(file, record, token, "referencesToken")) return null;
     if (!result?.success) {
       this.reportFailure(result, "References failed.");
       return null;
@@ -1803,9 +1832,14 @@ class LspController {
   async formatDocument() {
     const context = this.getActiveContext();
     if (!context) return null;
+    const { file, record } = context;
+    const token = ++this.formatToken;
     const selection = this.getEditorSelection();
     const range = selection ? LspPositions.range(selection.start, selection.end) : undefined;
-    const result = await this.api.format({ path: context.record.path, ...(range ? { range } : {}) });
+    const result = await this.api.format({ path: record.path, ...(range ? { range } : {}) });
+    // The edit was computed for text that no longer exists: applying it would
+    // reformat the wrong span.
+    if (!this.isAnswerCurrent(file, record, token, "formatToken")) return null;
     if (!result?.success) {
       this.reportFailure(result, "Formatting failed.");
       return null;
@@ -1821,7 +1855,10 @@ class LspController {
   async documentSymbols() {
     const context = this.getActiveContext();
     if (!context) return null;
-    const result = await this.api.documentSymbols({ path: context.record.path });
+    const { file, record } = context;
+    const token = ++this.symbolsToken;
+    const result = await this.api.documentSymbols({ path: record.path });
+    if (!this.isAnswerCurrent(file, record, token, "symbolsToken")) return null;
     if (!result?.success) {
       this.reportFailure(result, "Symbols failed.");
       return null;
