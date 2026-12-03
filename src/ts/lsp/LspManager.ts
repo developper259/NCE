@@ -1606,7 +1606,7 @@ export class LspManager {
     if (!edit || (!edit.files.length && !(edit.resources || []).length)) return null;
     const rawResources = edit.resources || [];
     if (edit.files.length > MAX_WORKSPACE_FILES || rawResources.length > MAX_WORKSPACE_FILES)
-      throw new LspManagerError("LSP_REQUEST_FAILED", "The server returned too many files to edit.");
+      throw new LspManagerError("LSP_EDIT_APPLY_FAILED", "The server returned too many files to edit.");
     const createdTargets = new Set<string>();
     for (const resource of rawResources) {
       if (resource.kind === "create" || resource.kind === "rename")
@@ -1635,7 +1635,7 @@ export class LspManager {
         const previous = await this.authorizeFile(resource.oldPath, { requireFile: true });
         const target = await this.authorizeFile(resource.path, { allowMissing: true });
         if (previous.path === target.path)
-          throw new LspManagerError("LSP_REQUEST_FAILED", "The rename source and target are identical.");
+          throw new LspManagerError("LSP_EDIT_APPLY_FAILED", "The rename source and target are identical.");
         resources.push({
           kind: "rename",
           path: target.path,
@@ -1665,15 +1665,16 @@ export class LspManager {
       const edits = Array.isArray(file.edits) ? file.edits : [];
       for (const change of edits) {
         if (!validateRange(change.range) || typeof change.newText !== "string")
-          throw new LspManagerError("LSP_REQUEST_FAILED", "The server returned an invalid text edit.");
+          throw new LspManagerError("LSP_EDIT_APPLY_FAILED", "The server returned an invalid text edit.");
         editCount += 1;
         if (editCount > MAX_WORKSPACE_EDITS)
-          throw new LspManagerError("LSP_REQUEST_FAILED", "The server returned too many text edits.");
+          throw new LspManagerError("LSP_EDIT_APPLY_FAILED", "The server returned too many text edits.");
       }
       const openDocument = this.documents.get(target.path);
       if (openDocument && Number.isSafeInteger(file.version) && file.version !== openDocument.version) {
+        // The edit was computed against text the editor no longer holds.
         throw new LspManagerError(
-          "LSP_REQUEST_FAILED",
+          "LSP_STALE_DOCUMENT",
           "The language server returned an edit for an outdated document version.",
         );
       }

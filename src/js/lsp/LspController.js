@@ -1779,7 +1779,7 @@ class LspController {
       this.reportFailure(result, "Rename failed.");
       return null;
     }
-    if (result.edit) await this.applyWorkspaceEdit(result.edit);
+    if (result.edit && !(await this.applyWorkspaceEdit(result.edit))) return null;
     return result.edit;
   }
 
@@ -1889,7 +1889,11 @@ class LspController {
       const result = await this.api.resolveCodeAction({ id: resolved.id });
       if (result?.success) resolved = result.action;
     }
-    if (resolved.edit) await this.applyWorkspaceEdit(resolved.edit);
+    if (resolved.edit) {
+      // A command that expects the document to already hold the edit must not
+      // run when the edit did not land: it would act on the old text.
+      if (!(await this.applyWorkspaceEdit(resolved.edit))) return;
+    }
     if (!resolved.command) {
       if (resolved.edit) return;
       this.notify("This code action has no supported effect.", "warning");
@@ -1897,7 +1901,7 @@ class LspController {
     }
     const executed = await this.api.executeCodeAction({ id: resolved.id });
     if (!executed?.success) {
-      this.notify(executed?.error || "The code action failed.", "error");
+      this.reportFailure(executed, "The code action failed.");
       return;
     }
     // A command can produce a further edit; it lands after the first one.
@@ -1923,7 +1927,7 @@ class LspController {
       this.notify("The document is already formatted.", "info");
       return null;
     }
-    await this.applyWorkspaceEdit(result.edit);
+    if (!(await this.applyWorkspaceEdit(result.edit))) return null;
     return result.edit;
   }
 

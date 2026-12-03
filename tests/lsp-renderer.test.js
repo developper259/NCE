@@ -852,6 +852,56 @@ test("code actions send the diagnostics of the whole selected range", async () =
   });
 });
 
+// A code action can carry an edit and a command. The command runs after the
+// edit because it may expect the document to already hold it. When the edit
+// does not land, running the command anyway acts on the old text and reports
+// success for an action that did nothing.
+test("a code action whose edit failed does not run its command", async () => {
+  const file = syncFile({ row: 1, column: 0 });
+  let executed = 0;
+  const controller = syncFixture(file, {
+    resolveCodeAction: async () => ({ success: true, action: controller.action }),
+    executeCodeAction: async () => {
+      executed += 1;
+      return { success: true, edit: null };
+    },
+  });
+  controller.action = {
+    id: "action-1",
+    title: "Organise imports",
+    edit: { files: [{ path: file.path, edits: [] }], resources: [] },
+    command: { command: "nce.organise", arguments: [] },
+  };
+  // The edit cannot be applied: there is nothing to write into.
+  controller.applyWorkspaceEdit = async () => false;
+
+  await controller.applyCodeAction(controller.action);
+
+  assert.equal(executed, 0, "the command must not run after a failed edit");
+});
+
+// The same rule for rename: an edit that did not land is not a rename, and
+// returning it as one makes the caller believe the workspace changed.
+test("a rename whose edit failed reports no edit", async () => {
+  const file = syncFile({ row: 1, column: 0 });
+  const controller = syncFixture(file, {
+    prepareRename: async () => ({ success: true, preparation: null }),
+    rename: async () => ({
+      success: true,
+      edit: { files: [{ path: file.path, edits: [] }], resources: [] },
+    }),
+  });
+  controller.documents.set(file.id, { path: file.path, generation: 1 });
+  controller.getActiveContext = () => ({ file, record: { path: file.path, generation: 1 } });
+  controller.getPosition = () => ({ line: 0, character: 0 });
+  controller.quickInput = async () => "renamed";
+  controller.applyWorkspaceEdit = async () => false;
+
+  const result = await controller.rename();
+
+  assert.equal(result, null, "a failed edit must not be returned as a rename");
+});
+
 // A hover answer belongs to the symbol under the caret that asked for it. If
 // the caret moved while the server was answering, showing that answer at the
 // new position describes the wrong symbol.
