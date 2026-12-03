@@ -41,6 +41,8 @@ class LspController {
     this.selectionVersion = 0;
     this.navigationToken = 0;
     this.referencesToken = 0;
+    this.renameToken = 0;
+    this.codeActionsToken = 0;
     this.symbolsToken = 0;
     this.formatToken = 0;
     this.completionSession = null;
@@ -107,18 +109,16 @@ class LspController {
     }));
     if (typeof editor.tabManager?.onActiveTabChange === "function") {
       const unsubscribe = editor.tabManager.onActiveTabChange(() => {
-        this.ensureActiveDocument();
         this.definitionPointer = null;
         this.updateDefinitionIndicator();
         this.scheduleDiagnosticsOverlay();
         this.updateProblemsStatus();
         this.hideTransientUi();
-        this.clearDocumentHighlight();
-        this.clearInlayHints();
         const file = editor.tabManager?.activeFile;
-        if (file) {
-          this.scheduleDocumentHighlight(file);
-          this.scheduleInlayHints(file);
+        if (file) this.scheduleDocumentFeaturesWhenReady(file);
+        else {
+          this.clearDocumentHighlight();
+          this.clearInlayHints();
         }
       });
       if (typeof unsubscribe === "function") this.unsubscribe.push(unsubscribe);
@@ -192,6 +192,8 @@ class LspController {
     this.requestToken += 1;
     this.navigationToken += 1;
     this.referencesToken += 1;
+    this.renameToken += 1;
+    this.codeActionsToken += 1;
     this.symbolsToken += 1;
     this.formatToken += 1;
     this.inlayToken += 1;
@@ -230,19 +232,29 @@ class LspController {
   // ---- Document synchronization -------------------------------------------------
 
   handleOpenFile(payload) {
-    const files = Array.isArray(payload?.files) ? payload.files : [];
-    for (const file of files) void this.ensureDocument(file);
-    if (payload?.activeFile) void this.ensureDocument(payload.activeFile);
+    const files = Array.isArray(payload?.files) ? [...payload.files] : [];
+    const activeFile = this.editor.tabManager?.activeFile || payload?.activeFile;
+    if (activeFile && !files.includes(activeFile)) files.push(activeFile);
+    for (const file of files) {
+      if (file === activeFile) this.scheduleDocumentFeaturesWhenReady(file);
+      else void this.ensureDocument(file);
+    }
     this.scheduleDiagnosticsOverlay();
   }
 
   handleEditorLoaded() {
-    for (const file of this.editor.tabManager?.files || []) void this.ensureDocument(file);
-    this.ensureActiveDocument();
+    const activeFile = this.editor.tabManager?.activeFile;
+    const files = [...(this.editor.tabManager?.files || [])];
+    if (activeFile && !files.includes(activeFile)) files.push(activeFile);
+    for (const file of files) {
+      if (file === activeFile) this.scheduleDocumentFeaturesWhenReady(file);
+      else void this.ensureDocument(file);
+    }
   }
 
   handleCloseFile(payload) {
     if (payload?.file) {
+      if (this.editor.tabManager?.activeFile === payload.file) this.clearInlayHints();
       if (this.definitionPointer?.file === payload.file) {
         this.definitionPointer = null;
         this.updateDefinitionIndicator();
@@ -256,6 +268,7 @@ class LspController {
     }
     this.hideTransientUi();
     this.clearDocumentHighlight();
+    this.clearInlayHints();
     for (const record of [...this.documents.values()]) {
       void this.api?.closeDocument?.({ path: record.path });
     }
@@ -273,6 +286,9 @@ class LspController {
     // list after this edit. The current visible list can still filter locally.
     this.requestToken += 1;
     this.signatureToken = (this.signatureToken || 0) + 1;
+    // Inlay hints describe the whole text, so any edit (including deletion or
+    // a batched replacement) invalidates the displayed decorations at once.
+    this.scheduleInlayHints(file);
     if (this.completionWidget.isVisible) this.updateCompletionPrefix(file);
     // Text edits invalidate the old symbol context immediately, including
     // deletions and batched edits whose inserted text is empty.
@@ -293,8 +309,6 @@ class LspController {
       if (this.shouldRequestCompletion(typedCharacter, file)) {
         this.scheduleAutoCompletion(file, typedCharacter);
       }
-      // The text changed, so the hints for the old version no longer apply.
-      this.scheduleInlayHints(file);
     }
     if (this.signaturePopover.isVisible || this.signatureContext?.file === file ||
         this.signatureTimer != null || signatureTrigger)
@@ -320,7 +334,11 @@ class LspController {
         void this.closeRecord(record);
       }
     }
-    for (const file of this.editor.tabManager?.files || []) void this.ensureDocument(file);
+    const activeFile = this.editor.tabManager?.activeFile;
+    for (const file of this.editor.tabManager?.files || []) {
+      if (file === activeFile) this.scheduleDocumentFeaturesWhenReady(file);
+      else void this.ensureDocument(file);
+    }
     this.scheduleDiagnosticsOverlay();
   }
 
@@ -334,9 +352,15 @@ class LspController {
     }
   }
 
-  ensureActiveDocument() {
-    const file = this.editor.tabManager?.activeFile;
-    if (file) void this.ensureDocument(file);
+  scheduleDocumentFeaturesWhenReady(file) {
+    if (!file || this.disposed) return;
+    void this.ensureDocument(file).then(() => {
+      const record = this.documents.get(file.id);
+      if (this.disposed || this.editor.tabManager?.activeFile !== file ||
+          !this.isRecordCurrent(file, record)) return;
+      this.scheduleDocumentHighlight(file);
+      this.scheduleInlayHints(file);
+    }).catch(() => {});
   }
 
   ensureDocument(file, options = {}) {
@@ -426,6 +450,7 @@ class LspController {
 
   async closeRecord(record) {
     if (this.highlightContext?.record === record) this.clearDocumentHighlight();
+    if (this.editor.tabManager?.activeFile?.id === record.fileId) this.clearInlayHints();
     this.documents.delete(record.fileId);
     this.unsupported.delete(record.fileId);
     // The sync queue is deliberately left alone: it self-cleans in
@@ -520,9 +545,16 @@ class LspController {
     this.diagnosticsDocuments = [];
     this.hideTransientUi();
     this.clearDocumentHighlight();
+    this.clearInlayHints();
     this.refreshProblems();
     this.refreshDiagnosticsOverlay();
-    for (const file of this.editor.tabManager?.files || []) void this.ensureDocument(file);
+    const activeFile = this.editor.tabManager?.activeFile;
+    const files = [...(this.editor.tabManager?.files || [])];
+    if (activeFile && !files.includes(activeFile)) files.push(activeFile);
+    for (const file of files) {
+      if (file === activeFile) this.scheduleDocumentFeaturesWhenReady(file);
+      else void this.ensureDocument(file);
+    }
     void this.refreshStatus();
   }
 
@@ -947,10 +979,11 @@ class LspController {
    * but a clickable label inside the text would swallow the caret.
    */
   scheduleInlayHints(file) {
-    if (this.inlayTimer) clearTimeout(this.inlayTimer);
+    if (this.disposed) return;
+    this.clearInlayHints();
     this.inlayTimer = setTimeout(() => {
       this.inlayTimer = null;
-      if (this.editor.tabManager?.activeFile !== file) return;
+      if (this.disposed || this.editor.tabManager?.activeFile !== file) return;
       void this.refreshInlayHints();
     }, 250);
   }
@@ -959,19 +992,31 @@ class LspController {
     const context = this.getActiveContext();
     if (!context) return null;
     const { file, record } = context;
+    if (!this.isRecordCurrent(file, record)) return null;
     if (!this.inlayHintsEnabled()) {
       this.clearInlayHints();
       return null;
     }
-    if (this.inlayVersion === record.version && this.inlayPath === record.path) {
+    if (this.inlayVersion === file.editVersion && this.inlayPath === record.path) {
       // Same text: the hints already drawn still describe it.
       this.renderInlayHints();
       return this.inlayHints;
     }
+    const answerContext = this.captureAnswerContext(file, { position: false });
     const token = ++this.inlayToken;
-    const result = await this.api.inlayHints?.({ path: record.path });
-    if (token !== this.inlayToken) return null;
-    if (this.editor.tabManager?.activeFile !== file) return null;
+    await this.waitForPendingChanges(file);
+    if (!this.isAnswerCurrent(file, record, token, "inlayToken", answerContext)) return null;
+    let result;
+    try {
+      result = await this.api.inlayHints?.({ path: record.path });
+    } catch (error) {
+      if (this.isAnswerCurrent(file, record, token, "inlayToken", answerContext)) {
+        this.reportRequestError("Inlay hints", error, "Inlay hints failed.");
+        this.clearInlayHints();
+      }
+      return null;
+    }
+    if (!this.isAnswerCurrent(file, record, token, "inlayToken", answerContext)) return null;
     if (!result?.success) {
       // A server without the feature is not an error to interrupt for.
       this.reportFailure(result, "Inlay hints failed.");
@@ -979,7 +1024,7 @@ class LspController {
       return null;
     }
     this.inlayHints = result.hints || [];
-    this.inlayVersion = record.version;
+    this.inlayVersion = file.editVersion;
     this.inlayPath = record.path;
     this.renderInlayHints();
     return this.inlayHints;
@@ -1043,7 +1088,7 @@ class LspController {
     this.inlayPath = "";
     if (this.inlayTimer) clearTimeout(this.inlayTimer);
     this.inlayTimer = null;
-    for (const node of this.inlayNodes) node.style.display = "none";
+    for (const node of this.inlayNodes || []) node.style.display = "none";
   }
 
   // ---- Feature commands ---------------------------------------------------------
@@ -1063,20 +1108,29 @@ class LspController {
     return LspPositions.position(file.row, file.column);
   }
 
+  captureAnswerContext(file, { position = true, selection = false } = {}) {
+    if (!file) return null;
+    return {
+      editVersion: file.editVersion,
+      ...(position ? { row: file.row, column: file.column } : {}),
+      ...(selection ? { selectionVersion: this.selectionVersion || 0 } : {}),
+    };
+  }
+
   /**
-   * True when the answer still belongs to the request that asked for it.
-   *
-   * A request is issued against one file, at one caret position, over one text.
-   * By the time the server answers, the user may have switched tabs, moved the
-   * caret or typed. Applying that answer then is worse than dropping it: a
-   * "go to definition" navigates away from what the user is reading, and a
-   * formatting edit lands on text it was not computed for. Completion and hover
-   * already guarded themselves; the other features did not.
+   * Keep an asynchronous result only while its document and requested context
+   * still match. Feature requests choose whether caret and selection changes
+   * matter, while all document edits invalidate document-derived answers.
    */
-  isAnswerCurrent(file, record, token, tokenField) {
+  isAnswerCurrent(file, record, token, tokenField, context = null) {
     if (token !== this[tokenField]) return false;
     if (this.editor.tabManager?.activeFile !== file) return false;
     if (!this.isRecordCurrent(file, record)) return false;
+    if (context && file.editVersion !== context.editVersion) return false;
+    if (context && context.row !== undefined &&
+        (file.row !== context.row || file.column !== context.column)) return false;
+    if (context?.selectionVersion !== undefined &&
+        (this.selectionVersion || 0) !== context.selectionVersion) return false;
     return true;
   }
 
@@ -2222,13 +2276,21 @@ class LspController {
     const context = this.getActiveContext();
     if (!context) return null;
     const { file, record } = context;
+    const answerContext = this.captureAnswerContext(file);
     const token = ++this.referencesToken;
-    const result = await this.api.references({
-      path: record.path,
-      position: this.getPosition(file),
-      includeDeclaration: true,
-    });
-    if (!this.isAnswerCurrent(file, record, token, "referencesToken")) return null;
+    const position = this.getPosition(file);
+    await this.waitForPendingChanges(file);
+    if (!this.isAnswerCurrent(file, record, token, "referencesToken", answerContext)) return null;
+    let result;
+    try {
+      result = await this.api.references({ path: record.path, position, includeDeclaration: true });
+    } catch (error) {
+      if (this.isAnswerCurrent(file, record, token, "referencesToken", answerContext)) {
+        this.reportRequestError("References", error, "References failed.");
+      }
+      return null;
+    }
+    if (!this.isAnswerCurrent(file, record, token, "referencesToken", answerContext)) return null;
     if (!result?.success) {
       this.reportFailure(result, "References failed.");
       return null;
@@ -2273,39 +2335,55 @@ class LspController {
   async rename() {
     const context = this.getActiveContext();
     if (!context) return null;
+    const { file, record } = context;
+    const answerContext = this.captureAnswerContext(file);
+    const position = this.getPosition(file);
+    const line = file.lines[file.row - 1]?.getText?.() || "";
+    const word = LspPositions.wordRangeAt(line, file.column);
+    const token = ++this.renameToken;
+    await this.waitForPendingChanges(file);
+    if (!this.isAnswerCurrent(file, record, token, "renameToken", answerContext)) return null;
     let preparation = null;
     try {
       const prepared = await this.api.prepareRename({
-        path: context.record.path,
-        position: this.getPosition(context.file),
+        path: record.path,
+        position,
       });
+      if (!this.isAnswerCurrent(file, record, token, "renameToken", answerContext)) return null;
       if (prepared?.success) preparation = prepared.preparation;
       else if (prepared?.code !== "LSP_NO_PROVIDER") {
         this.notify(prepared?.error || "Rename is unavailable here.", "error");
         return null;
       }
-    } catch {
+    } catch (error) {
+      if (this.isAnswerCurrent(file, record, token, "renameToken", answerContext)) {
+        this.reportRequestError("Prepare rename", error, "Rename is unavailable here.");
+      }
       return null;
     }
-    const line = context.file.lines[context.file.row - 1]?.getText?.() || "";
-    const word = LspPositions.wordRangeAt(line, context.file.column);
     const value = await this.quickInput({
       id: "lsp-rename",
       title: "Rename Symbol",
       placeholder: preparation?.placeholder || "New name",
       value: word.text,
     });
+    if (!this.isAnswerCurrent(file, record, token, "renameToken", answerContext)) return null;
     if (!value || !value.trim() || value === word.text) return null;
-    const result = await this.api.rename({
-      path: context.record.path,
-      position: this.getPosition(context.file),
-      newName: value.trim(),
-    });
+    let result;
+    try {
+      result = await this.api.rename({ path: record.path, position, newName: value.trim() });
+    } catch (error) {
+      if (this.isAnswerCurrent(file, record, token, "renameToken", answerContext)) {
+        this.reportRequestError("Rename", error, "Rename failed.");
+      }
+      return null;
+    }
+    if (!this.isAnswerCurrent(file, record, token, "renameToken", answerContext)) return null;
     if (!result?.success) {
       this.reportFailure(result, "Rename failed.");
       return null;
     }
-    if (result.edit && !(await this.applyWorkspaceEdit(result.edit))) return null;
+    if (result.edit && !(await this.applyWorkspaceEditSafely(result.edit, "Rename"))) return null;
     return result.edit;
   }
 
@@ -2342,6 +2420,8 @@ class LspController {
     if (!context) return null;
     const { file, record } = context;
     const selection = this.getEditorSelection();
+    const answerContext = this.captureAnswerContext(file, { position: true, selection: true });
+    const token = ++this.codeActionsToken;
     const range = selection
       ? LspPositions.range(selection.start, selection.end)
       : (() => {
@@ -2364,11 +2444,18 @@ class LspController {
         source: diagnostic.source,
         code: diagnostic.code,
       }));
-    const result = await this.api.codeActions({
-      path: record.path,
-      range,
-      context: { diagnostics: lineDiagnostics },
-    });
+    await this.waitForPendingChanges(file);
+    if (!this.isAnswerCurrent(file, record, token, "codeActionsToken", answerContext)) return null;
+    let result;
+    try {
+      result = await this.api.codeActions({ path: record.path, range, context: { diagnostics: lineDiagnostics } });
+    } catch (error) {
+      if (this.isAnswerCurrent(file, record, token, "codeActionsToken", answerContext)) {
+        this.reportRequestError("Code actions", error, "Code actions failed.");
+      }
+      return null;
+    }
+    if (!this.isAnswerCurrent(file, record, token, "codeActionsToken", answerContext)) return null;
     if (!result?.success) {
       this.reportFailure(result, "Code actions failed.");
       return null;
@@ -2391,7 +2478,9 @@ class LspController {
       })),
       onAccept: (item) => {
         const action = item?.data || item;
-        if (action) void this.applyCodeAction(action);
+        if (action && this.isAnswerCurrent(file, record, token, "codeActionsToken", answerContext))
+          void this.applyCodeAction(action, () =>
+            this.isAnswerCurrent(file, record, token, "codeActionsToken", answerContext));
       },
     });
     return actions;
@@ -2406,32 +2495,46 @@ class LspController {
    * follow-up step) would otherwise act on the old text. Returning after the
    * edit dropped the command entirely.
    */
-  async applyCodeAction(action) {
+  async applyCodeAction(action, isContextCurrent = () => true) {
     let resolved = action;
     // Resolve when the action carries data but no effect yet. A command alone
     // is not a reason to skip resolution: the server may still be holding the
     // edit behind codeAction/resolve.
     if (!resolved.edit && (resolved.command || resolved.data !== undefined)) {
-      const result = await this.api.resolveCodeAction({ id: resolved.id });
+      let result;
+      try {
+        result = await this.api.resolveCodeAction({ id: resolved.id });
+      } catch (error) {
+        this.reportRequestError("Resolve code action", error, "The code action could not be resolved.");
+        return;
+      }
+      if (!isContextCurrent()) return;
       if (result?.success) resolved = result.action;
     }
+    if (!isContextCurrent()) return;
     if (resolved.edit) {
       // A command that expects the document to already hold the edit must not
       // run when the edit did not land: it would act on the old text.
-      if (!(await this.applyWorkspaceEdit(resolved.edit))) return;
+      if (!(await this.applyWorkspaceEditSafely(resolved.edit, "Code action"))) return;
     }
     if (!resolved.command) {
       if (resolved.edit) return;
       this.notify("This code action has no supported effect.", "warning");
       return;
     }
-    const executed = await this.api.executeCodeAction({ id: resolved.id });
+    let executed;
+    try {
+      executed = await this.api.executeCodeAction({ id: resolved.id });
+    } catch (error) {
+      this.reportRequestError("Execute code action", error, "The code action failed.");
+      return;
+    }
     if (!executed?.success) {
       this.reportFailure(executed, "The code action failed.");
       return;
     }
     // A command can produce a further edit; it lands after the first one.
-    if (executed.edit) await this.applyWorkspaceEdit(executed.edit);
+    if (executed.edit) await this.applyWorkspaceEditSafely(executed.edit, "Code action");
   }
 
   async formatDocument() {
@@ -2440,11 +2543,22 @@ class LspController {
     const { file, record } = context;
     const token = ++this.formatToken;
     const selection = this.getEditorSelection();
+    const answerContext = this.captureAnswerContext(file, { position: !selection, selection: Boolean(selection) });
     const range = selection ? LspPositions.range(selection.start, selection.end) : undefined;
-    const result = await this.api.format({ path: record.path, ...(range ? { range } : {}) });
+    await this.waitForPendingChanges(file);
+    if (!this.isAnswerCurrent(file, record, token, "formatToken", answerContext)) return null;
+    let result;
+    try {
+      result = await this.api.format({ path: record.path, ...(range ? { range } : {}) });
+    } catch (error) {
+      if (this.isAnswerCurrent(file, record, token, "formatToken", answerContext)) {
+        this.reportRequestError("Formatting", error, "Formatting failed.");
+      }
+      return null;
+    }
     // The edit was computed for text that no longer exists: applying it would
     // reformat the wrong span.
-    if (!this.isAnswerCurrent(file, record, token, "formatToken")) return null;
+    if (!this.isAnswerCurrent(file, record, token, "formatToken", answerContext)) return null;
     if (!result?.success) {
       this.reportFailure(result, "Formatting failed.");
       return null;
@@ -2453,7 +2567,7 @@ class LspController {
       this.notify("The document is already formatted.", "info");
       return null;
     }
-    if (!(await this.applyWorkspaceEdit(result.edit))) return null;
+    if (!(await this.applyWorkspaceEditSafely(result.edit, "Formatting"))) return null;
     return result.edit;
   }
 
@@ -2462,8 +2576,19 @@ class LspController {
     if (!context) return null;
     const { file, record } = context;
     const token = ++this.symbolsToken;
-    const result = await this.api.documentSymbols({ path: record.path });
-    if (!this.isAnswerCurrent(file, record, token, "symbolsToken")) return null;
+    const answerContext = this.captureAnswerContext(file, { position: false });
+    await this.waitForPendingChanges(file);
+    if (!this.isAnswerCurrent(file, record, token, "symbolsToken", answerContext)) return null;
+    let result;
+    try {
+      result = await this.api.documentSymbols({ path: record.path });
+    } catch (error) {
+      if (this.isAnswerCurrent(file, record, token, "symbolsToken", answerContext)) {
+        this.reportRequestError("Document symbols", error, "Symbols failed.");
+      }
+      return null;
+    }
+    if (!this.isAnswerCurrent(file, record, token, "symbolsToken", answerContext)) return null;
     if (!result?.success) {
       this.reportFailure(result, "Symbols failed.");
       return null;
@@ -2486,7 +2611,7 @@ class LspController {
       })),
       onAccept: (item) => {
         const symbol = item?.data || item;
-        if (symbol?.selectionRange) {
+        if (symbol?.selectionRange && this.isAnswerCurrent(file, record, token, "symbolsToken", answerContext)) {
           void this.navigateTo({
             path: context.record.path,
             range: symbol.selectionRange,
@@ -2508,7 +2633,13 @@ class LspController {
       value: "",
     });
     if (query === null || query === undefined) return null;
-    const result = await this.api.workspaceSymbols({ path: context.record.path, query });
+    let result;
+    try {
+      result = await this.api.workspaceSymbols({ path: context.record.path, query });
+    } catch (error) {
+      this.reportRequestError("Workspace symbols", error, "Workspace symbols failed.");
+      return null;
+    }
     if (!result?.success) {
       this.reportFailure(result, "Workspace symbols failed.");
       return null;
@@ -2547,6 +2678,15 @@ class LspController {
       .then(() => this.applyWorkspaceEditNow(edit));
     this.editQueue = run.catch(() => false);
     return run;
+  }
+
+  async applyWorkspaceEditSafely(edit, feature) {
+    try {
+      return await this.applyWorkspaceEdit(edit);
+    } catch (error) {
+      this.reportRequestError(`${feature} edit`, error, `${feature} edit could not be applied.`);
+      return false;
+    }
   }
 
   async handleApplyEditRequest(payload) {
@@ -2714,6 +2854,15 @@ class LspController {
     }
     this.notify(result.error || fallback || "The language server request failed.", "error");
     return true;
+  }
+
+  reportRequestError(feature, error, fallback) {
+    console.warn(`[LSP] ${feature} failed`, error);
+    this.reportFailure({
+      success: false,
+      code: "LSP_COMMUNICATION_ERROR",
+      error: error?.message,
+    }, fallback);
   }
 
   notify(message, level = "info") {

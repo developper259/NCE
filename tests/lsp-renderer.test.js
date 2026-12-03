@@ -1201,7 +1201,7 @@ test("code actions send the diagnostics of the whole selected range", async () =
       return { success: true, actions: [] };
     },
   });
-  controller.documents.set(file.id, { path: file.path, generation: 1 });
+  controller.documents.set(file.id, { path: file.path, filePath: file.path, generation: 1 });
   // Rows are 1-based in the editor and lines 0-based in LSP, so rows 2 to 5
   // select lines 1 to 4. The caret sits on row 3.
   controller.getEditorSelection = () => ({
@@ -1266,8 +1266,9 @@ test("a rename whose edit failed reports no edit", async () => {
       edit: { files: [{ path: file.path, edits: [] }], resources: [] },
     }),
   });
-  controller.documents.set(file.id, { path: file.path, generation: 1 });
-  controller.getActiveContext = () => ({ file, record: { path: file.path, generation: 1 } });
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
+  controller.documents.set(file.id, record);
+  controller.getActiveContext = () => ({ file, record });
   controller.getPosition = () => ({ line: 0, character: 0 });
   controller.quickInput = async () => "renamed";
   controller.applyWorkspaceEdit = async () => false;
@@ -1942,23 +1943,90 @@ test("a formatting answer is dropped when the text changed", async () => {
   const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
   const controller = Object.create(LspController.prototype);
   controller.formatToken = 0;
-  const file = { id: 1, path: "/ws/a.ts", row: 1, column: 1, contentGeneration: 3 };
-  const record = { path: "/ws/a.ts", generation: 3 };
+  const file = { id: 1, path: "/ws/a.ts", row: 1, column: 1, editVersion: 3, contentGeneration: 3 };
+  const record = { path: "/ws/a.ts", filePath: file.path, generation: 3 };
   controller.editor = { tabManager: { activeFile: file } };
   controller.documents = new Map([[1, record]]);
   controller.getActiveContext = () => ({ file, record });
   controller.getEditorSelection = () => null;
+  controller.waitForPendingChanges = async () => {};
   let applied = 0;
   controller.applyWorkspaceEdit = async () => { applied += 1; return true; };
   controller.api = {
     format: async () => {
-      file.contentGeneration = 4;
+      // Normal edits change editVersion without replacing the open document.
+      file.editVersion += 1;
       return { success: true, edit: { files: [] } };
     },
   };
 
   assert.equal(await controller.formatDocument(), null);
   assert.equal(applied, 0);
+});
+
+test("code actions are discarded when the caret moves before the answer arrives", async () => {
+  const file = syncFile({ row: 2, column: 1 });
+  let release;
+  let opened = 0;
+  const controller = syncFixture(file, {
+    codeActions: () => new Promise((resolve) => { release = resolve; }),
+  });
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
+  controller.documents.set(file.id, record);
+  controller.codeActionsToken = 0;
+  controller.selectionVersion = 0;
+  controller.getEditorSelection = () => null;
+  controller.editor.quickPanel = { open: () => { opened += 1; } };
+
+  const pending = controller.codeActions();
+  await new Promise((resolve) => setImmediate(resolve));
+  file.column += 1;
+  release({ success: true, actions: [{ id: "stale", title: "Stale action" }] });
+
+  assert.equal(await pending, null);
+  assert.equal(opened, 0);
+});
+
+test("document symbols are discarded after the document is edited", async () => {
+  const file = syncFile({ editVersion: 4 });
+  let release;
+  let opened = 0;
+  const controller = syncFixture(file, {
+    documentSymbols: () => new Promise((resolve) => { release = resolve; }),
+  });
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
+  controller.documents.set(file.id, record);
+  controller.symbolsToken = 0;
+  controller.editor.quickPanel = { open: () => { opened += 1; } };
+
+  const pending = controller.documentSymbols();
+  await new Promise((resolve) => setImmediate(resolve));
+  file.editVersion += 1;
+  release({ success: true, symbols: [{ name: "StaleSymbol", selectionRange: {} }] });
+
+  assert.equal(await pending, null);
+  assert.equal(opened, 0);
+});
+
+test("rename does not prompt for a symbol after its preparation context moved", async () => {
+  const file = syncFile({ row: 1, column: 1 });
+  let release;
+  let prompts = 0;
+  const controller = syncFixture(file, {
+    prepareRename: () => new Promise((resolve) => { release = resolve; }),
+    rename: async () => ({ success: true, edit: null }),
+  });
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
+  controller.documents.set(file.id, record);
+  controller.quickInput = async () => { prompts += 1; return "renamed"; };
+
+  const pending = controller.rename();
+  await new Promise((resolve) => setImmediate(resolve));
+  file.column += 1;
+  release({ success: true, preparation: { placeholder: "New name" } });
+
+  assert.equal(await pending, null);
+  assert.equal(prompts, 0);
 });
 
 // ---- Inlay hints -------------------------------------------------------------
@@ -1969,17 +2037,18 @@ test("inlay hints are cached per document version", async () => {
   const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
   const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
   const controller = Object.create(LspController.prototype);
+  const file = { id: 1, path: "/ws/a.ts", editVersion: 4, contentGeneration: 1 };
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
   controller.inlayToken = 0;
   controller.inlayTimer = null;
   controller.inlayHints = [];
   controller.inlayNodes = [];
   controller.inlayVersion = -1;
   controller.inlayPath = "";
-  controller.editor = { tabManager: { activeFile: { id: 1, path: "/ws/a.ts" } } };
-  controller.getActiveContext = () => ({
-    file: controller.editor.tabManager.activeFile,
-    record: { path: "/ws/a.ts", version: 4 },
-  });
+  controller.editor = { tabManager: { activeFile: file } };
+  controller.documents = new Map([[file.id, record]]);
+  controller.waitForPendingChanges = async () => {};
+  controller.getActiveContext = () => ({ file, record });
   let requests = 0;
   controller.api = {
     inlayHints: async () => {
@@ -2001,13 +2070,74 @@ test("inlay hints are cached per document version", async () => {
   assert.equal(renders, 2);
 
   // A new version invalidates the cache.
-  controller.getActiveContext = () => ({
-    file: controller.editor.tabManager.activeFile,
-    record: { path: "/ws/a.ts", version: 5 },
-  });
+  file.editVersion = 5;
   await controller.refreshInlayHints();
   assert.equal(requests, 2);
   assert.equal(controller.inlayVersion, 5);
+});
+
+test("an inlay answer is ignored after an edit and old decorations are cleared immediately", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const file = { id: 1, path: "/ws/a.ts", editVersion: 3, contentGeneration: 1 };
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
+  const controller = Object.create(LspController.prototype);
+  Object.assign(controller, {
+    editor: { tabManager: { activeFile: file } },
+    documents: new Map([[file.id, record]]),
+    inlayToken: 0,
+    inlayTimer: null,
+    inlayHints: [{ label: ": old" }],
+    inlayNodes: [{ style: { display: "block" } }],
+    inlayVersion: 2,
+    inlayPath: file.path,
+    waitForPendingChanges: async () => {},
+    getActiveContext: () => ({ file, record }),
+  });
+  let release;
+  let rendered = 0;
+  controller.renderInlayHints = () => { rendered += 1; };
+  controller.api = { inlayHints: () => new Promise((resolve) => { release = resolve; }) };
+
+  const pending = controller.refreshInlayHints();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof release, "function");
+  controller.scheduleInlayHints(file);
+  clearTimeout(controller.inlayTimer);
+  controller.inlayTimer = null;
+  assert.equal(controller.inlayHints.length, 0);
+  assert.equal(controller.inlayNodes[0].style.display, "none");
+  file.editVersion += 1;
+  release({ success: true, hints: [{ label: ": stale" }] });
+
+  assert.equal(await pending, null);
+  assert.equal(controller.inlayHints.length, 0);
+  assert.equal(rendered, 0);
+});
+
+test("deleting text invalidates inlay hints even without an inserted character", () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const file = { id: 1, path: "/ws/a.ts", row: 1, column: 2, editVersion: 2, contentGeneration: 1 };
+  const controller = Object.create(LspController.prototype);
+  Object.assign(controller, {
+    editor: { tabManager: { activeFile: file } },
+    requestToken: 0,
+    signatureToken: 0,
+    completionWidget: { isVisible: false },
+    signaturePopover: { isVisible: false },
+    signatureContext: null,
+    signatureTimer: null,
+    documents: new Map(),
+    scheduleDocumentHighlight() {},
+    scheduleInlayHints(target) { this.scheduledFile = target; },
+    ensureDocument() {},
+    hideHover() {},
+  });
+
+  controller.handleChange({ afterText: "", batch: false });
+
+  assert.equal(controller.scheduledFile, file);
 });
 
 // A server without the feature clears the hints and says nothing: that is a
@@ -2016,17 +2146,18 @@ test("an unsupported inlay hint request stays silent", async () => {
   const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
   const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
   const controller = Object.create(LspController.prototype);
+  const file = { id: 1, path: "/ws/a.ts", editVersion: 3, contentGeneration: 1 };
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
   controller.inlayToken = 0;
   controller.inlayTimer = null;
   controller.inlayHints = [{ position: { line: 0, character: 0 }, label: ": old" }];
   controller.inlayNodes = [{ style: {} }];
   controller.inlayVersion = 2;
   controller.inlayPath = "/ws/a.ts";
-  controller.editor = { tabManager: { activeFile: { id: 1, path: "/ws/a.ts" } } };
-  controller.getActiveContext = () => ({
-    file: controller.editor.tabManager.activeFile,
-    record: { path: "/ws/a.ts", version: 3 },
-  });
+  controller.editor = { tabManager: { activeFile: file } };
+  controller.documents = new Map([[file.id, record]]);
+  controller.waitForPendingChanges = async () => {};
+  controller.getActiveContext = () => ({ file, record });
   const notices = [];
   controller.notify = (message) => notices.push(message);
   controller.api = { inlayHints: async () => ({ success: false, code: "LSP_NO_PROVIDER" }) };
@@ -2108,6 +2239,11 @@ function syncFixture(file, api) {
   controller.diagnosticsDocuments = [];
   controller.progressByServer = new Map();
   controller.requestToken = 0;
+  controller.referencesToken = 0;
+  controller.renameToken = 0;
+  controller.codeActionsToken = 0;
+  controller.symbolsToken = 0;
+  controller.formatToken = 0;
   controller.notifications = [];
   controller.notify = (message, level) => controller.notifications.push([level, message]);
   controller.scheduleDiagnosticsOverlay = () => {};
@@ -2144,6 +2280,9 @@ test("a stale open response arriving after a reset is not registered", async () 
   const controller = syncFixture(file, {
     openDocument: () => new Promise((resolve) => { release = resolve; }),
   });
+  controller.inlayToken = 0;
+  controller.inlayHints = [{ label: ": stale" }];
+  controller.inlayNodes = [{ style: { display: "block" } }];
 
   const pending = controller.ensureDocument(file);
   // ensureDocument chains through a microtask before calling openDocument.
@@ -2152,6 +2291,9 @@ test("a stale open response arriving after a reset is not registered", async () 
   assert.equal(typeof release, "function", "the open is in flight");
   // A reset lands while the open is still in flight.
   controller.handleReset();
+  assert.equal(controller.inlayToken, 1);
+  assert.equal(controller.inlayHints.length, 0);
+  assert.equal(controller.inlayNodes[0].style.display, "none");
   release({ success: true, supported: true, path: file.path, languageId: "python", servers: [] });
   await pending;
 
