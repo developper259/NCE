@@ -215,6 +215,80 @@ test("a workspace reset during opening leaves no stale document behind", async (
   }
 });
 
+test("definition waits for an initializing server after a document opens", async () => {
+  const workspace = await createWorkspace();
+  const documentPath = await fs.realpath(path.join(workspace, "main.py"));
+  const { manager } = createManager(workspace, { pythonMode: "slow-init" });
+  try {
+    const opened = await manager.openDocument({ path: documentPath, text: "import os\n" });
+    assert.equal(opened.success, true);
+    assert.equal(opened.servers.length, 1);
+
+    const definition = await manager.locations({
+      path: documentPath,
+      position: { line: 0, character: 0 },
+    }, "definition");
+    assert.equal(definition.success, true);
+    assert.equal(definition.locations.length, 1);
+    assert.equal(definition.locations[0].path, documentPath);
+  } finally {
+    await manager.dispose();
+    await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("definition locations normalize links and preserve empty and multiple results", async () => {
+  const workspace = await createWorkspace();
+  const documentPath = await fs.realpath(path.join(workspace, "main.py"));
+  try {
+    for (const [mode, expectedCount] of [
+      ["definition-link", 1],
+      ["definition-empty", 0],
+      ["definition-many", 2],
+    ]) {
+      const { manager } = createManager(workspace, { pythonMode: mode });
+      try {
+        const opened = await manager.openDocument({ path: documentPath, text: "import os\n" });
+        assert.equal(opened.success, true);
+        const definition = await manager.locations({
+          path: documentPath,
+          position: { line: 0, character: 0 },
+        }, "definition");
+        assert.equal(definition.success, true);
+        assert.equal(definition.locations.length, expectedCount, mode);
+        for (const location of definition.locations) {
+          assert.equal(location.path, documentPath);
+          assert.equal(location.authorized, true);
+          assert.ok(location.range.start.line >= 0);
+        }
+      } finally {
+        await manager.dispose();
+      }
+    }
+  } finally {
+    await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("definition request failures stay distinct from a valid empty result", async () => {
+  const workspace = await createWorkspace();
+  const documentPath = await fs.realpath(path.join(workspace, "main.py"));
+  const { manager } = createManager(workspace, { pythonMode: "definition-error" });
+  try {
+    await manager.openDocument({ path: documentPath, text: "import os\n" });
+    const definition = await manager.locations({
+      path: documentPath,
+      position: { line: 0, character: 0 },
+    }, "definition");
+    assert.equal(definition.success, false);
+    assert.equal(definition.code, "LSP_SERVER_ERROR");
+    assert.match(definition.error, /definition request failed/);
+  } finally {
+    await manager.dispose();
+    await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test("a document stays usable across a settings refresh", async () => {
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.py"));

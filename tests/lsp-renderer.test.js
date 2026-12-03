@@ -1067,6 +1067,48 @@ test("definition navigation accepts Windows paths with a different drive-letter 
   assert.deepEqual(plain(positions), [[2, 2, { ensureVisible: true, focus: true }]]);
 });
 
+test("definition navigation opens a target and preserves UTF-16 columns after Unicode text", async () => {
+  const NCEPath = loadGlobal("src/js/core/Path.js", "NCEPath");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", {
+    NCEPath,
+    LspPositions,
+  });
+  const controller = Object.create(LspController.prototype);
+  const destination = {
+    id: 2,
+    path: "/ws/target.ts",
+    lines: [{ getText: () => "😀target" }],
+  };
+  const positions = [];
+  controller.documents = new Map();
+  controller.editor = {
+    tabManager: {
+      activeFile: null,
+      openFileWithPath: async () => {
+        controller.editor.tabManager.activeFile = destination;
+        return destination;
+      },
+    },
+    cursorController: {
+      setCursorPosition: (...args) => positions.push(args),
+    },
+    selectController: { unSelectAll() {} },
+    focusOutput() {},
+  };
+
+  const opened = await controller.navigateTo({
+    path: destination.path,
+    authorized: true,
+    range: { start: { line: 0, character: 2 }, end: { line: 0, character: 8 } },
+  });
+
+  assert.equal(opened, true);
+  assert.equal(positions[0][0], 1);
+  assert.equal(positions[0][1], 2);
+  assert.equal(positions[0][2].ensureVisible, true);
+  assert.equal(positions[0][2].focus, true);
+});
+
 test("Problems status shows progress without server readiness", () => {
   const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
   const controller = Object.create(LspController.prototype);
@@ -1753,8 +1795,14 @@ test("a navigation answer is dropped when the caret moved", async () => {
   const record = { path: "/ws/a.ts", generation: 3 };
   controller.editor = { tabManager: { activeFile: file } };
   controller.documents = new Map([[1, record]]);
+  controller.syncQueues = new Map();
+  controller.changeQueues = new Map();
   controller.getActiveContext = () => ({ file, record });
+  controller.ensureDocument = async () => {};
+  controller.waitForPendingChanges = async () => {};
   controller.getPosition = () => ({ line: 0, character: 0 });
+  controller.isRecordCurrent = () => file.contentGeneration === record.generation;
+  controller.notify = () => {};
   let navigations = 0;
   controller.navigateTo = async () => { navigations += 1; };
   controller.api = {
@@ -1768,6 +1816,123 @@ test("a navigation answer is dropped when the caret moved", async () => {
 
   assert.equal(await controller.navigateLocations("definition", "Go to Definition"), null);
   assert.equal(navigations, 0);
+});
+
+test("definition waits for document synchronization and sends the captured position", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  const file = { id: 1, path: "/ws/a.ts", row: 3, column: 7, editVersion: 4, contentGeneration: 4 };
+  const record = { filePath: "/ws/a.ts", path: "/ws/a.ts", generation: 4 };
+  controller.editor = { tabManager: { activeFile: file } };
+  controller.documents = new Map([[1, record]]);
+  controller.navigationToken = 0;
+  let synchronized = false;
+  controller.ensureDocument = async () => { synchronized = true; };
+  controller.waitForPendingChanges = async () => { assert.equal(synchronized, true); };
+  controller.getPosition = LspController.prototype.getPosition;
+  controller.isRecordCurrent = () => true;
+  controller.getActiveContext = () => ({ file, record });
+  controller.notify = () => {};
+  let request;
+  let destination = null;
+  controller.api = {
+    definition: async (payload) => {
+      request = payload;
+      return {
+        success: true,
+        locations: [{
+          path: "/ws/definition.ts",
+          authorized: true,
+          range: { start: { line: 5, character: 3 }, end: { line: 5, character: 9 } },
+        }],
+      };
+    },
+  };
+  controller.navigateTo = async (location) => { destination = location; return true; };
+
+  const result = await controller.definition();
+
+  assert.equal(request.path, "/ws/a.ts");
+  assert.equal(request.position.line, 2);
+  assert.equal(request.position.character, 7);
+  assert.equal(result.length, 1);
+  assert.equal(destination.path, "/ws/definition.ts");
+});
+
+test("multiple definition destinations are selected through the Quick Panel", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  const file = { id: 1, path: "/ws/a.ts", row: 1, column: 2, editVersion: 0, contentGeneration: 1 };
+  const record = { filePath: "/ws/a.ts", path: "/ws/a.ts", generation: 1 };
+  controller.editor = { tabManager: { activeFile: file }, fileExplorer: { rootPath: "/ws" } };
+  controller.documents = new Map([[1, record]]);
+  controller.navigationToken = 0;
+  controller.ensureDocument = async () => {};
+  controller.waitForPendingChanges = async () => {};
+  controller.getPosition = LspController.prototype.getPosition;
+  controller.isRecordCurrent = () => true;
+  controller.getActiveContext = () => ({ file, record });
+  controller.notify = () => {};
+  const locations = [1, 2].map((line) => ({
+    path: "/ws/definitions.ts",
+    authorized: true,
+    range: { start: { line, character: 1 }, end: { line, character: 4 } },
+  }));
+  controller.api = { definition: async () => ({ success: true, locations }) };
+  let panel;
+  controller.editor.quickPanel = { open: (options) => { panel = options; return true; } };
+  let selected = null;
+  controller.navigateTo = async (location) => { selected = location; return true; };
+
+  assert.deepEqual(await controller.definition(), locations);
+  assert.equal(panel.title, "Go to Definition");
+  assert.equal(panel.items.length, 2);
+  panel.onAccept(panel.items[1]);
+  await Promise.resolve();
+  assert.equal(selected, locations[1]);
+});
+
+test("the primary modifier shows a definition cursor only over a symbol with a ready provider", () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  const file = {
+    id: 1,
+    path: "/ws/a.ts",
+    editVersion: 0,
+    contentGeneration: 1,
+    lines: [{ getText: () => "value " }],
+  };
+  const toggles = [];
+  controller.editor = {
+    api: { platform: "win32" },
+    tabManager: { activeFile: file },
+    editorOBJ: { classList: { toggle: (...args) => toggles.push(args) } },
+  };
+  controller.documents = new Map([[1, {
+    filePath: file.path,
+    generation: file.contentGeneration,
+    servers: [{ serverId: "typescript-language-server" }],
+  }]]);
+  controller.status = {
+    sessions: [{
+      serverId: "typescript-language-server",
+      state: "ready",
+      capabilities: { definition: true },
+    }],
+  };
+  controller.isRecordCurrent = () => true;
+
+  controller.updateDefinitionIndicator({ ctrlKey: true }, { row: 1, column: 2 });
+  assert.deepEqual(toggles.at(-1), ["lsp-definition-mod-hover", true]);
+
+  controller.handleDefinitionModifierRelease({ key: "Control" });
+  assert.deepEqual(toggles.at(-1), ["lsp-definition-mod-hover", false]);
+
+  controller.updateDefinitionIndicator({ ctrlKey: true }, { row: 1, column: 6 });
+  assert.deepEqual(toggles.at(-1), ["lsp-definition-mod-hover", false]);
 });
 
 // A formatting edit computed for text that has since changed would reformat the

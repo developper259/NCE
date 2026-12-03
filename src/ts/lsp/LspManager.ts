@@ -553,7 +553,10 @@ export class LspManager {
     capability: "definition" | "declaration" | "implementation" | "typeDefinition",
   ): Promise<LspResult<{ locations: unknown[] }>> {
     try {
-      const { document, routes } = await this.featureContext(payload, { position: true });
+      const { document, routes } = await this.featureContext(payload, {
+        position: true,
+        waitForReady: true,
+      });
       if (!routes.some((route) => route.session.capabilities[capability]))
         throw new LspManagerError("LSP_NO_PROVIDER", `No language server provides ${capability}.`);
       const input = asObject(payload);
@@ -1462,7 +1465,7 @@ export class LspManager {
 
   private async featureContext(
     payload: unknown,
-    requirements: { position?: boolean; range?: boolean },
+    requirements: { position?: boolean; range?: boolean; waitForReady?: boolean },
   ): Promise<{ document: LspOpenDocument; routes: LspRoute[] }> {
     const input = asObject(payload);
     const target = await this.authorizeFile(input?.path, { allowMissing: true });
@@ -1473,10 +1476,37 @@ export class LspManager {
       throw new LspManagerError("LSP_INVALID_ARGUMENT", "A valid document position is required.");
     if (requirements.range && !isRange(input?.range))
       throw new LspManagerError("LSP_INVALID_ARGUMENT", "A valid document range is required.");
+    if (requirements.waitForReady) {
+      await this.waitForPendingDocumentServers(target.path);
+      if (this.documents.get(target.path) !== document)
+        throw new LspManagerError("LSP_STALE_DOCUMENT", "The document changed while the language server was starting.");
+    }
     const routes = this.routesFor(target.path);
     if (!routes.length)
       throw new LspManagerError("LSP_NO_PROVIDER", "No language server is ready for this document.");
     return { document, routes };
+  }
+
+  /**
+   * A newly opened document is queued on servers that are still starting.
+   * Navigation is an explicit user action, so wait for those sessions instead
+   * of answering "no provider" during the short initialize handshake.
+   */
+  private async waitForPendingDocumentServers(documentPath: string): Promise<void> {
+    const sessions: Array<{ key: string; session: LspSession }> = [];
+    for (const [key, paths] of this.pending) {
+      if (!paths.has(documentPath)) continue;
+      const session = this.sessions.get(key);
+      if (session && (session.state === "starting" || session.state === "initializing"))
+        sessions.push({ key, session });
+    }
+    await Promise.allSettled(sessions.map(({ session }) => session.waitUntilReady()));
+    // The session resolves readiness before its start continuation flushes
+    // pending documents. Attach here too, so the feature request cannot race
+    // that continuation and observe an empty route set.
+    for (const { key, session } of sessions) {
+      if (session.state === "ready") this.flushDocument(key, session, documentPath);
+    }
   }
 
   private routesFor(documentPath: string): LspRoute[] {

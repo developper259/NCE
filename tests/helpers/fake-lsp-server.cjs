@@ -112,7 +112,7 @@ function handleRequest(message) {
       return;
     }
     workspaceUri = params.rootUri || null;
-    send({
+    const respond = () => send({
       jsonrpc: "2.0",
       id,
       result: {
@@ -120,6 +120,8 @@ function handleRequest(message) {
         capabilities: capabilities(),
       },
     });
+    if (mode === "slow-init") setTimeout(respond, 150);
+    else respond();
     if (mode === "server-request") {
       send({
         jsonrpc: "2.0",
@@ -187,10 +189,35 @@ function handleRequest(message) {
     return;
   }
   if (method === "textDocument/definition") {
+    if (mode === "definition-error") {
+      send({ jsonrpc: "2.0", id, error: { code: -32603, message: "definition request failed" } });
+      return;
+    }
+    if (mode === "definition-empty") {
+      send({ jsonrpc: "2.0", id, result: null });
+      return;
+    }
+    if (mode === "definition-link") {
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          targetUri: params.textDocument.uri,
+          targetRange: range(2),
+          targetSelectionRange: range(1),
+        },
+      });
+      return;
+    }
     send({
       jsonrpc: "2.0",
       id,
-      result: [{ uri: params.textDocument.uri, range: range(1) }],
+      result: mode === "definition-many"
+        ? [
+          { uri: params.textDocument.uri, range: range(1) },
+          { uri: params.textDocument.uri, range: range(2) },
+        ]
+        : [{ uri: params.textDocument.uri, range: range(1) }],
     });
     return;
   }

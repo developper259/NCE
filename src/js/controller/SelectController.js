@@ -824,7 +824,9 @@ class SelectController {
         }
         this.startSelect = { ...target };
         this.endSelect = { ...target };
-        void this.editor.lspController.definition();
+        void this.editor.lspController.definition(
+          LspPositions.position(target.row, target.column),
+        );
       }
       return;
     }

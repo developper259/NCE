@@ -55,6 +55,9 @@ class LspController {
     this.unsubscribe = [];
     this.pointerLeaveHandler = (event) => this.handleEditorPointerLeave(event);
     this.pointerMoveHandler = (event) => this.handlePointerMove(event);
+    this.pointerUpHandler = (event) => this.handleDefinitionModifierRelease(event);
+    this.definitionPointer = null;
+    this.definitionModifierPressed = false;
     this.hoverTimer = null;
     this.hoverPointer = null;
     this.pointerDownHandler = (event) => this.handlePointerDown(event);
@@ -105,6 +108,8 @@ class LspController {
     if (typeof editor.tabManager?.onActiveTabChange === "function") {
       const unsubscribe = editor.tabManager.onActiveTabChange(() => {
         this.ensureActiveDocument();
+        this.definitionPointer = null;
+        this.updateDefinitionIndicator();
         this.scheduleDiagnosticsOverlay();
         this.updateProblemsStatus();
         this.hideTransientUi();
@@ -127,10 +132,13 @@ class LspController {
     // Window capture runs before the editor's document-level key handler. Only
     // an explicitly opened completion list consumes its navigation keys.
     window.addEventListener("keydown", this.keyDownHandler, true);
+    window.addEventListener("keyup", this.pointerUpHandler, true);
     void this.refreshStatus();
   }
 
   handleKeyDown(event) {
+    if (event.key === "Meta" || event.key === "Control")
+      this.updateDefinitionIndicator(event);
     if (this.editor.quickPanel?.isOpen?.()) {
       this.invalidateCompletion();
       return;
@@ -207,6 +215,8 @@ class LspController {
     }
     document.removeEventListener("pointerdown", this.pointerDownHandler, true);
     window.removeEventListener("keydown", this.keyDownHandler, true);
+    window.removeEventListener("keyup", this.pointerUpHandler, true);
+    this.updateDefinitionIndicator(null, null, false);
     this.completionWidget?.destroy?.();
     this.hoverPopover?.destroy?.();
     this.signaturePopover?.destroy?.();
@@ -233,6 +243,10 @@ class LspController {
 
   handleCloseFile(payload) {
     if (payload?.file) {
+      if (this.definitionPointer?.file === payload.file) {
+        this.definitionPointer = null;
+        this.updateDefinitionIndicator();
+      }
       if (this.hoverFile === payload.file || this.hoverPointer?.file === payload.file)
         this.hideHover();
       if (this.signatureContext?.file === payload.file) this.hideSignatureHelp();
@@ -490,6 +504,7 @@ class LspController {
 
   handleStatus(status) {
     this.status = status;
+    this.updateDefinitionIndicator();
     this.updateProblemsStatus();
   }
 
@@ -1601,6 +1616,7 @@ class LspController {
    */
   handlePointerMove(event) {
     const position = this.positionFromPointer(event);
+    this.updateDefinitionIndicator(event, position);
     this.clearDocumentHighlightOutsideSymbol(position);
     clearTimeout(this.hoverCloseTimer);
     this.hoverCloseTimer = null;
@@ -1690,11 +1706,55 @@ class LspController {
 
   handleEditorPointerLeave(event) {
     this.clearDocumentHighlight();
+    this.definitionPointer = null;
+    this.updateDefinitionIndicator(null, null, false);
     if (event.relatedTarget?.closest?.(".lsp-hover")) {
       this.handleHoverPopoverEnter();
       return;
     }
     this.scheduleHoverDismiss();
+  }
+
+  handleDefinitionModifierRelease(event) {
+    const platform = this.editor?.api?.platform || globalThis.window?.api?.platform;
+    const primaryModifier = platform === "darwin"
+      ? "Meta"
+      : "Control";
+    if (event?.key === primaryModifier)
+      this.updateDefinitionIndicator(event, undefined, false);
+  }
+
+  updateDefinitionIndicator(event = null, position = undefined, modifierPressed = undefined) {
+    if (!this.editor) return;
+    if (position !== undefined && event) {
+      const file = this.editor.tabManager?.activeFile;
+      this.definitionPointer = position && file ? { file, position } : null;
+    }
+    if (modifierPressed !== undefined) this.definitionModifierPressed = modifierPressed;
+    else if (event) {
+      const platform = this.editor.api?.platform || globalThis.window?.api?.platform;
+      this.definitionModifierPressed = platform === "darwin"
+        ? event.metaKey === true
+        : event.ctrlKey === true;
+    }
+
+    const pointer = this.definitionPointer;
+    const file = this.editor.tabManager?.activeFile;
+    const line = file && pointer?.file === file
+      ? file.lines?.[pointer.position.row - 1]?.getText?.() || ""
+      : "";
+    const word = file && pointer && pointer.file === file
+      ? LspPositions.wordRangeAt(line, pointer.position.column)
+      : null;
+    const record = file && this.documents?.get(file.id);
+    const providerReady = Boolean(record?.servers?.some((server) =>
+      this.status?.sessions?.some((session) =>
+        session.serverId === server.serverId && session.state === "ready" &&
+        session.capabilities?.definition)));
+    const visible = Boolean(this.definitionModifierPressed && word && word.start < word.end &&
+      Array.from(word.text).some((character) => LspPositions.isWordCharacter(character)) &&
+      this.isRecordCurrent(file, record) && providerReady);
+    this.editor.editorOBJ?.classList?.toggle("lsp-definition-mod-hover", visible);
   }
 
   handleHoverPopoverEnter() {
@@ -1852,6 +1912,8 @@ class LspController {
     // changes that symbol; caret-anchored widgets can keep their context and
     // follow the caret after the editor has updated its layout.
     this.hideHover();
+    this.definitionPointer = null;
+    this.updateDefinitionIndicator();
     this.schedulePopupReposition();
   }
 
@@ -1996,43 +2058,79 @@ class LspController {
     return null;
   }
 
-  async definition() { return this.navigateLocations("definition", "Go to Definition"); }
+  async definition(position = null) {
+    return this.navigateLocations("definition", "Go to Definition", { position });
+  }
   async declaration() { return this.navigateLocations("declaration", "Go to Declaration"); }
   async implementation() { return this.navigateLocations("implementation", "Go to Implementation"); }
   async typeDefinition() { return this.navigateLocations("typeDefinition", "Go to Type Definition"); }
 
-  async navigateLocations(method, title) {
-    const context = this.getActiveContext();
-    if (!context) return null;
-    const { file, record } = context;
+  async navigateLocations(method, title, { position = null } = {}) {
+    const file = this.editor.tabManager?.activeFile;
+    if (!file || !this.api || typeof this.api[method] !== "function") return null;
+    const intent = {
+      file,
+      row: file.row,
+      column: file.column,
+      editVersion: file.editVersion,
+    };
+    const requestPosition = position && Number.isSafeInteger(position.line) &&
+      Number.isSafeInteger(position.character) && position.line >= 0 && position.character >= 0
+      ? { line: position.line, character: position.character }
+      : this.getPosition(file);
     const token = ++this.navigationToken;
     let result = null;
     try {
+      // Opening a tab and synchronizing its document are asynchronous. The
+      // Quick Panel and Mod+Click can both be used during that window, so wait
+      // for the existing sync queues before sending a request.
+      await this.ensureDocument(file);
+      await this.waitForPendingChanges(file);
+      if (!this.isNavigationIntentCurrent(intent, requestPosition, token)) return null;
+      let context = this.getActiveContext();
+      if (!context) return null;
+      if (!this.isRecordCurrent(file, context.record)) {
+        await this.ensureDocument(file, { force: true });
+        await this.waitForPendingChanges(file);
+        if (!this.isNavigationIntentCurrent(intent, requestPosition, token)) return null;
+        context = this.getActiveContext();
+        if (!context || context.file !== file || !this.isRecordCurrent(file, context.record))
+          return null;
+      }
+      const { record } = context;
       result = await this.api[method]({
         path: record.path,
-        position: this.getPosition(file),
+        position: requestPosition,
       });
     } catch (error) {
       console.warn(`[LSP] ${method} failed`, error);
+      this.notify(`${title} failed: ${error?.message || "The language server request could not be completed."}`, "error");
       return null;
     }
-    // The caret or the tab moved while the server was answering: navigating now
-    // would take the user somewhere they did not ask to go.
-    if (!this.isAnswerCurrent(file, record, token, "navigationToken")) return null;
+    const context = this.getActiveContext();
+    if (!this.isNavigationIntentCurrent(intent, requestPosition, token) ||
+        !context || !this.isRecordCurrent(file, context.record)) return null;
     if (!result?.success) {
-      this.reportFailure(result, `${title} failed.`);
+      if (result?.code === "LSP_NO_PROVIDER")
+        this.notify(result.error || `${title} is unavailable for this file.`, "warning");
+      else this.reportFailure(result, `${title} failed.`);
       return null;
     }
-    const locations = (result.locations || []).filter((location) => location?.path && location.authorized !== false);
+    if (!Array.isArray(result.locations)) {
+      this.notify(`${title} returned an invalid response.`, "error");
+      return null;
+    }
+    const locations = result.locations.filter((location) =>
+      location?.path && location.authorized !== false &&
+      LspPositions.isValidRange(location.range));
     if (!locations.length) {
       this.notify("No result.", "info");
       return null;
     }
     if (locations.length === 1) {
-      void this.navigateTo(locations[0]);
-      return locations;
+      return await this.navigateTo(locations[0]) ? locations : null;
     }
-    this.editor.quickPanel?.open({
+    const opened = this.editor.quickPanel?.open({
       id: `lsp-${method}`,
       title,
       placeholder: "Select a location",
@@ -2047,7 +2145,20 @@ class LspController {
         if (location?.path) void this.navigateTo(location);
       },
     });
+    if (!opened) {
+      this.notify(`${locations.length} destinations were found, but no location picker is available.`, "warning");
+      return null;
+    }
     return locations;
+  }
+
+  isNavigationIntentCurrent(intent, position, token) {
+    if (!intent || token !== this.navigationToken ||
+        this.editor.tabManager?.activeFile !== intent.file ||
+        intent.file.row !== intent.row || intent.file.column !== intent.column ||
+        intent.file.editVersion !== intent.editVersion) return false;
+    const current = this.getPosition(intent.file);
+    return current.line === position.line && current.character === position.character;
   }
 
   formatLocationLabel(location) {

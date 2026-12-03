@@ -30,14 +30,23 @@ function setup({ platform = "win32", api = {}, clickColumn = 2 } = {}) {
     return position;
   };
   let definitions = 0;
+  const definitionPositions = [];
   editor.lspController = {
     api,
-    definition() {
+    definition(position) {
       definitions += 1;
+      definitionPositions.push(position);
       return Promise.resolve([]);
     },
   };
-  return { editor, file, selection, clicks, definitions: () => definitions };
+  return {
+    editor,
+    file,
+    selection,
+    clicks,
+    definitions: () => definitions,
+    definitionPositions,
+  };
 }
 
 test("primary-modifier click places the caret and runs Go to Definition", () => {
@@ -62,6 +71,8 @@ test("primary-modifier click places the caret and runs Go to Definition", () => 
   assert.equal(state.definitions(), 1);
   assert.equal(state.file.row, 2);
   assert.equal(state.file.column, 2);
+  assert.equal(state.definitionPositions[0].line, 1);
+  assert.equal(state.definitionPositions[0].character, 2);
   assert.deepEqual({ ...state.selection.startSelect }, { row: 2, column: 2 });
   assert.deepEqual({ ...state.selection.endSelect }, { row: 2, column: 2 });
   assert.equal(state.file.isMouseDown, undefined);
@@ -76,6 +87,8 @@ test("definition click snaps an end-of-word position inside the word", () => {
 
   assert.equal(state.definitions(), 1);
   assert.equal(state.file.column, 4);
+  assert.equal(state.definitionPositions[0].line, 1);
+  assert.equal(state.definitionPositions[0].character, 4);
   assert.deepEqual({ ...state.selection.startSelect }, { row: 2, column: 4 });
 });
 

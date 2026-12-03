@@ -391,6 +391,10 @@ export class LspFeatureRouter {
       capabilitiesFor(route, capability)));
     const results = await Promise.allSettled(capable.map((route) =>
       route.session.request<any>(`textDocument/${capability}`, params, { signal })));
+    const failures = results.filter((result): result is PromiseRejectedResult =>
+      result.status === "rejected");
+    if (failures.length === results.length && failures.length)
+      throw failures[0].reason;
     const locations: LspLocation[] = [];
     const seen = new Set<string>();
     for (const result of results) {

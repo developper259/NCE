@@ -74,6 +74,10 @@
   cursor: text;
 }
 
+.editor.lsp-definition-mod-hover .editor-output {
+  cursor: pointer;
+}
+
 .editor-select-highlight {
   position: absolute;
   top: 0;
