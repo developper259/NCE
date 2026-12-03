@@ -322,6 +322,75 @@
   white-space: nowrap;
 }
 
+/* A file group header. It sits above its rows, quieter than them, and carries
+   the per-file counts so a collapsed group still says what it holds. */
+.problem-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 12px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problem-group:hover,
+.problem-group:focus-visible {
+  color: var(--text-primary);
+  outline: none;
+}
+
+.problem-group-twisty {
+  width: 10px;
+  color: var(--text-tertiary);
+  font-size: 9px;
+}
+
+.problem-group-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-group-count {
+  flex: 0 0 auto;
+  min-width: 14px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--surface-raised, rgba(255, 255, 255, 0.06));
+  font-size: 10px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.problem-group-count-error {
+  color: var(--state-error);
+}
+
+.problem-group-count-warning {
+  color: var(--state-warning);
+}
+
+.problem-group-count-info {
+  color: var(--accent-primary);
+}
+
+.problem-group-count-hint {
+  color: var(--text-tertiary);
+}
+
+/* A severity the user has filtered out reads as switched off, not as absent. */
+.problems-panel-summary-item[data-filtered="true"] {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
 .problems-panel-empty,
 .problems-panel-more {
   padding: 16px;

@@ -17,7 +17,7 @@ class FakeElement {
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.children.push(node); return node; }
   replaceChildren(...nodes) { this.children = [...nodes]; }
-  setAttribute() {}
+  setAttribute(name, value) { this.attributes = { ...(this.attributes || {}), [name]: value }; }
   removeAttribute() {}
   addEventListener(name, callback) { this.listeners.set(name, callback); }
   removeEventListener(name) { this.listeners.delete(name); }
@@ -74,6 +74,113 @@ test("the Problems summary reads as three severity segments, not one bold string
     (child) => child.className === "problems-panel-summary-separator",
   );
   assert.deepEqual(separators.map((node) => node.textContent), [", ", ", ", ", "]);
+});
+
+// The panel used to be one flat list sorted by severity, so the file a problem
+// belonged to was only visible in the trailing meta text. Problems are grouped
+// by file now, and the header of a group carries the per-file counts.
+test("problems are grouped by file, with per-file counts", () => {
+  const { panel } = createPanel();
+  panel.render([
+    {
+      path: "/ws/a.ts",
+      uri: "file:///ws/a.ts",
+      diagnostics: [
+        { severity: 1, message: "Error one", range: { start: { line: 0, character: 0 } } },
+        { severity: 2, message: "Warning one", range: { start: { line: 2, character: 0 } } },
+      ],
+    },
+    {
+      path: "/ws/b.ts",
+      uri: "file:///ws/b.ts",
+      diagnostics: [
+        { severity: 4, message: "Hint one", range: { start: { line: 5, character: 0 } } },
+      ],
+    },
+  ]);
+
+  const groups = panel.list.children.filter((child) => child.className === "problem-group");
+  assert.deepEqual(groups.map((group) => group.dataset.path), ["/ws/a.ts", "/ws/b.ts"]);
+  // The group names the file relative to the workspace root.
+  const names = groups.map((group) =>
+    group.children.find((child) => child.className === "problem-group-name").textContent);
+  assert.deepEqual(names, ["a.ts", "b.ts"]);
+  // Only the severities present in a group get a badge.
+  const badges = (group) => group.children
+    .filter((child) => String(child.className).startsWith("problem-group-count"))
+    .map((child) => [child.className, child.textContent]);
+  assert.deepEqual(badges(groups[0]), [
+    ["problem-group-count problem-group-count-error", "1"],
+    ["problem-group-count problem-group-count-warning", "1"],
+  ]);
+  assert.deepEqual(badges(groups[1]), [
+    ["problem-group-count problem-group-count-hint", "1"],
+  ]);
+  // The rows follow their group.
+  const rows = panel.list.children.filter((child) => child.className?.startsWith("problem-row"));
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].dataset.path, "/ws/a.ts");
+  assert.equal(rows[2].dataset.path, "/ws/b.ts");
+});
+
+// Filtering by severity is the shortest path from "too many warnings" to the
+// list of errors, so the summary segments are the filter control.
+test("a severity filter hides its rows and says so when nothing is left", () => {
+  const { panel } = createPanel();
+  panel.render([{
+    path: "/ws/a.ts",
+    uri: "file:///ws/a.ts",
+    diagnostics: [
+      { severity: 1, message: "Error one", range: { start: { line: 0, character: 0 } } },
+      { severity: 2, message: "Warning one", range: { start: { line: 1, character: 0 } } },
+    ],
+  }]);
+
+  assert.equal(panel.toggleSeverity("warning"), false);
+  const rows = panel.list.children.filter((child) => child.className?.startsWith("problem-row"));
+  assert.deepEqual(rows.map((row) => row.dataset.path), ["/ws/a.ts"]);
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].className, /problem-error/);
+
+  // Hiding the last visible severity leaves an explanation, not a blank panel.
+  panel.toggleSeverity("error");
+  assert.equal(panel.empty.hidden, false);
+  assert.equal(panel.empty.textContent, "No problems match the current filter.");
+
+  // Showing a severity again brings its rows back.
+  assert.equal(panel.toggleSeverity("error"), true);
+  assert.equal(
+    panel.list.children.filter((child) => child.className?.startsWith("problem-row")).length,
+    1,
+  );
+});
+
+// A collapsed group keeps its header and its counts, and hides only its rows.
+test("a file group collapses and expands", () => {
+  const { panel } = createPanel();
+  panel.render([{
+    path: "/ws/a.ts",
+    uri: "file:///ws/a.ts",
+    diagnostics: [
+      { severity: 1, message: "Error one", range: { start: { line: 0, character: 0 } } },
+      { severity: 1, message: "Error two", range: { start: { line: 1, character: 0 } } },
+    ],
+  }]);
+
+  assert.equal(panel.toggleGroup("/ws/a.ts"), false);
+  const groups = panel.list.children.filter((child) => child.className === "problem-group");
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].attributes["aria-expanded"], "false");
+  assert.equal(
+    panel.list.children.filter((child) => child.className?.startsWith("problem-row")).length,
+    0,
+  );
+
+  assert.equal(panel.toggleGroup("/ws/a.ts"), true);
+  assert.equal(
+    panel.list.children.filter((child) => child.className?.startsWith("problem-row")).length,
+    2,
+  );
 });
 
 // A hint is severity 4. It used to be counted as information, so a server that
