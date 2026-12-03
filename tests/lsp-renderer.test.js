@@ -159,7 +159,8 @@ test("renderer derives completion and signature trigger characters from session 
 });
 
 test("typed trigger characters dispatch without throwing on ready sessions", () => {
-  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
   const file = { id: 1, path: "/ws/main.ts", lines: makeFile("main").lines };
   const scheduled = [];
   const controller = Object.create(LspController.prototype);
@@ -185,11 +186,15 @@ test("typed trigger characters dispatch without throwing on ready sessions", () 
   controller.handleChange({ afterText: '"', beforeText: "" });
   controller.handleChange({ afterText: "`", beforeText: "" });
   controller.handleChange({ afterText: "x", beforeText: "" });
-  assert.deepEqual(scheduled, [["completion", "."], ["signature"]]);
+  // A plain identifier character now triggers too: relying on the server's
+  // trigger characters alone meant typing `con`, `cons`, `conso` never asked
+  // for suggestions. Quotes and backticks still do not trigger.
+  assert.deepEqual(scheduled, [["completion", "."], ["signature"], ["completion", "x"]]);
 });
 
 test("completion ignores dots typed inside quoted strings", () => {
-  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
   const controller = Object.create(LspController.prototype);
   const makeBuffer = (text, column) => ({
     id: 1,
@@ -849,6 +854,68 @@ test("a signature answer for a caret that has moved is dropped", async () => {
   release({ success: true, help: { signatures: [{ label: "f(a, b)" }] } });
 
   assert.equal(await pending, null);
+});
+
+// Typing an identifier is the case the suggestion list exists for. Relying on
+// the server's trigger characters alone meant `con`, `cons`, `conso` produced
+// nothing until the user pressed Ctrl+Space.
+test("typing an identifier asks for suggestions, in code but not in prose", () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  controller.status = {
+    sessions: [{ state: "ready", capabilities: { completionTriggerCharacters: ["."] } }],
+  };
+  const buffer = (text, column) => ({
+    id: 1, path: "/ws/main.ts", row: 1, column, lines: makeFile(text).lines,
+  });
+
+  assert.equal(controller.shouldRequestCompletion("c", buffer("con", 3)), true);
+  assert.equal(controller.shouldRequestCompletion("_", buffer("my_", 3)), true);
+  // Prose is not code.
+  assert.equal(controller.shouldRequestCompletion("c", buffer("// con", 6)), false);
+  assert.equal(controller.shouldRequestCompletion("c", buffer("const s = 'con", 13)), false);
+  // A block comment opened on an earlier line still counts.
+  const block = {
+    id: 1, path: "/ws/main.ts", row: 2, column: 4,
+    lines: makeFile("/* note\ncon").lines,
+  };
+  assert.equal(controller.shouldRequestCompletion("n", block), false);
+});
+
+// A server that marks its list incomplete is asking to be asked again once the
+// prefix moves on. The flag used to be computed in the main process and then
+// dropped by the renderer, so the list went stale as the user kept typing.
+test("an incomplete list is requested again when the prefix changes", async () => {
+  const file = syncFile({ row: 1, column: 3 });
+  const controller = syncFixture(file, {
+    completion: async () => ({ success: true, items: [{ label: "console" }], incomplete: true }),
+  });
+  controller.completionWidget = {
+    isVisible: true,
+    show() {},
+    hide() {},
+    setPrefix() {},
+    position() {},
+    render() {},
+  };
+  controller.resolveCompletionDetails = () => {};
+  controller.editor.cD = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 10, bottom: 10 }) };
+  controller.documents.set(file.id, { path: file.path, generation: 1 });
+  const scheduled = [];
+  controller.scheduleAutoCompletion = () => scheduled.push("completion");
+
+  await controller.requestCompletion(2);
+  assert.equal(controller.completionSession.incomplete, true);
+
+  // Typing another character moves the prefix on.
+  file.column = 4;
+  controller.updateCompletionPrefix(file);
+  assert.deepEqual(scheduled, ["completion"]);
+
+  // The same prefix does not ask twice.
+  controller.updateCompletionPrefix(file);
+  assert.deepEqual(scheduled, ["completion"]);
 });
 
 // ---- Document synchronization races -------------------------------------------

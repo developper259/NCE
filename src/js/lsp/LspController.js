@@ -174,7 +174,7 @@ class LspController {
     const afterText = typeof payload?.afterText === "string" ? payload.afterText : "";
     const typedCharacter = payload?.batch ? "" : afterText.slice(-1);
     if (typedCharacter) {
-      if (this.shouldTriggerCompletion(typedCharacter, file)) {
+      if (this.shouldRequestCompletion(typedCharacter, file)) {
         this.scheduleAutoCompletion(file, typedCharacter);
       }
       if (this.getTriggerCharacters("signature").includes(typedCharacter)) {
@@ -702,6 +702,12 @@ class LspController {
       editVersion: file.editVersion,
       items,
       triggerColumn: file.column,
+      // A server that says its list is incomplete is telling the client to ask
+      // again once the prefix changes. Keeping the flag lets the widget keep
+      // filtering what it has while the next request is in flight, instead of
+      // showing a list that no longer matches what was typed.
+      incomplete: result.incomplete === true,
+      requestedPrefix: "",
     };
     this.completionWidget.show({
       items,
@@ -761,8 +767,17 @@ class LspController {
       return;
     }
     const line = file.lines[file.row - 1]?.getText?.() || "";
-    this.completionWidget.setPrefix(line.slice(session.triggerColumn, file.column));
+    const prefix = line.slice(session.triggerColumn, file.column);
+    this.completionWidget.setPrefix(prefix);
     this.completionWidget.position(this.editor.cD?.getBoundingClientRect?.());
+    // An incomplete list is only valid for the prefix that produced it. Once
+    // the prefix moves on, ask again; the widget keeps showing and filtering
+    // the current items until the new answer replaces them, so the list does
+    // not blink between requests.
+    if (session.incomplete && prefix !== session.requestedPrefix) {
+      session.requestedPrefix = prefix;
+      this.scheduleAutoCompletion(file);
+    }
   }
 
   async applyCompletion(item, session) {
@@ -824,6 +839,67 @@ class LspController {
       return false;
     if (character === "." && this.isInsideQuotedString(file)) return false;
     return this.getTriggerCharacters("completion").includes(character);
+  }
+
+  /**
+   * Decide whether a typed character should ask the server for suggestions.
+   *
+   * Relying on the server's trigger characters alone meant typing `con`,
+   * `cons`, `conso` produced nothing: most servers list only `.` and `(`, so a
+   * plain identifier never triggered a request and the list stayed empty until
+   * the user pressed Ctrl+Space. An identifier character now also triggers,
+   * because that is the case the list exists for.
+   *
+   * The request still runs through scheduleAutoCompletion, which debounces it,
+   * and the widget filters locally between requests, so this does not turn into
+   * one round trip per keystroke.
+   */
+  shouldRequestCompletion(character, file) {
+    if (!character) return false;
+    if (this.shouldTriggerCompletion(character, file)) return true;
+    if (!LspPositions.isWordCharacter(character)) return false;
+    // A word typed inside a comment or a string is prose, not code.
+    return !this.isInsideQuotedString(file) && !this.isInsideComment(file);
+  }
+
+  /**
+   * True when the caret sits inside a line comment or a block comment.
+   *
+   * This is a cheap lexical check, not a parser: it looks at the text before
+   * the caret on the current line and at the unterminated block comment state
+   * carried down from the lines above. It is deliberately conservative, since
+   * a false negative only means one extra request.
+   */
+  isInsideComment(file) {
+    if (!file?.lines) return false;
+    let inBlock = false;
+    for (let row = 1; row <= file.row; row += 1) {
+      const line = file.lines[row - 1]?.getText?.() || "";
+      const end = row === file.row ? Math.min(Math.max(file.column, 0), line.length) : line.length;
+      let index = 0;
+      while (index < end) {
+        if (inBlock) {
+          const close = line.indexOf("*/", index);
+          // No close on this line: the comment carries on into the next one.
+          if (close < 0 || close >= end) {
+            if (row === file.row) return true;
+            break;
+          }
+          inBlock = false;
+          index = close + 2;
+          continue;
+        }
+        const open = line.indexOf("/*", index);
+        const lineComment = line.indexOf("//", index);
+        if (lineComment >= 0 && (open < 0 || lineComment < open)) {
+          return row === file.row && lineComment < end;
+        }
+        if (open < 0 || open >= end) break;
+        inBlock = true;
+        index = open + 2;
+      }
+    }
+    return inBlock;
   }
 
   isInsideQuotedString(file) {
