@@ -1,11 +1,22 @@
 class ProblemsPanel {
+  /**
+   * Count diagnostics per LSP severity.
+   *
+   * The protocol defines four severities: 1 Error, 2 Warning, 3 Information,
+   * 4 Hint. Hints used to fall into the `else` branch and were reported as
+   * information, so the panel claimed more information than the server had
+   * sent and the hint count could never be shown. Anything outside 1-4 is not
+   * a severity the protocol defines, so it is counted as a hint rather than
+   * silently inflating the information count.
+   */
   static countDiagnostics(documents = []) {
-    const counts = { errors: 0, warnings: 0, infos: 0 };
+    const counts = { errors: 0, warnings: 0, infos: 0, hints: 0 };
     for (const document of documents) {
       for (const diagnostic of document?.diagnostics || []) {
         if (diagnostic?.severity === 1) counts.errors += 1;
         else if (diagnostic?.severity === 2) counts.warnings += 1;
-        else counts.infos += 1;
+        else if (diagnostic?.severity === 3) counts.infos += 1;
+        else counts.hints += 1;
       }
     }
     return counts;
@@ -127,6 +138,7 @@ class ProblemsPanel {
       { severity: "error", count: counts.errors, noun: "error" },
       { severity: "warning", count: counts.warnings, noun: "warning" },
       { severity: "info", count: counts.infos, noun: "info" },
+      { severity: "hint", count: counts.hints || 0, noun: "hint" },
     ];
     this.summary.replaceChildren();
     segments.forEach(({ severity, count, noun }, index) => {

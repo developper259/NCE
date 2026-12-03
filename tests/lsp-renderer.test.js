@@ -722,6 +722,7 @@ test("problem counts are shared by the Problems panel and the bottom bar", () =>
       { severity: 1, message: "Error two" },
       { severity: 2, message: "Warning one" },
       { severity: 3, message: "Info one" },
+      { severity: 4, message: "Hint one" },
     ],
   }, {
     path: "/workspace/b.ts",
@@ -731,6 +732,7 @@ test("problem counts are shared by the Problems panel and the bottom bar", () =>
     errors: 2,
     warnings: 2,
     infos: 1,
+    hints: 1,
   });
 
   const controller = Object.create(LspController.prototype);
@@ -748,7 +750,22 @@ test("problem counts are shared by the Problems panel and the bottom bar", () =>
   };
   controller.refreshProblems();
   assert.equal(updates.length, 1);
-  assert.deepEqual(plain(updates[0]), { errors: 2, warnings: 2, infos: 1 });
+  assert.deepEqual(plain(updates[0]), { errors: 2, warnings: 2, infos: 1, hints: 1 });
+});
+
+// A hint is severity 4, not information. Counting it as information made the
+// panel overstate the information count and hid the hint count entirely.
+test("hints are counted apart from information", () => {
+  const ProblemsPanel = loadGlobal("src/js/lsp/ProblemsPanel.js", "ProblemsPanel");
+  const counts = ProblemsPanel.countDiagnostics([{
+    path: "/workspace/a.ts",
+    diagnostics: [
+      { severity: 3, message: "Info" },
+      { severity: 4, message: "Hint one" },
+      { severity: 4, message: "Hint two" },
+    ],
+  }]);
+  assert.deepEqual(plain(counts), { errors: 0, warnings: 0, infos: 1, hints: 2 });
 });
 
 // ---- Document synchronization races -------------------------------------------

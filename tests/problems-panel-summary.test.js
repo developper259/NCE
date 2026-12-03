@@ -59,6 +59,7 @@ test("the Problems summary reads as three severity segments, not one bold string
       ["error", "2 errors"],
       ["warning", "1 warning"],
       ["info", "1 info"],
+      ["hint", "0 hints"],
     ],
   );
 
@@ -72,7 +73,36 @@ test("the Problems summary reads as three severity segments, not one bold string
   const separators = panel.summary.children.filter(
     (child) => child.className === "problems-panel-summary-separator",
   );
-  assert.deepEqual(separators.map((node) => node.textContent), [", ", ", "]);
+  assert.deepEqual(separators.map((node) => node.textContent), [", ", ", ", ", "]);
+});
+
+// A hint is severity 4. It used to be counted as information, so a server that
+// sent hints reported more information than it had and never reported a hint.
+test("hints get their own segment instead of inflating the information count", () => {
+  const { panel } = createPanel();
+  panel.render([{
+    path: "/ws/a.ts",
+    uri: "file:///ws/a.ts",
+    diagnostics: [
+      { severity: 3, message: "Info", range: { start: { line: 0, character: 0 } } },
+      { severity: 4, message: "Hint one", range: { start: { line: 1, character: 0 } } },
+      { severity: 4, message: "Hint two", range: { start: { line: 2, character: 0 } } },
+    ],
+  }]);
+
+  const items = panel.summary.children.filter(
+    (child) => child.className === "problems-panel-summary-item",
+  );
+  assert.deepEqual(
+    items.map((item) => [item.dataset.severity, item.textContent]),
+    [
+      ["error", "0 errors"],
+      ["warning", "0 warnings"],
+      ["info", "1 info"],
+      ["hint", "2 hints"],
+    ],
+  );
+  assert.equal(items[3].dataset.count, "2");
 });
 
 test("a zero count is not coloured, so an empty severity stays quiet", () => {
@@ -93,4 +123,5 @@ test("a zero count is not coloured, so an empty severity stays quiet", () => {
   // No data-count means the CSS severity rule cannot match: zero is not a state.
   assert.equal(items[1].dataset.count, undefined);
   assert.equal(items[2].dataset.count, undefined);
+  assert.equal(items[3].dataset.count, undefined);
 });

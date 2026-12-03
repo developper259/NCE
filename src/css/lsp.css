@@ -231,6 +231,12 @@
   color: var(--state-warning);
 }
 
+/* A hint is quieter than information: the same tertiary tone its underline
+   uses, so the header and the editor agree on what a hint looks like. */
+.problems-panel-summary-item[data-severity="hint"][data-count] {
+  color: var(--text-tertiary);
+}
+
 .problems-panel-summary-separator {
   color: var(--text-tertiary);
 }
