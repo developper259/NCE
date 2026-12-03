@@ -424,6 +424,30 @@ function handleNotification(message) {
     documents.set(uri, { uri, text, version });
     lastDocumentUri = uri;
     publishDiagnostics(uri, version);
+    if (mode === "server-request") {
+      // These need a document, so they are sent once one is open.
+      send({
+        jsonrpc: "2.0",
+        id: "server-prompt",
+        method: "window/showMessageRequest",
+        params: {
+          type: 2,
+          message: "A dependency is missing.",
+          actions: [{ title: "Install" }, { title: "Ignore" }],
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        id: "server-reveal",
+        method: "window/showDocument",
+        params: {
+          uri,
+          external: false,
+          takeFocus: true,
+          selection: range(0),
+        },
+      });
+    }
     if (mode === "apply-edit") {
       send({
         jsonrpc: "2.0",

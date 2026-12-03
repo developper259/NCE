@@ -29,6 +29,7 @@ import type {
   LspDocumentHighlight,
   LspDocumentInfo,
   LspInlayHint,
+  LspRange,
   LspErrorCode,
   LspFailure,
   LspResult,
@@ -1362,6 +1363,8 @@ export class LspManager {
       platform: this.options.platform,
       requestTimeoutMs: this.options.requestTimeoutMs,
       applyWorkspaceEdit: (edit) => this.applyServerWorkspaceEdit(edit, definition.id),
+      showDocument: (request) => this.forwardShowDocument(request),
+      showMessageRequest: (request) => this.forwardShowMessageRequest(request),
     });
     this.sessions.set(key, session);
     this.sessionSources.set(key, resolution);
@@ -1771,6 +1774,60 @@ export class LspManager {
       }
       return { ...location, path: resolved, authorized };
     }));
+  }
+
+  /**
+   * Relay a server's request to reveal a document to the renderer.
+   *
+   * The URI is resolved and authorized here, like every other path a server
+   * sends: a server must not be able to make the editor open a file outside the
+   * workspace just because it asked politely. Without a renderer the answer is
+   * an honest refusal, so the server stops waiting.
+   */
+  private async forwardShowDocument(request: {
+    uri: string;
+    external: boolean;
+    takeFocus: boolean;
+    selection?: LspRange;
+  }): Promise<{ success: boolean }> {
+    const target = uriToPath(request.uri);
+    if (!target) return { success: false };
+    let authorized = false;
+    try {
+      const resolved = await this.authorizeFile(target, { allowMissing: true });
+      // authorizeFile throws when the path is outside the workspace; reaching
+      // here means it is inside.
+      authorized = Boolean(resolved?.path);
+    } catch {
+      return { success: false };
+    }
+    if (!authorized || !this.options.send) return { success: false };
+    this.options.send("Lsp:showDocument", {
+      path: target,
+      takeFocus: request.takeFocus,
+      ...(request.selection ? { selection: request.selection } : {}),
+    });
+    return { success: true };
+  }
+
+  /**
+   * Relay a server's question to the renderer.
+   *
+   * The renderer shows it as a notice and answers null: the editor has no modal
+   * action picker, and a server that gets null knows the user declined instead
+   * of waiting on a promise that never settles.
+   */
+  private async forwardShowMessageRequest(request: {
+    type: number;
+    message: string;
+    actions: Array<{ title: string }>;
+  }): Promise<{ title: string } | null> {
+    this.options.send?.("Lsp:message", {
+      serverId: "",
+      type: request.type,
+      message: request.message,
+    });
+    return null;
   }
 
   private async applyServerWorkspaceEdit(

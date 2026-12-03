@@ -80,6 +80,16 @@ class LspController {
       const level = payload.type === 1 ? "error" : payload.type === 2 ? "warning" : "info";
       this.notify(payload.message, level);
     }));
+    // A server asking to reveal a file goes through the same navigation the
+    // user's own "go to definition" uses, so the path is authorized and the
+    // caret lands where the server pointed.
+    subscribe(() => this.api.onShowDocument?.((payload) => {
+      if (typeof payload?.path !== "string") return;
+      const range = LspPositions.isValidRange(payload.selection)
+        ? payload.selection
+        : { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
+      void this.navigateTo({ path: payload.path, range });
+    }));
     if (typeof editor.tabManager?.onActiveTabChange === "function") {
       const unsubscribe = editor.tabManager.onActiveTabChange(() => {
         this.ensureActiveDocument();

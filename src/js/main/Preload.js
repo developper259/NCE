@@ -196,6 +196,11 @@ contextBridge.exposeInMainWorld("api", {
       ipcRenderer.on("Lsp:message", listener);
       return () => ipcRenderer.removeListener("Lsp:message", listener);
     },
+    onShowDocument: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("Lsp:showDocument", listener);
+      return () => ipcRenderer.removeListener("Lsp:showDocument", listener);
+    },
   },
   getRecentFolders: () => ipcRenderer.invoke("RecentFolders:getAll"),
   addRecentFolder: (folderPath) =>

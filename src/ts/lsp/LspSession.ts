@@ -5,7 +5,7 @@ import { JsonRpcConnection, JSON_RPC_METHOD_NOT_FOUND } from "./JsonRpcConnectio
 import type { LspExecutableResolution } from "./LspExecutableResolver";
 import type { LspServerDefinition } from "./LspServerRegistry";
 import { isRange, pathToUri } from "./LspText";
-import type { LspDiagnostic, LspDocumentChange } from "./LspTypes";
+import type { LspDiagnostic, LspDocumentChange, LspRange } from "./LspTypes";
 import type { LspOpenDocument } from "./LspDocumentStore";
 
 export type LspSessionState =
@@ -249,6 +249,26 @@ export interface LspSessionOptions {
   initializationOptions?: Record<string, unknown>;
   requestTimeoutMs?: number;
   applyWorkspaceEdit?: (edit: unknown) => Promise<{ applied: boolean; failureReason?: string }>;
+  /**
+   * Ask the editor to reveal a document. A server uses this to point at a
+   * generated file or at the definition behind a code action.
+   */
+  showDocument?: (request: {
+    uri: string;
+    external: boolean;
+    takeFocus: boolean;
+    selection?: LspRange;
+  }) => Promise<{ success: boolean }>;
+  /**
+   * Ask the user to choose one of the server's actions. Resolving with null is
+   * the honest answer when the editor cannot show the prompt: the server then
+   * knows the user declined rather than waiting forever.
+   */
+  showMessageRequest?: (request: {
+    type: number;
+    message: string;
+    actions: Array<{ title: string }>;
+  }) => Promise<{ title: string } | null>;
 }
 
 export class LspSession implements LspServerSessionLike {
@@ -723,7 +743,49 @@ export class LspSession implements LspServerSessionLike {
       method === "workspace/codeLens/refresh" ||
       method === "workspace/inlayHint/refresh"
     ) return null;
-    if (method === "window/showMessageRequest") return null;
+    if (method === "window/showMessageRequest") {
+      const payload = asObject(params) ?? {};
+      const message = typeof payload.message === "string" ? payload.message : "";
+      const actions = Array.isArray(payload.actions)
+        ? (payload.actions as unknown[])
+          .map((action) => asObject(action))
+          .filter((action): action is Record<string, any> => typeof action?.title === "string")
+          .map((action) => ({ title: action.title as string }))
+        : [];
+      if (!message) return null;
+      // Answering null is a real answer: the server learns the user declined.
+      // Returning without responding left it waiting on a promise that never
+      // settled, which is how a server ends up looking hung.
+      if (!this.options.showMessageRequest) {
+        this.log(Number(payload?.type) === 1 ? "error" : "info", message);
+        return null;
+      }
+      try {
+        return await this.options.showMessageRequest({
+          type: Number(payload?.type) || 3,
+          message: message.slice(0, 4_096),
+          actions,
+        });
+      } catch {
+        return null;
+      }
+    }
+    if (method === "window/showDocument") {
+      const payload = asObject(params);
+      if (typeof payload?.uri !== "string") return { success: false };
+      if (!this.options.showDocument) return { success: false };
+      const selection = isRange(payload?.selection) ? payload.selection : undefined;
+      try {
+        return await this.options.showDocument({
+          uri: payload.uri,
+          external: payload.external === true,
+          takeFocus: payload.takeFocus !== false,
+          ...(selection ? { selection } : {}),
+        });
+      } catch {
+        return { success: false };
+      }
+    }
     const error: any = new Error(`Unsupported language server request: ${method}`);
     error.code = JSON_RPC_METHOD_NOT_FOUND;
     throw error;

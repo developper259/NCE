@@ -26,7 +26,7 @@ async function waitFor(read, timeoutMs = 15_000) {
 }
 
 function createManager(workspace, options = {}) {
-  const events = { diagnostics: [], statuses: [], resets: 0, applyEditRequests: [], progress: [], messages: [] };
+  const events = { diagnostics: [], statuses: [], resets: 0, applyEditRequests: [], progress: [], messages: [], showDocuments: [] };
   const servers = {
     "typescript-language-server": {
       enabled: options.typescript !== false,
@@ -54,6 +54,7 @@ function createManager(workspace, options = {}) {
       else if (channel === "Lsp:applyEditRequest") events.applyEditRequests.push(payload);
       else if (channel === "Lsp:progress") events.progress.push(payload);
       else if (channel === "Lsp:message") events.messages.push(payload);
+      else if (channel === "Lsp:showDocument") events.showDocuments.push(payload);
     },
     requestTimeoutMs: options.requestTimeoutMs || 4_000,
     maxDocumentBytes: options.maxDocumentBytes,
@@ -718,7 +719,7 @@ test("changing one server's settings keeps unrelated sessions alive", { timeout:
 test("LSP manager answers server-initiated requests and validates payloads", { timeout: 30_000 }, async () => {
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
-  const { manager } = createManager(workspace, {
+  const { manager, events } = createManager(workspace, {
     eslint: false,
     typescriptMode: "server-request",
     maxDocumentBytes: 32,
@@ -736,6 +737,15 @@ test("LSP manager answers server-initiated requests and validates payloads", { t
         /-32601/.test(result.hover.contents) ? result : null;
     });
     assert.equal(hover.success, true);
+
+    // The server's question is answered rather than left hanging, and the file
+    // it asked to reveal is relayed to the renderer with an authorized path.
+    await waitFor(() => (events.showDocuments.length ? true : null));
+    assert.equal(events.showDocuments.length, 1);
+    assert.equal(events.showDocuments[0].path, documentPath);
+    assert.equal(events.showDocuments[0].takeFocus, true);
+    assert.equal(events.showDocuments[0].selection.start.line, 0);
+    assert.equal(events.messages.some((entry) => /dependency is missing/i.test(entry.message)), true);
 
     const tooLarge = await manager.openDocument({
       path: path.join(workspace, "other.ts"),
