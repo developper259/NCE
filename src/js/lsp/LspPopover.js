@@ -136,6 +136,7 @@ class LspPopover {
     align = "left",
     gap = 6,
     margin = 8,
+    avoid = [],
   } = {}) {
     const bounds = LspPopover.getViewportBounds(editor, 0);
     if (!bounds) return false;
@@ -151,34 +152,74 @@ class LspPopover {
       ? "max-content"
       : `${Math.round(Math.min(width, widthLimit))}px`;
 
-    let popup = element.getBoundingClientRect();
-    let position = LspPopover.calculatePosition({
-      root: bounds.root,
-      viewport: bounds,
-      anchor,
-      width: popup.width,
-      height: popup.height,
-      maxWidth: widthLimit,
-      maxHeight,
-      placement,
-      align,
-      gap,
-      margin,
-    });
-    if (!position) return false;
+    const avoidRects = (Array.isArray(avoid) ? avoid : [avoid])
+      .filter((target) => target && target.hidden !== true)
+      .map((target) => target.getBoundingClientRect?.() || target)
+      .filter((rect) => rect && rect.width > 0 && rect.height > 0);
+    const oppositeSide = placement === "above" ? "below" : "above";
+    const oppositeAlign = align === "right" ? "left" : "right";
+    const candidates = avoidRects.length
+      ? [
+        [placement, align],
+        [oppositeSide, align],
+        [placement, oppositeAlign],
+        [oppositeSide, oppositeAlign],
+      ]
+      : [[placement, align]];
+    const choosePosition = (popup) => {
+      let best = null;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (const [candidateSide, candidateAlign] of candidates) {
+        const candidate = LspPopover.calculatePosition({
+          root: bounds.root,
+          viewport: bounds,
+          anchor,
+          width: popup.width,
+          height: popup.height,
+          maxWidth: widthLimit,
+          maxHeight,
+          placement: candidateSide,
+          align: candidateAlign,
+          gap,
+          margin,
+        });
+        if (!candidate) continue;
+        const left = bounds.root.left + candidate.left;
+        const top = bounds.root.top + candidate.top;
+        const right = left + popup.width;
+        const bottom = top + Math.min(popup.height, candidate.maxHeight);
+        const overlap = avoidRects.reduce((area, rect) => {
+          const widthOverlap = Math.max(0, Math.min(right, rect.right) - Math.max(left, rect.left));
+          const heightOverlap = Math.max(0, Math.min(bottom, rect.bottom) - Math.max(top, rect.top));
+          return area + widthOverlap * heightOverlap;
+        }, 0);
+        const area = Math.max(1, popup.width * Math.min(popup.height, candidate.maxHeight));
+        const deviation = (candidate.placement === placement ? 0 : 0.02) +
+          (candidateAlign === align ? 0 : 0.02);
+        const score = overlap / area + deviation;
+        if (score < bestScore) {
+          best = { position: candidate, placement: candidate.placement, align: candidateAlign };
+          bestScore = score;
+        }
+      }
+      return best;
+    };
 
-    element.style.maxHeight = `${Math.max(1, Math.floor(position.maxHeight))}px`;
+    let popup = element.getBoundingClientRect();
+    let selected = choosePosition(popup);
+    if (!selected) return false;
+    element.style.maxHeight = `${Math.max(1, Math.floor(selected.position.maxHeight))}px`;
     popup = element.getBoundingClientRect();
-    position = LspPopover.calculatePosition({
+    const position = LspPopover.calculatePosition({
       root: bounds.root,
       viewport: bounds,
       anchor,
       width: popup.width,
       height: popup.height,
       maxWidth: widthLimit,
-      maxHeight: position.maxHeight,
-      placement: position.placement,
-      align,
+      maxHeight: selected.position.maxHeight,
+      placement: selected.placement,
+      align: selected.align,
       gap,
       margin,
     });

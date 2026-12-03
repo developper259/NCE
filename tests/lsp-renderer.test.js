@@ -87,6 +87,43 @@ test("shared LSP popup sizing caps content and repositions after measuring", () 
   assert.equal(style.top, "108px");
 });
 
+test("LSP help popups choose a free placement before overlapping another widget", () => {
+  const LspPopover = loadGlobal("src/js/lsp/LspPopover.js", "LspPopover");
+  const editor = {
+    mainSection: {
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 800 }),
+    },
+    editorOBJ: {
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 800 }),
+    },
+  };
+  const style = {};
+  const element = {
+    style,
+    getBoundingClientRect() {
+      return {
+        left: Number.parseFloat(style.left) || 0,
+        top: Number.parseFloat(style.top) || 0,
+        right: (Number.parseFloat(style.left) || 0) + 200,
+        bottom: (Number.parseFloat(style.top) || 0) + 80,
+        width: 200,
+        height: 80,
+      };
+    },
+  };
+  const completion = {
+    hidden: false,
+    getBoundingClientRect: () => ({ left: 350, top: 420, right: 650, bottom: 520, width: 300, height: 100 }),
+  };
+  assert.equal(LspPopover.positionElement(element, editor, {
+    left: 400,
+    right: 420,
+    top: 400,
+    bottom: 420,
+  }, { avoid: [completion] }), true);
+  assert.equal(style.top, "314px", "the hover/help popup flips above the completion list");
+});
+
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
 }
@@ -1275,8 +1312,14 @@ test("a signature answer for a caret that has moved is dropped", async () => {
     signatureHelp: () => new Promise((resolve) => { release = resolve; }),
   });
   controller.signatureToken = 0;
+  const record = {
+    fileId: file.id,
+    filePath: file.path,
+    path: file.path,
+    generation: file.contentGeneration,
+  };
   controller.signaturePopover = { isVisible: false, setContent() {}, showAt() {}, hide() {} };
-  controller.documents.set(file.id, { path: file.path, generation: 1 });
+  controller.documents.set(file.id, record);
 
   const pending = controller.signatureHelp();
   await Promise.resolve();
@@ -1285,6 +1328,84 @@ test("a signature answer for a caret that has moved is dropped", async () => {
   release({ success: true, help: { signatures: [{ label: "f(a, b)" }] } });
 
   assert.equal(await pending, null);
+});
+
+test("a signature answer for an earlier document version is dropped", async () => {
+  const file = syncFile({ row: 1, column: 8 });
+  let release = null;
+  const controller = syncFixture(file, {
+    signatureHelp: () => new Promise((resolve) => { release = resolve; }),
+  });
+  controller.signatureToken = 0;
+  controller.signaturePopover = { isVisible: false, setContent() {}, showAt() {}, hide() {} };
+  const record = {
+    fileId: file.id,
+    filePath: file.path,
+    path: file.path,
+    generation: file.contentGeneration,
+  };
+  controller.documents.set(file.id, record);
+
+  const pending = controller.signatureHelp();
+  await Promise.resolve();
+  await Promise.resolve();
+  file.editVersion += 1;
+  release({ success: true, help: { signatures: [{ label: "f(a, b)" }] } });
+
+  assert.equal(await pending, null);
+});
+
+test("completion and help widgets dismiss independently", () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const controller = Object.create(LspController.prototype);
+  const dismissed = [];
+  controller.editor = { quickPanel: { isOpen: () => false } };
+  controller.signatureToken = 0;
+  controller.signatureTimer = null;
+  controller.signatureContext = {};
+  controller.signaturePopover = { isVisible: true, hide() { this.isVisible = false; dismissed.push("signature"); } };
+  controller.hoverPopover = { isVisible: true };
+  controller.hideHover = () => { controller.hoverPopover.isVisible = false; dismissed.push("hover"); };
+  controller.completionWidget = {
+    isVisible: true,
+    handleKeyDown() {
+      this.isVisible = false;
+      dismissed.push("completion");
+      return true;
+    },
+  };
+  const event = () => ({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+
+  controller.handleKeyDown(event());
+  assert.deepEqual(dismissed, ["completion"]);
+  assert.equal(controller.signaturePopover.isVisible, true);
+  assert.equal(controller.hoverPopover.isVisible, true);
+
+  controller.completionWidget.handleKeyDown = () => false;
+  controller.handleKeyDown(event());
+  assert.deepEqual(dismissed, ["completion", "signature"]);
+  assert.equal(controller.hoverPopover.isVisible, true);
+
+  controller.handleKeyDown(event());
+  assert.deepEqual(dismissed, ["completion", "signature", "hover"]);
+});
+
+test("editor scrolling closes pointer hover while keeping caret-anchored help", () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const controller = Object.create(LspController.prototype);
+  let repositioned = 0;
+  let hoverClosed = 0;
+  controller.hideHover = () => { hoverClosed += 1; };
+  controller.schedulePopupReposition = () => { repositioned += 1; };
+  controller.completionWidget = { isVisible: true };
+  controller.signaturePopover = { isVisible: true };
+
+  controller.handleEditorScroll();
+
+  assert.equal(hoverClosed, 1);
+  assert.equal(repositioned, 1);
+  assert.equal(controller.completionWidget.isVisible, true);
+  assert.equal(controller.signaturePopover.isVisible, true);
 });
 
 // Typing an identifier is the case the suggestion list exists for. Relying on

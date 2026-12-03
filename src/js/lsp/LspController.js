@@ -36,6 +36,7 @@ class LspController {
     this.hoverFile = null;
     this.hoverSource = null;
     this.signatureToken = 0;
+    this.signatureContext = null;
     this.requestToken = 0;
     this.selectionVersion = 0;
     this.navigationToken = 0;
@@ -61,7 +62,7 @@ class LspController {
     this.hoverPopoverLeaveHandler = (event) => this.handleHoverPopoverLeave(event);
     this.popupRepositionFrame = null;
     this.popupResizeObserver = null;
-    this.wheelHandler = () => this.hideTransientUi();
+    this.wheelHandler = () => this.handleEditorScroll();
     this.keyDownHandler = (event) => this.handleKeyDown(event);
 
     this.registerProblemsPanel();
@@ -141,7 +142,10 @@ class LspController {
     if (event.key === "Escape" && (this.hoverPopover.isVisible || this.signaturePopover.isVisible)) {
       event.preventDefault();
       event.stopPropagation();
-      this.hideTransientUi();
+      // The signature popup is painted above the hover popup at equal z-index,
+      // so Escape closes the topmost help widget and leaves its sibling alone.
+      if (this.signaturePopover.isVisible) this.hideSignatureHelp();
+      else this.hideHover();
     }
   }
 
@@ -231,10 +235,12 @@ class LspController {
     if (payload?.file) {
       if (this.hoverFile === payload.file || this.hoverPointer?.file === payload.file)
         this.hideHover();
+      if (this.signatureContext?.file === payload.file) this.hideSignatureHelp();
+      if (this.completionSession?.file === payload.file) this.invalidateCompletion();
       void this.closeFileDocument(payload.file);
       return;
     }
-    this.hideHover();
+    this.hideTransientUi();
     this.clearDocumentHighlight();
     for (const record of [...this.documents.values()]) {
       void this.api?.closeDocument?.({ path: record.path });
@@ -252,32 +258,33 @@ class LspController {
     // A reply requested for the previous document version must not reopen the
     // list after this edit. The current visible list can still filter locally.
     this.requestToken += 1;
+    this.signatureToken = (this.signatureToken || 0) + 1;
     if (this.completionWidget.isVisible) this.updateCompletionPrefix(file);
     // Text edits invalidate the old symbol context immediately, including
     // deletions and batched edits whose inserted text is empty.
     this.scheduleDocumentHighlight(file);
     const record = this.documents.get(file.id);
     if (!record) {
+      if (this.signaturePopover?.isVisible || this.signatureContext?.file === file)
+        this.hideSignatureHelp();
       void this.ensureDocument(file);
       return;
     }
     this.queueChange(file, record, payload);
     const afterText = typeof payload?.afterText === "string" ? payload.afterText : "";
     const typedCharacter = payload?.batch ? "" : afterText.slice(-1);
+    const signatureTrigger = typedCharacter &&
+      this.getTriggerCharacters("signature").includes(typedCharacter);
     if (typedCharacter) {
       if (this.shouldRequestCompletion(typedCharacter, file)) {
         this.scheduleAutoCompletion(file, typedCharacter);
       }
-      // While the signature popup is open every typed character can move the
-      // active parameter (a comma, the first letter of an argument), so it is
-      // refreshed on input, not only on the server's trigger characters.
-      if (this.signaturePopover.isVisible ||
-          this.getTriggerCharacters("signature").includes(typedCharacter)) {
-        this.scheduleSignatureHelp(file);
-      }
       // The text changed, so the hints for the old version no longer apply.
       this.scheduleInlayHints(file);
     }
+    if (this.signaturePopover.isVisible || this.signatureContext?.file === file ||
+        this.signatureTimer != null || signatureTrigger)
+      this.scheduleSignatureHelp(file);
     this.hideHover();
   }
 
@@ -496,10 +503,8 @@ class LspController {
     this.progressByServer.clear();
     this.diagnosticsByPath.clear();
     this.diagnosticsDocuments = [];
-    this.completionWidget.hide();
+    this.hideTransientUi();
     this.clearDocumentHighlight();
-    this.hideHover();
-    this.signaturePopover.hide();
     this.refreshProblems();
     this.refreshDiagnosticsOverlay();
     for (const file of this.editor.tabManager?.files || []) void this.ensureDocument(file);
@@ -844,6 +849,11 @@ class LspController {
     }
     if (file) this.scheduleDocumentHighlight(file);
     else this.clearDocumentHighlight();
+    if ((this.signaturePopover?.isVisible || this.signatureContext?.file === file ||
+        this.signatureTimer != null) && file) {
+      this.signatureToken = (this.signatureToken || 0) + 1;
+      this.scheduleSignatureHelp(file);
+    }
   }
 
   handleSelectionChange() {
@@ -851,6 +861,12 @@ class LspController {
     if (this.completionSession || this.completionWidget?.isVisible)
       this.invalidateCompletion();
     else this.requestToken += 1;
+    const file = this.editor.tabManager?.activeFile;
+    if ((this.signaturePopover?.isVisible || this.signatureContext?.file === file ||
+        this.signatureTimer != null) && file) {
+      this.signatureToken = (this.signatureToken || 0) + 1;
+      this.scheduleSignatureHelp(file);
+    }
   }
 
   invalidateCompletion() {
@@ -859,6 +875,8 @@ class LspController {
     this.requestToken += 1;
     this.completionSession = null;
     this.completionWidget?.hide?.();
+    if (this.signaturePopover?.isVisible || this.hoverPopover?.isVisible)
+      this.schedulePopupReposition();
   }
 
   /** Draw the occurrence rectangles, reusing the diagnostic overlay geometry. */
@@ -1186,8 +1204,12 @@ class LspController {
           this.completionSession = null;
           this.requestToken += 1;
         }
+        if (this.signaturePopover?.isVisible || this.hoverPopover?.isVisible)
+          this.schedulePopupReposition();
       },
     });
+    if (this.signaturePopover?.isVisible || this.hoverPopover?.isVisible)
+      this.schedulePopupReposition();
     if (result.incomplete === true && currentPrefix !== requestedPrefix) {
       this.completionSession.requestedPrefix = requestedPrefix;
       this.scheduleAutoCompletion(file);
@@ -1228,6 +1250,8 @@ class LspController {
     if (this.completionSession === session && this.completionWidget.isVisible) {
       this.completionWidget.render();
       this.completionWidget.position();
+      if (this.signaturePopover?.isVisible || this.hoverPopover?.isVisible)
+        this.schedulePopupReposition();
     }
   }
 
@@ -1247,6 +1271,8 @@ class LspController {
     session.editVersion = file.editVersion;
     this.completionWidget.setPrefix(prefix);
     this.completionWidget.position(this.editor.cD?.getBoundingClientRect?.());
+    if (this.signaturePopover?.isVisible || this.hoverPopover?.isVisible)
+      this.schedulePopupReposition();
     // An incomplete list is only valid for the prefix that produced it. Once
     // the prefix moves on, ask again; the widget keeps showing and filtering
     // the current items until the new answer replaces them, so the list does
@@ -1533,9 +1559,16 @@ class LspController {
 
   scheduleSignatureHelp(file) {
     clearTimeout(this.signatureTimer);
+    const context = {
+      file,
+      row: file?.row,
+      column: file?.column,
+      editVersion: file?.editVersion,
+    };
     this.signatureTimer = setTimeout(() => {
       this.signatureTimer = null;
-      if (this.editor.tabManager?.activeFile !== file) return;
+      if (this.editor.tabManager?.activeFile !== file || file.row !== context.row ||
+          file.column !== context.column || file.editVersion !== context.editVersion) return;
       // A visible popup is refreshed, not skipped. Returning here meant the
       // signature froze on the first `(` and never followed the arguments, so
       // the active parameter stayed on the first one for the whole call.
@@ -1758,7 +1791,13 @@ class LspController {
     content.className = "lsp-hover-content";
     content.textContent = String(hover.contents || "");
     this.hoverPopover.setContent(content);
-    if (anchorRect) this.hoverPopover.showAt(anchorRect.right, anchorRect.bottom, { align: "left" });
+    if (anchorRect) {
+      this.hoverPopover.showAt(anchorRect.right, anchorRect.bottom, {
+        align: "left",
+        avoid: [this.signaturePopover?.element, this.completionWidget?.element],
+      });
+      this.schedulePopupReposition();
+    }
     void this.upgradeHoverMarkdown(content, hover.contents, token);
   }
 
@@ -1796,39 +1835,73 @@ class LspController {
 
   hideTransientUi() {
     this.hideHover();
-    this.signatureToken += 1;
-    this.signaturePopover.hide();
-    if (this.completionWidget.isVisible) this.completionWidget.hide();
+    this.hideSignatureHelp();
+    this.invalidateCompletion();
+  }
+
+  hideSignatureHelp() {
+    clearTimeout(this.signatureTimer);
+    this.signatureTimer = null;
+    this.signatureToken = (this.signatureToken || 0) + 1;
+    this.signatureContext = null;
+    this.signaturePopover?.hide?.();
+  }
+
+  handleEditorScroll() {
+    // Pointer hover refers to the symbol under the stationary pointer. Scrolling
+    // changes that symbol; caret-anchored widgets can keep their context and
+    // follow the caret after the editor has updated its layout.
+    this.hideHover();
+    this.schedulePopupReposition();
   }
 
   async signatureHelp() {
     const context = this.getActiveContext();
-    if (!context) return null;
+    if (!context) {
+      this.hideSignatureHelp();
+      return null;
+    }
     const { file, record } = context;
     const position = this.getPosition(file);
-    const token = ++this.signatureToken;
-    const result = await this.api.signatureHelp({
-      path: record.path,
-      position,
-    });
+    const editVersion = file.editVersion;
+    const token = this.signatureToken = (this.signatureToken || 0) + 1;
+    this.signatureContext = { file, record, editVersion, position, token };
+    let result = null;
+    try {
+      result = await this.api.signatureHelp({ path: record.path, position });
+    } catch (error) {
+      if (token === this.signatureToken) {
+        console.warn("[LSP] Signature help failed", error);
+        this.hideSignatureHelp();
+      }
+      return null;
+    }
     // A signature that arrives after the caret moved to another call, or after
     // the user switched file, describes a context that no longer exists.
-    if (token !== this.signatureToken || this.editor.tabManager?.activeFile !== file) return null;
+    if (token !== this.signatureToken || this.editor.tabManager?.activeFile !== file ||
+        !this.isRecordCurrent(file, record) || file.editVersion !== editVersion) return null;
     if (this.getPosition(file).line !== position.line ||
         this.getPosition(file).character !== position.character) return null;
     if (!result?.success) {
       this.reportFailure(result, "Signature help failed.");
+      this.hideSignatureHelp();
       return null;
     }
     if (!result.help?.signatures?.length) {
       // The caret left the call: the popup must not linger over unrelated code.
-      this.signaturePopover.hide();
+      this.hideSignatureHelp();
       return null;
     }
     const content = this.renderSignatureContent(result.help);
     const anchor = this.editor.cD?.getBoundingClientRect?.();
     this.signaturePopover.setContent(content);
-    if (anchor) this.signaturePopover.showAt(anchor.right, anchor.bottom, { placement: "above" });
+    if (anchor) {
+      this.signaturePopover.showAt(anchor.right, anchor.bottom, {
+        placement: "above",
+        avoid: [this.hoverPopover?.element, this.completionWidget?.element],
+      });
+      this.schedulePopupReposition();
+    }
     return result.help;
   }
 
