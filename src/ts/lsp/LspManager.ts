@@ -663,13 +663,25 @@ export class LspManager {
     }
   }
 
+  /**
+   * Run a code action's command, and return any edit it produced.
+   *
+   * An action may carry an edit, a command, or both. Returning early on the
+   * edit dropped the command entirely, so an action that edits a file and then
+   * asks the server to finish the job (the usual shape for an organise-imports
+   * or a refactor that needs a follow-up) silently did only half of it. The
+   * protocol's order is: apply the edit, then execute the command.
+   */
   async executeCodeAction(payload: unknown): Promise<LspResult<{ edit: LspWorkspaceEdit | null }>> {
     try {
       const token = this.actionToken(asObject(payload)?.id);
       const action = token.action;
-      if (action.edit) return { success: true, edit: action.edit };
-      if (!action.command)
+      // The edit is returned to the renderer, which applies it before calling
+      // back for the command. Nothing to execute means nothing to do here.
+      if (!action.command) {
+        if (action.edit) return { success: true, edit: null };
         throw new LspManagerError("LSP_INVALID_ARGUMENT", "This action has no edit or command.");
+      }
       const route = this.routeByKey(token.routeKey);
       if (!route)
         throw new LspManagerError("LSP_SERVER_UNAVAILABLE", "The language server for this action is no longer running.");

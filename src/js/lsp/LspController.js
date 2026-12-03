@@ -1253,26 +1253,37 @@ class LspController {
     return actions;
   }
 
+  /**
+   * Apply a code action, in the order the protocol specifies.
+   *
+   * An action can carry an edit, a command, or both. The edit is applied
+   * first and the command runs after it, because a command that expects the
+   * document to already hold the edit (organise imports, a refactor with a
+   * follow-up step) would otherwise act on the old text. Returning after the
+   * edit dropped the command entirely.
+   */
   async applyCodeAction(action) {
     let resolved = action;
-    if (!resolved.edit && resolved.command) {
+    // Resolve when the action carries data but no effect yet. A command alone
+    // is not a reason to skip resolution: the server may still be holding the
+    // edit behind codeAction/resolve.
+    if (!resolved.edit && (resolved.command || resolved.data !== undefined)) {
       const result = await this.api.resolveCodeAction({ id: resolved.id });
       if (result?.success) resolved = result.action;
     }
-    if (resolved.edit) {
-      await this.applyWorkspaceEdit(resolved.edit);
+    if (resolved.edit) await this.applyWorkspaceEdit(resolved.edit);
+    if (!resolved.command) {
+      if (resolved.edit) return;
+      this.notify("This code action has no supported effect.", "warning");
       return;
     }
-    if (resolved.command) {
-      const executed = await this.api.executeCodeAction({ id: resolved.id });
-      if (!executed?.success) {
-        this.notify(executed?.error || "The code action failed.", "error");
-        return;
-      }
-      if (executed.edit) await this.applyWorkspaceEdit(executed.edit);
+    const executed = await this.api.executeCodeAction({ id: resolved.id });
+    if (!executed?.success) {
+      this.notify(executed?.error || "The code action failed.", "error");
       return;
     }
-    this.notify("This code action has no supported effect.", "warning");
+    // A command can produce a further edit; it lands after the first one.
+    if (executed.edit) await this.applyWorkspaceEdit(executed.edit);
   }
 
   async formatDocument() {

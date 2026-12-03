@@ -215,13 +215,25 @@ test("LSP manager runs several servers for one document and routes features", { 
       context: { diagnostics: [] },
     });
     assert.equal(actions.success, true);
-    assert.equal(actions.actions.length, 4);
+    assert.equal(actions.actions.length, 6);
     assert.equal(actions.actions.every((action) => typeof action.id === "string"), true);
-    const commandAction = actions.actions.find((action) => action.command);
+    const commandAction = actions.actions.find((action) => action.command && !action.edit);
     const executed = await manager.executeCodeAction({ id: commandAction.id });
     assert.equal(executed.success, true);
     assert.equal(executed.edit.files[0].path, documentPath);
     assert.match(executed.edit.files[0].edits[0].newText, /command-/);
+
+    // An action carrying both an edit and a command must keep both. Executing
+    // it used to return the edit and never run the command, so the action
+    // stopped halfway; the command's own edit is what proves it ran.
+    const bothAction = actions.actions.find(
+      (action) => action.edit && action.command,
+    );
+    assert.ok(bothAction, "the server returns an action with an edit and a command");
+    assert.equal(bothAction.edit.files[0].edits[0].newText, "edited\n");
+    const bothExecuted = await manager.executeCodeAction({ id: bothAction.id });
+    assert.equal(bothExecuted.success, true);
+    assert.match(bothExecuted.edit.files[0].edits[0].newText, /command-/);
 
     const formatting = await manager.format({ path: documentPath });
     assert.equal(formatting.success, true);

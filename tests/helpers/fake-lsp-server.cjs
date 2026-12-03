@@ -262,6 +262,22 @@ function handleRequest(message) {
           kind: "quickfix",
           command: { title: "Run", command: `${serverId}.command`, arguments: [] },
         },
+        // An action that both edits and asks the server to finish the job. The
+        // protocol applies the edit, then runs the command; returning after the
+        // edit used to drop the command and leave the action half done.
+        {
+          title: `${serverId} edit and command action`,
+          kind: "source.organizeImports",
+          edit: {
+            changes: {
+              [params.textDocument.uri]: [{
+                range: range(0),
+                newText: "edited\n",
+              }],
+            },
+          },
+          command: { title: "Finish", command: `${serverId}.command`, arguments: [] },
+        },
       ],
     });
     return;
