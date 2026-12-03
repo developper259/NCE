@@ -1210,9 +1210,15 @@ class LspController {
           const position = this.getPosition(file);
           return { start: position, end: position };
         })();
+    // The diagnostics sent with a code action request must cover the whole
+    // requested range, not just the caret's line. With a multi-line selection
+    // the server was told about the diagnostics of one line while being asked
+    // to act on several, so it could not offer the fixes for the rest of the
+    // selection. Both sides are LSP ranges, so this is a line overlap test.
     const lineDiagnostics = (this.diagnosticsByPath.get(record.path) || [])
       .filter((diagnostic) =>
-        diagnostic.range.start.line + 1 <= file.row && diagnostic.range.end.line + 1 >= file.row)
+        diagnostic.range.end.line >= range.start.line &&
+        diagnostic.range.start.line <= range.end.line)
       .map((diagnostic) => ({
         range: diagnostic.range,
         message: diagnostic.message,

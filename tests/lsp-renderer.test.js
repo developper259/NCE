@@ -768,6 +768,44 @@ test("hints are counted apart from information", () => {
   assert.deepEqual(plain(counts), { errors: 0, warnings: 0, infos: 1, hints: 2 });
 });
 
+// A code action request must describe the diagnostics of the range it asks
+// about. Filtering them to the caret's line meant a multi-line selection was
+// sent with the diagnostics of one line, so the server could not offer the
+// fixes for the rest of it.
+test("code actions send the diagnostics of the whole selected range", async () => {
+  const file = syncFile({ row: 2, column: 0 });
+  const controller = syncFixture(file, {
+    codeActions: async (payload) => {
+      controller.requested = payload;
+      return { success: true, actions: [] };
+    },
+  });
+  controller.documents.set(file.id, { path: file.path, generation: 1 });
+  // Rows are 1-based in the editor and lines 0-based in LSP, so rows 2 to 5
+  // select lines 1 to 4. The caret sits on row 3.
+  controller.getEditorSelection = () => ({
+    start: { row: 2, column: 0 },
+    end: { row: 5, column: 0 },
+  });
+  controller.diagnosticsByPath.set(file.path, [
+    { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } }, message: "outside above" },
+    { range: { start: { line: 1, character: 0 }, end: { line: 1, character: 5 } }, message: "first line" },
+    { range: { start: { line: 3, character: 0 }, end: { line: 3, character: 5 } }, message: "middle" },
+    { range: { start: { line: 4, character: 0 }, end: { line: 4, character: 5 } }, message: "last line" },
+    { range: { start: { line: 9, character: 0 }, end: { line: 9, character: 5 } }, message: "outside below" },
+  ]);
+  controller.editor.quickPanel = { open: () => {} };
+
+  await controller.codeActions();
+
+  const sent = controller.requested.context.diagnostics.map((entry) => entry.message);
+  assert.deepEqual(sent, ["first line", "middle", "last line"]);
+  assert.deepEqual(plain(controller.requested.range), {
+    start: { line: 1, character: 0 },
+    end: { line: 4, character: 0 },
+  });
+});
+
 // ---- Document synchronization races -------------------------------------------
 
 function syncFixture(file, api) {
