@@ -365,6 +365,41 @@ test("LSP manager rejects workspace edits outside the authorized workspace", { t
   }
 });
 
+test("a server that refuses one request is not a server that is gone", { timeout: 30_000 }, async () => {
+  const workspace = await createWorkspace();
+  const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
+  const { manager } = createManager(workspace, {
+    eslint: false,
+    typescriptMode: "refuse-hover",
+  });
+  try {
+    assert.equal((await manager.openDocument({
+      path: documentPath,
+      text: "const value = 1;\n",
+    })).success, true);
+    await waitFor(async () => {
+      const status = await manager.getStatus();
+      return status.success && status.sessions.some((session) => session.state === "ready");
+    });
+    const hover = await manager.hover({
+      path: documentPath,
+      position: { line: 0, character: 0 },
+    });
+    assert.equal(hover.success, false);
+    // The server ran and refused this request. That is not a broken pipe, and
+    // the caller has to be able to tell the two apart.
+    assert.equal(hover.code, "LSP_SERVER_ERROR");
+    assert.match(hover.error, /hover refused/);
+    // The session is still alive and still answers what it can.
+    const status = await manager.getStatus();
+    assert.equal(status.success, true);
+    assert.equal(status.sessions[0].state, "ready");
+  } finally {
+    await manager.dispose();
+    await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test("one crashing server keeps the other session and its diagnostics alive", { timeout: 30_000 }, async () => {
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));

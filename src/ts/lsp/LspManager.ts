@@ -142,9 +142,19 @@ const LSP_ERROR_CODES = new Set<LspErrorCode>([
   "LSP_DISABLED", "LSP_UNSUPPORTED_LANGUAGE", "LSP_SERVER_NOT_FOUND",
   "LSP_SERVER_START_FAILED", "LSP_INITIALIZE_FAILED", "LSP_SERVER_UNAVAILABLE",
   "LSP_TIMEOUT", "LSP_REQUEST_FAILED", "LSP_INVALID_ARGUMENT", "LSP_INVALID_PATH",
-  "LSP_DOCUMENT_NOT_OPEN", "LSP_NO_PROVIDER",
+  "LSP_DOCUMENT_NOT_OPEN", "LSP_NO_PROVIDER", "LSP_CANCELLED", "LSP_SERVER_ERROR",
+  "LSP_COMMUNICATION_ERROR", "LSP_STALE_DOCUMENT", "LSP_EDIT_APPLY_FAILED",
 ]);
 
+/**
+ * Map a thrown error to the one code that says what actually happened.
+ *
+ * These used to collapse into LSP_REQUEST_FAILED, which told the caller nothing
+ * it could act on: a cancelled request, a server that answered with an error and
+ * a broken pipe all looked the same, so the renderer could not tell "stop
+ * waiting" from "the server is gone, restart it" from "this server refused this
+ * one request".
+ */
 function toFailure(error: unknown): LspFailure {
   if (error instanceof LspManagerError) return failure(error.code, error.message);
   const message = error instanceof Error ? error.message : String(error);
@@ -153,8 +163,13 @@ function toFailure(error: unknown): LspFailure {
     return failure(code as LspErrorCode, message);
   const name = error instanceof Error ? error.name : "";
   if (name === "JsonRpcTimeoutError") return failure("LSP_TIMEOUT", message);
-  if (name === "JsonRpcCancelledError") return failure("LSP_REQUEST_FAILED", message);
-  if (name === "JsonRpcResponseError") return failure("LSP_REQUEST_FAILED", message);
+  // A cancelled request is an answer, not a failure: the caller stopped caring.
+  if (name === "JsonRpcCancelledError") return failure("LSP_CANCELLED", message);
+  // The server ran and refused this request, with its own message.
+  if (name === "JsonRpcResponseError") return failure("LSP_SERVER_ERROR", message);
+  // The pipe is gone, so the session cannot serve anything else either.
+  if (name === "JsonRpcClosedError") return failure("LSP_COMMUNICATION_ERROR", message);
+  if (name === "JsonRpcProtocolError") return failure("LSP_COMMUNICATION_ERROR", message);
   return failure("LSP_REQUEST_FAILED", message || "The language server request failed.");
 }
 

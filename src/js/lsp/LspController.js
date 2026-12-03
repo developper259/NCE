@@ -711,8 +711,7 @@ class LspController {
     if (!result?.success) {
       // A server that cannot do this is not an error worth interrupting for;
       // the command simply does nothing.
-      if (result?.code && result.code !== "LSP_NO_PROVIDER" && result.code !== "LSP_UNSUPPORTED")
-        this.notify(result.error || "Document highlights failed.", "error");
+      this.reportFailure(result, "Document highlights failed.");
       this.clearDocumentHighlight();
       return null;
     }
@@ -799,8 +798,7 @@ class LspController {
     if (this.editor.tabManager?.activeFile !== file) return null;
     if (!result?.success) {
       // A server without the feature is not an error to interrupt for.
-      if (result?.code && result.code !== "LSP_NO_PROVIDER" && result.code !== "LSP_UNSUPPORTED")
-        this.notify(result.error || "Inlay hints failed.", "error");
+      this.reportFailure(result, "Inlay hints failed.");
       this.clearInlayHints();
       return null;
     }
@@ -948,7 +946,7 @@ class LspController {
     if (token !== this.requestToken || this.editor.tabManager?.activeFile !== file) return null;
     if (file.row !== requestRow || file.column < requestColumn) return null;
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Completion failed.", "error");
+      this.reportFailure(result, "Completion failed.");
       return null;
     }
     const items = Array.isArray(result.items) ? result.items : [];
@@ -1314,7 +1312,7 @@ class LspController {
     if (this.getPosition(file).line !== position.line ||
         this.getPosition(file).character !== position.character) return null;
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Hover failed.", "error");
+      this.reportFailure(result, "Hover failed.");
       return null;
     }
     if (!result.hover?.contents) return null;
@@ -1381,7 +1379,7 @@ class LspController {
     if (this.getPosition(file).line !== position.line ||
         this.getPosition(file).character !== position.character) return null;
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Signature help failed.", "error");
+      this.reportFailure(result, "Signature help failed.");
       return null;
     }
     if (!result.help?.signatures?.length) {
@@ -1506,7 +1504,7 @@ class LspController {
       return null;
     }
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || `${title} failed.`, "error");
+      this.reportFailure(result, `${title} failed.`);
       return null;
     }
     const locations = (result.locations || []).filter((location) => location?.path && location.authorized !== false);
@@ -1602,7 +1600,7 @@ class LspController {
       includeDeclaration: true,
     });
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "References failed.", "error");
+      this.reportFailure(result, "References failed.");
       return null;
     }
     const locations = (result.groups || [])
@@ -1674,7 +1672,7 @@ class LspController {
       newName: value.trim(),
     });
     if (!result?.success) {
-      this.notify(result?.error || "Rename failed.", "error");
+      this.reportFailure(result, "Rename failed.");
       return null;
     }
     if (result.edit) await this.applyWorkspaceEdit(result.edit);
@@ -1742,7 +1740,7 @@ class LspController {
       context: { diagnostics: lineDiagnostics },
     });
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Code actions failed.", "error");
+      this.reportFailure(result, "Code actions failed.");
       return null;
     }
     const actions = result.actions || [];
@@ -1809,7 +1807,7 @@ class LspController {
     const range = selection ? LspPositions.range(selection.start, selection.end) : undefined;
     const result = await this.api.format({ path: context.record.path, ...(range ? { range } : {}) });
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Formatting failed.", "error");
+      this.reportFailure(result, "Formatting failed.");
       return null;
     }
     if (!result.edit) {
@@ -1825,7 +1823,7 @@ class LspController {
     if (!context) return null;
     const result = await this.api.documentSymbols({ path: context.record.path });
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Symbols failed.", "error");
+      this.reportFailure(result, "Symbols failed.");
       return null;
     }
     const symbols = result.symbols || [];
@@ -1870,7 +1868,7 @@ class LspController {
     if (query === null || query === undefined) return null;
     const result = await this.api.workspaceSymbols({ path: context.record.path, query });
     if (!result?.success) {
-      if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Workspace symbols failed.", "error");
+      this.reportFailure(result, "Workspace symbols failed.");
       return null;
     }
     const symbols = (result.symbols || []).filter((symbol) => symbol?.location?.path);
@@ -2050,6 +2048,30 @@ class LspController {
       if (record?.path === path) return file;
     }
     return null;
+  }
+
+  /**
+   * Report a failed request, or stay quiet when the failure is not one.
+   *
+   * The codes now say what actually happened, so the renderer can stop
+   * guessing from the message. A cancelled request and a missing capability are
+   * answers, not errors: the user moved on, or the server never claimed the
+   * feature. Everything else is worth interrupting for, and a broken pipe is
+   * worth saying differently because it means the session is gone.
+   */
+  reportFailure(result, fallback) {
+    if (!result || result.success) return false;
+    const code = result.code;
+    if (code === "LSP_CANCELLED" || code === "LSP_NO_PROVIDER" ||
+        code === "LSP_UNSUPPORTED_LANGUAGE" || code === "LSP_STALE_DOCUMENT")
+      return false;
+    if (code === "LSP_COMMUNICATION_ERROR") {
+      this.notify(result.error || "The language server stopped responding.", "error");
+      void this.refreshStatus();
+      return true;
+    }
+    this.notify(result.error || fallback || "The language server request failed.", "error");
+    return true;
   }
 
   notify(message, level = "info") {

@@ -11,7 +11,17 @@ export type LspErrorCode =
   | "LSP_INVALID_PATH"
   | "LSP_DOCUMENT_NOT_OPEN"
   | "LSP_OPEN_SUPERSEDED"
-  | "LSP_NO_PROVIDER";
+  | "LSP_NO_PROVIDER"
+  /** The request was abandoned on purpose: the user moved on. Not a failure. */
+  | "LSP_CANCELLED"
+  /** The server answered with a JSON-RPC error, so it ran and refused. */
+  | "LSP_SERVER_ERROR"
+  /** The pipe to the server is gone; the session is no longer usable. */
+  | "LSP_COMMUNICATION_ERROR"
+  /** The document changed after the request was sent. */
+  | "LSP_STALE_DOCUMENT"
+  /** A code action resolved to an edit that could not be applied. */
+  | "LSP_EDIT_APPLY_FAILED";
 
 export interface LspFailure {
   success: false;

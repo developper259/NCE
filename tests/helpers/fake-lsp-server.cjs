@@ -167,6 +167,12 @@ function handleRequest(message) {
     return;
   }
   if (method === "textDocument/hover") {
+    // A server that ran and refused this one request, which is not the same
+    // thing as a server that is gone.
+    if (mode === "refuse-hover") {
+      send({ jsonrpc: "2.0", id, error: { code: -32602, message: "hover refused" } });
+      return;
+    }
     const document = documentParams(params.textDocument.uri);
     send({
       jsonrpc: "2.0",
