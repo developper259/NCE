@@ -325,6 +325,9 @@ export class LspManager {
     this.attempts.clear();
     this.actionTokens.clear();
     this.completionTokens.clear();
+    // A resolution in flight belongs to the workspace being torn down. Keeping
+    // it would hand a stale promise to the next workspace.
+    this.resolutions.clear();
     this.rejectPendingApplyEdits("The language workspace changed.");
     this.documents.clear();
     this.diagnostics.clearAll();

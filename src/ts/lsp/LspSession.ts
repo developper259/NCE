@@ -401,6 +401,10 @@ export class LspSession implements LspServerSessionLike {
     if (this.stopping) return this.stopping;
     if (this.state === "stopped") return;
     this.state = "stopping";
+    // A session stopped on purpose is not going to become ready. Anyone waiting
+    // on it has to be told, or the promise never settles and the caller hangs on
+    // a server that was shut down deliberately.
+    this.rejectReady(new Error(this.error || `The ${this.serverName} session was stopped.`));
     this.emitStatus();
     this.stopping = (async () => {
       const connection = this.connection;
