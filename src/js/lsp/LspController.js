@@ -18,6 +18,7 @@ class LspController {
     this.hoverPopover = new LspPopover(editor, "lsp-popover lsp-hover");
     this.signaturePopover = new LspPopover(editor, "lsp-popover lsp-signature");
     this.hoverToken = 0;
+    this.signatureToken = 0;
     this.requestToken = 0;
     this.completionSession = null;
     this.autoCompletionTimer = null;
@@ -896,6 +897,11 @@ class LspController {
       return null;
     }
     if (token !== this.hoverToken || this.editor.tabManager?.activeFile !== file) return null;
+    // The caret may have moved while the server was answering. A hover belongs
+    // to the symbol under the caret that asked for it, so anything else is a
+    // stale answer and must not be shown at the new position.
+    if (this.getPosition(file).line !== position.line ||
+        this.getPosition(file).character !== position.character) return null;
     if (!result?.success) {
       if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Hover failed.", "error");
       return null;
@@ -933,11 +939,15 @@ class LspController {
   }
 
   hideHover() {
+    // Bumping the token cancels a hover request that is still in flight, so its
+    // answer cannot reopen the popover after the caret left the symbol.
+    this.hoverToken += 1;
     this.hoverPopover.hide();
   }
 
   hideTransientUi() {
-    this.hoverPopover.hide();
+    this.hideHover();
+    this.signatureToken += 1;
     this.signaturePopover.hide();
     if (this.completionWidget.isVisible) this.completionWidget.hide();
   }
@@ -945,10 +955,18 @@ class LspController {
   async signatureHelp() {
     const context = this.getActiveContext();
     if (!context) return null;
+    const { file, record } = context;
+    const position = this.getPosition(file);
+    const token = ++this.signatureToken;
     const result = await this.api.signatureHelp({
-      path: context.record.path,
-      position: this.getPosition(context.file),
+      path: record.path,
+      position,
     });
+    // A signature that arrives after the caret moved to another call, or after
+    // the user switched file, describes a context that no longer exists.
+    if (token !== this.signatureToken || this.editor.tabManager?.activeFile !== file) return null;
+    if (this.getPosition(file).line !== position.line ||
+        this.getPosition(file).character !== position.character) return null;
     if (!result?.success) {
       if (result?.code !== "LSP_NO_PROVIDER") this.notify(result?.error || "Signature help failed.", "error");
       return null;

@@ -806,6 +806,51 @@ test("code actions send the diagnostics of the whole selected range", async () =
   });
 });
 
+// A hover answer belongs to the symbol under the caret that asked for it. If
+// the caret moved while the server was answering, showing that answer at the
+// new position describes the wrong symbol.
+test("a hover answer for a caret that has moved is dropped", async () => {
+  const file = syncFile({ row: 1, column: 3 });
+  let release = null;
+  const controller = syncFixture(file, {
+    hover: () => new Promise((resolve) => { release = resolve; }),
+  });
+  controller.hoverToken = 0;
+  controller.hoverPopover = { isVisible: false, setContent() {}, showAt() {}, hide() {} };
+  controller.renderHover = () => { controller.rendered = true; };
+  const record = { path: file.path, generation: 1 };
+
+  const pending = controller.requestHover({ file, record }, { line: 0, character: 3 });
+  await Promise.resolve();
+  // The caret moves to another symbol before the answer lands.
+  file.row = 4;
+  release({ success: true, hover: { contents: "old symbol" } });
+
+  assert.equal(await pending, null);
+  assert.equal(controller.rendered, undefined, "the stale hover is not rendered");
+});
+
+// Signature help has the same contract: an answer for a caret that has moved
+// belongs to a call the user already left.
+test("a signature answer for a caret that has moved is dropped", async () => {
+  const file = syncFile({ row: 1, column: 8 });
+  let release = null;
+  const controller = syncFixture(file, {
+    signatureHelp: () => new Promise((resolve) => { release = resolve; }),
+  });
+  controller.signatureToken = 0;
+  controller.signaturePopover = { isVisible: false, setContent() {}, showAt() {}, hide() {} };
+  controller.documents.set(file.id, { path: file.path, generation: 1 });
+
+  const pending = controller.signatureHelp();
+  await Promise.resolve();
+  await Promise.resolve();
+  file.row = 5;
+  release({ success: true, help: { signatures: [{ label: "f(a, b)" }] } });
+
+  assert.equal(await pending, null);
+});
+
 // ---- Document synchronization races -------------------------------------------
 
 function syncFixture(file, api) {
