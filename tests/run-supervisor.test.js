@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { findPython, resolverPathLookup } = require("./helpers/python");
 
 /**
  * Real-process journeys for the Run supervisor.
@@ -49,7 +50,9 @@ function createWindow(workspaceRoot) {
 function runtimeOptions() {
   return {
     internalRuntime: async () => null,
-    findOnPath: async (name) => (name === "node" ? process.execPath : null),
+    // The same lookup the availability probe used, so a test that decided a
+    // runtime is installed cannot then fail to resolve it.
+    findOnPath: resolverPathLookup(),
     isExecutable: async (candidate) => {
       try {
         return fs.statSync(candidate).isFile();
@@ -64,13 +67,13 @@ function runtimeOptions() {
  * Collect every event the supervisor emits, in order, and let a test wait for
  * a particular one.
  */
-function createHarness(workspaceRoot) {
+function createHarness(workspaceRoot, options = {}) {
   const events = [];
   const waiters = [];
   const supervisor = new (loadSupervisor())(
     createWindow(workspaceRoot),
     { handle() {} },
-    runtimeOptions(),
+    { ...runtimeOptions(), ...options },
   );
 
   // Replace the transport: the supervisor sends through window.webContents.
@@ -120,15 +123,7 @@ function writeProgram(dir, name, source) {
   return file;
 }
 
-const hasPython = (() => {
-  try {
-    const { spawnSync } = require("node:child_process");
-    const probe = spawnSync("python3", ["--version"], { timeout: 5000 });
-    return probe.status === 0;
-  } catch {
-    return false;
-  }
-})();
+const hasPython = Boolean(findPython());
 
 const hasNode = (() => {
   try {
@@ -515,28 +510,88 @@ test("no open workspace is refused", { skip: !hasNode }, async () => {
 test("a missing runtime is refused with RUNTIME_UNAVAILABLE", { skip: !hasNode }, async () => {
   const dir = makeWorkspace();
   const file = writeProgram(dir, "main.py", 'print("hi")\n');
+  // Resolution is pinned to a machine with no Python at all, so the refusal is
+  // asserted rather than hoped for: a PATH trick would only be a guess about
+  // what the runner happens to have installed.
+  const h = createHarness(dir, {
+    findOnPath: async () => null,
+    internalRuntime: async () => null,
+  });
+
+  const result = await h.supervisor.start({
+    strategy: "python-script",
+    projectRoot: dir,
+    workspaceRoot: dir,
+    target: file,
+    language: "python",
+    name: "main.py",
+  });
+
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.equal(result.error.code, "RUNTIME_UNAVAILABLE");
+  // Nothing was started, so nothing may be left registered.
+  assert.equal(h.supervisor.getActiveRunId(), null);
+  assert.equal(
+    h.events.some((event) => event.type === "exit"),
+    false,
+    "a refused start must not emit exit",
+  );
+});
+
+// ---- Python paths --------------------------------------------------------
+
+// A workspace path with spaces is the common Windows case ("My Documents"),
+// and it is where a shell string built by concatenation breaks.
+
+test("a Python file in a path with spaces runs", { skip: !hasPython }, async () => {
+  const parent = makeWorkspace();
+  const dir = path.join(parent, "my project files");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = writeProgram(dir, "main.py", 'print("spaced")\n');
   const h = createHarness(dir);
 
-  // A PATH with no Python on it, so resolution must fail honestly.
-  const originalPath = process.env.PATH;
-  process.env.PATH = path.dirname(process.execPath);
-  try {
-    const result = await h.supervisor.start({
-      strategy: "python-script",
-      projectRoot: dir,
-      workspaceRoot: dir,
-      target: file,
-      language: "python",
-      name: "main.py",
-    });
-    // If this machine has a python in the same directory as node, the run
-    // legitimately succeeds; only assert the refusal when there is none.
-    if (!result.ok) {
-      assert.equal(result.error.code, "RUNTIME_UNAVAILABLE");
-    }
-  } finally {
-    process.env.PATH = originalPath;
-  }
+  const started = await h.supervisor.start({
+    strategy: "python-script",
+    projectRoot: dir,
+    workspaceRoot: dir,
+    target: file,
+    language: "python",
+    name: "main.py",
+  });
+  assert.equal(started.ok, true, JSON.stringify(started));
+
+  const exit = await h.waitFor((event) => event.type === "exit");
+  assert.equal(exit.exitCode, 0);
+  const stdout = h.events
+    .filter((event) => event.type === "output" && event.stream === "stdout")
+    .map((event) => event.text)
+    .join("");
+  assert.match(stdout, /spaced/);
+});
+
+test("an absolute Python path is used as given, not looked up again", { skip: !hasPython }, async () => {
+  const dir = makeWorkspace();
+  const file = writeProgram(dir, "main.py", 'print("absolute")\n');
+  const python = findPython();
+  const h = createHarness(dir, {
+    configuredExecutable: () => python,
+    findOnPath: async () => {
+      throw new Error("PATH must not be consulted for an explicit runtime");
+    },
+  });
+
+  const started = await h.supervisor.start({
+    strategy: "python-script",
+    projectRoot: dir,
+    workspaceRoot: dir,
+    target: file,
+    language: "python",
+    name: "main.py",
+  });
+  assert.equal(started.ok, true, JSON.stringify(started));
+
+  const exit = await h.waitFor((event) => event.type === "exit");
+  assert.equal(exit.exitCode, 0);
 });
 
 // ---- Python, when it is installed ----------------------------------------
@@ -554,6 +609,8 @@ test("a Python file runs and streams its output", { skip: !hasPython }, async ()
     language: "python",
     name: "main.py",
   });
+  // A refused start never emits exit, so waiting for one would only time out
+  // and hide the real reason. Report it here instead.
   assert.equal(started.ok, true, JSON.stringify(started));
 
   const exit = await h.waitFor((event) => event.type === "exit");
@@ -571,7 +628,7 @@ test("a Python traceback arrives on stderr and the exit code is non-zero", { ski
   const file = writeProgram(dir, "boom.py", 'raise ValueError("bad input")\n');
   const h = createHarness(dir);
 
-  await h.supervisor.start({
+  const started = await h.supervisor.start({
     strategy: "python-script",
     projectRoot: dir,
     workspaceRoot: dir,
@@ -579,6 +636,10 @@ test("a Python traceback arrives on stderr and the exit code is non-zero", { ski
     language: "python",
     name: "boom.py",
   });
+  // Same reason as above: assert the launch, do not wait on a process that was
+  // never created.
+  assert.equal(started.ok, true, JSON.stringify(started));
+
   const exit = await h.waitFor((event) => event.type === "exit");
   assert.notEqual(exit.exitCode, 0);
 

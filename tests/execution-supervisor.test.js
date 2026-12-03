@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { resolverPathLookup } = require("./helpers/python");
 
 /**
  * Real-process tests for the execution features added in the redesign:
@@ -43,7 +44,9 @@ function loadArguments() {
 function runtimeOptions() {
   return {
     internalRuntime: async () => null,
-    findOnPath: async (name) => (name === "node" ? process.execPath : null),
+    // The same lookup the availability probe used, so a test that decided a
+    // runtime is installed cannot then fail to resolve it.
+    findOnPath: resolverPathLookup(),
     isExecutable: async (candidate) => {
       try {
         return fs.statSync(candidate).isFile();
@@ -109,7 +112,6 @@ const hasNode = (() => {
     return false;
   }
 })();
-
 /** The stdout of a finished run, joined. */
 function stdoutOf(events, runId) {
   return events

@@ -31,6 +31,10 @@ test("Flaticon CSS retains source and dynamic icons with reproducible mappings",
   assert.ok(iconClasses.has("fi-rr-angle-small-up"), "classList-toggled icon is safelisted");
   assert.ok(iconClasses.has("fi-brands-haskell"), "dynamic file-type config is safelisted");
   assert.ok(iconClasses.has("fi-brands-python"), "language icon is safelisted");
+  // The package and language definitions are TypeScript. A `.ts` file that is
+  // not scanned contributes no class, and its icon renders as an empty box.
+  assert.ok(iconClasses.has("fi-brands-typescript"), "TypeScript definition is scanned");
+  assert.ok(iconClasses.has("fi-rr-code-branch"), "a .ts package icon is collected");
   assert.equal(first.css, second.css);
   assert.equal(first.sourceMap, second.sourceMap);
 
@@ -115,10 +119,6 @@ test("synced Flaticon assets match the deterministic source-filtered build", () 
     fs.readFileSync(path.join(root, "src/assets/flaticon/all.css"), "utf8"),
     generated.css,
   );
-  assert.equal(
-    fs.readFileSync(path.join(root, "src/assets/flaticon/all.css.map"), "utf8"),
-    generated.sourceMap,
-  );
   const requiredFonts = collectFlaticonFontFiles(generated.css);
   for (const directory of ["assets/flaticon", "src/assets/flaticon"]) {
     const fontFiles = fs.readdirSync(path.join(root, directory))
@@ -128,6 +128,55 @@ test("synced Flaticon assets match the deterministic source-filtered build", () 
     for (const file of requiredFonts) {
       assert.ok(fs.existsSync(path.join(root, directory, file)), `${directory}/${file} exists`);
     }
+  }
+});
+
+// A source map is written for one directory. Copying it to a second one leaves
+// every relative `sources` entry pointing at a file that is not there.
+test("each Flaticon destination gets a source map relative to itself", () => {
+  const directories = ["assets/flaticon", "src/assets/flaticon"];
+  const maps = new Map();
+
+  for (const directory of directories) {
+    const mapPath = path.join(root, directory, "all.css.map");
+    assert.ok(fs.existsSync(mapPath), `${directory}/all.css.map exists`);
+    const map = JSON.parse(fs.readFileSync(mapPath, "utf8"));
+    maps.set(directory, map);
+
+    // The CSS points at the map beside it.
+    const css = fs.readFileSync(path.join(root, directory, "all.css"), "utf8");
+    assert.match(css, /sourceMappingURL=all\.css\.map/);
+
+    // No absolute path from the machine that generated it.
+    for (const source of map.sources) {
+      assert.doesNotMatch(source, /^(?:[A-Za-z]:[\\/]|\/)/, `${directory}: ${source} is absolute`);
+    }
+    assert.equal(map.sourceRoot, undefined, `${directory}: no sourceRoot to undo the rebase`);
+    // The sources are embedded, so the map is usable even though the package
+    // does not ship the upstream CSS the paths name.
+    assert.equal(map.sourcesContent.length, map.sources.length);
+    assert.ok(map.sourcesContent.every((entry) => typeof entry === "string" && entry.length > 0));
+    assert.ok(map.mappings.length > 0);
+  }
+
+  // The two maps are not the same file: each describes its own location.
+  const [first, second] = directories.map((directory) => maps.get(directory));
+  assert.notDeepEqual(first.sources, second.sources);
+  // And the same source resolves to the same real file from either directory,
+  // which is the whole point of rebasing it.
+  for (let index = 0; index < first.sources.length; index += 1) {
+    const fromFirst = path.resolve(root, directories[0], first.sources[index]);
+    const fromSecond = path.resolve(root, directories[1], second.sources[index]);
+    assert.equal(
+      fromFirst,
+      fromSecond,
+      `${first.sources[index]} and ${second.sources[index]} must name one file`,
+    );
+    assert.match(
+      fromFirst.split(path.sep).join("/"),
+      /\/node_modules\/@flaticon\/flaticon-uicons\//,
+      `${first.sources[index]} resolves outside the package`,
+    );
   }
 });
 

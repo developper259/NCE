@@ -52,6 +52,30 @@ function writeCssAsset(sourceFile, destinationFile, contents, generatedSourceMap
   }
 }
 
+/**
+ * Rewrite a source map's `sources` so they resolve from where the map now lives.
+ *
+ * A map is written for one directory. Copying it elsewhere leaves every
+ * relative `sources` entry pointing at a file that is not there, so a debugger
+ * opens nothing. Each destination gets its own map, with paths computed from
+ * that destination, and no absolute path from the machine that generated it.
+ */
+function rebaseSourceMap(sourceMapJson, fromDirectory, toDirectory) {
+  const map = JSON.parse(sourceMapJson);
+  if (Array.isArray(map.sources)) {
+    map.sources = map.sources.map((entry) => {
+      if (typeof entry !== "string" || !entry) return entry;
+      if (/^(?:[a-z]+:|\/)/i.test(entry) && !/^[a-z]:[\\/]/i.test(entry)) return entry;
+      const absolute = path.resolve(fromDirectory, entry);
+      return path.relative(toDirectory, absolute).split(path.sep).join("/");
+    });
+  }
+  // A sourceRoot would be applied on top of the rebased paths, which would
+  // undo the work above.
+  delete map.sourceRoot;
+  return JSON.stringify(map);
+}
+
 fs.mkdirSync(destination, { recursive: true });
 if (fs.existsSync(source)) {
   for (const file of fs.readdirSync(source)) {
@@ -79,11 +103,18 @@ writeCssAsset(
   flaticonCss.css,
   flaticonCss.sourceMap,
 );
+// The second copy lives in another directory, so it gets its own map: the
+// generated one describes paths relative to assets/flaticon and would point at
+// nothing from src/assets/flaticon.
 writeCssAsset(
   flaticonSource,
   path.join(devAssetRoot, "flaticon/all.css"),
   flaticonCss.css,
-  flaticonCss.sourceMap,
+  rebaseSourceMap(
+    flaticonCss.sourceMap,
+    path.dirname(flaticonDestination),
+    path.join(devAssetRoot, "flaticon"),
+  ),
 );
 const requiredFlaticonFonts = collectFlaticonFontFiles(flaticonCss.css);
 const flaticonAssetDirectories = [

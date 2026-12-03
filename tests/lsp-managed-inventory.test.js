@@ -82,6 +82,11 @@ function createManager(workspace, managed, servers = {}) {
     getSettings: () => ({ enabled: true, servers }),
     managedTools: managed,
     internalRuntime: { resolve: async () => ({ executable: process.execPath, version: process.versions.node }) },
+    // An empty PATH: a server that is not installed by NCE must be unavailable,
+    // whatever the host happens to have on its own PATH. Without this, a
+    // machine with pyright installed turns "not installed yet" into "launched
+    // from PATH" and the test asserts the wrong thing.
+    env: { PATH: "", Path: "", PATHEXT: "" },
     send: (channel, payload) => {
       if (channel === "Lsp:diagnostics") events.diagnostics.push(payload);
       else if (channel === "Lsp:status") events.statuses.push(payload);

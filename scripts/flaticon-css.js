@@ -2,10 +2,46 @@ const fs = require("node:fs");
 const path = require("node:path");
 const postcss = require("postcss");
 
-const CODE_FILE_EXTENSIONS = new Set([".cjs", ".html", ".js", ".json", ".mjs"]);
+/**
+ * Files that can name a Flaticon class.
+ *
+ * The renderer is plain JavaScript, but the main process, the run service and
+ * the package/language definitions are TypeScript, and several of them declare
+ * the icon a package or a language renders. A `.ts` file that names an icon and
+ * is not scanned produces a class that is collected nowhere, dropped from the
+ * generated CSS, and rendered as an empty box at runtime.
+ */
+const CODE_FILE_EXTENSIONS = new Set([
+  ".cjs",
+  ".cts",
+  ".html",
+  ".js",
+  ".json",
+  ".jsx",
+  ".mjs",
+  ".mts",
+  ".ts",
+  ".tsx",
+  ".vue",
+]);
 const ICON_CLASS_PATTERN = /\b(fi-[a-z0-9]+(?:-[a-z0-9]+)*)\b/g;
 const ICON_GLYPH_SELECTOR = /^\.(fi-[a-z0-9]+(?:-[a-z0-9]+)*):before$/;
 const FONT_CLASS_PREFIX = /\[\s*class\^=\s*["']?(fi-[a-z0-9]+)-/;
+
+/**
+ * Directories that never hold NCE source: dependencies, build output, and the
+ * generated assets themselves. Walking them would collect the whole icon font
+ * back into the safelist, which defeats the point of filtering.
+ */
+const SKIPPED_DIRECTORIES = new Set([
+  ".git",
+  "assets",
+  "build",
+  "coverage",
+  "dist",
+  "node_modules",
+  "release",
+]);
 
 function collectIconClasses(sourceRoot) {
   const iconClasses = new Set();
@@ -16,6 +52,7 @@ function collectIconClasses(sourceRoot) {
     for (const entry of entries) {
       const filePath = path.join(directory, entry.name);
       if (entry.isDirectory()) {
+        if (SKIPPED_DIRECTORIES.has(entry.name)) continue;
         visit(filePath);
         continue;
       }

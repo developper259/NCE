@@ -39,13 +39,18 @@ test("asset sync copies CSS source maps beside both Flaticon stylesheets", () =>
     stdio: "ignore",
   });
 
+  const sources = [];
   for (const directory of ["assets/flaticon", "src/assets/flaticon"]) {
     const cssPath = path.join(root, directory, "all.css");
     const mapPath = path.join(root, directory, "all.css.map");
     const css = fs.readFileSync(cssPath, "utf8");
     assert.match(css, /sourceMappingURL=all\.css\.map/);
     assert.equal(fs.statSync(mapPath).isFile(), true, mapPath);
+    sources.push(JSON.parse(fs.readFileSync(mapPath, "utf8")).sources);
   }
+
+  // Each map describes its own directory, so the two are not the same file.
+  assert.notDeepEqual(sources[0], sources[1]);
 });
 
 test("index references resolve in development and packaged layouts", async () => {
