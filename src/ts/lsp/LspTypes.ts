@@ -103,6 +103,7 @@ export interface LspServerSessionView {
     documentSymbols: boolean;
     workspaceSymbols: boolean;
     signatureHelp: boolean;
+    documentHighlight: boolean;
     completionTriggerCharacters: string[];
     signatureHelpTriggerCharacters: string[];
   };
@@ -208,6 +209,12 @@ export interface LspWorkspaceSymbol {
   location: LspLocation;
   containerName?: string;
   source: string;
+}
+
+export interface LspDocumentHighlight {
+  range: LspRange;
+  /** 1 Text, 2 Read, 3 Write; absent means the server did not say. */
+  kind?: number;
 }
 
 export interface LspSignatureHelp {

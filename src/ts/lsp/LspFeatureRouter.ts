@@ -3,6 +3,7 @@ import type { LspSession } from "./LspSession";
 import type {
   LspCodeAction,
   LspCompletionItem,
+  LspDocumentHighlight,
   LspDocumentSymbol,
   LspHoverResult,
   LspLocation,
@@ -544,6 +545,45 @@ export class LspFeatureRouter {
       if (symbols.length >= MAX_SYMBOLS) return symbols.slice(0, MAX_SYMBOLS);
     }
     return symbols;
+  }
+
+  /**
+   * Occurrences of the symbol under the caret, for the editor to highlight.
+   *
+   * The protocol returns a list of ranges with an optional kind: 1 text, 2 read,
+   * 3 write. A server may also return nothing, which means "no occurrences" and
+   * not "this server cannot do it" — the capability check already answered that.
+   * Ranges that do not validate are dropped rather than passed to the renderer,
+   * where an inverted range would paint the whole document.
+   */
+  async documentHighlight(
+    routes: LspRoute[],
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<LspDocumentHighlight[]> {
+    const capable = sortedRoutes(routes.filter((route) =>
+      capabilitiesFor(route, "documentHighlight")));
+    const results = await Promise.allSettled(capable.map((route) =>
+      route.session.request<any>("textDocument/documentHighlight", params, { signal })));
+    const highlights: LspDocumentHighlight[] = [];
+    for (const result of results) {
+      if (result.status !== "fulfilled" || !Array.isArray(result.value)) continue;
+      for (const entry of result.value) {
+        if (!entry || !validateRange(entry.range)) continue;
+        const kind = Number(entry.kind);
+        highlights.push({
+          range: {
+            start: { line: entry.range.start.line, character: entry.range.start.character },
+            end: { line: entry.range.end.line, character: entry.range.end.character },
+          },
+          ...(kind === 1 || kind === 2 || kind === 3 ? { kind } : {}),
+        });
+        if (highlights.length >= MAX_SYMBOLS) return highlights;
+      }
+      // One server answering is enough; a second would duplicate the ranges.
+      if (highlights.length) return highlights;
+    }
+    return highlights;
   }
 
   async workspaceSymbols(

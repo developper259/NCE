@@ -162,6 +162,7 @@ contextBridge.exposeInMainWorld("api", {
     documentSymbols: (payload) => ipcRenderer.invoke("Lsp:documentSymbols", payload),
     workspaceSymbols: (payload) => ipcRenderer.invoke("Lsp:workspaceSymbols", payload),
     signatureHelp: (payload) => ipcRenderer.invoke("Lsp:signatureHelp", payload),
+    documentHighlight: (payload) => ipcRenderer.invoke("Lsp:documentHighlight", payload),
     restartServer: (payload) => ipcRenderer.invoke("Lsp:restartServer", payload),
     applyEditResult: (payload) => ipcRenderer.invoke("Lsp:applyEditResult", payload),
     onDiagnostics: (callback) => {

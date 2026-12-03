@@ -26,6 +26,7 @@ import type {
   LspCodeAction,
   LspDiagnostic,
   LspDocumentChange,
+  LspDocumentHighlight,
   LspDocumentInfo,
   LspErrorCode,
   LspFailure,
@@ -207,6 +208,7 @@ export class LspManager {
     ipc.handle("Lsp:documentSymbols", async (_event, payload) => this.documentSymbols(payload));
     ipc.handle("Lsp:workspaceSymbols", async (_event, payload) => this.workspaceSymbols(payload));
     ipc.handle("Lsp:signatureHelp", async (_event, payload) => this.signatureHelp(payload));
+    ipc.handle("Lsp:documentHighlight", async (_event, payload) => this.documentHighlight(payload));
     ipc.handle("Lsp:restartServer", async (_event, payload) => this.restartServer(payload));
     ipc.handle("Lsp:applyEditResult", async (_event, payload) => this.finishApplyEdit(payload));
   }
@@ -745,6 +747,22 @@ export class LspManager {
     }
   }
 
+  async documentHighlight(payload: unknown): Promise<LspResult<{ highlights: LspDocumentHighlight[] }>> {
+    try {
+      const { document, routes } = await this.featureContext(payload, { position: true, range: false });
+      if (!routes.some((route) => route.session.capabilities.documentHighlight))
+        throw new LspManagerError("LSP_NO_PROVIDER", "No language server provides document highlights.");
+      const input = asObject(payload);
+      const highlights = await this.router.documentHighlight(routes, {
+        textDocument: { uri: document.uri },
+        position: input?.position,
+      });
+      return { success: true, highlights };
+    } catch (error) {
+      return toFailure(error);
+    }
+  }
+
   async workspaceSymbols(payload: unknown): Promise<LspResult<{ symbols: unknown[] }>> {
     try {
       const input = asObject(payload);
@@ -917,6 +935,7 @@ export class LspManager {
             completion: false, completionResolve: false, hover: false, definition: false, references: false,
             rename: false, codeAction: false, formatting: false, rangeFormatting: false,
             documentSymbols: false, workspaceSymbols: false, signatureHelp: false,
+            documentHighlight: false,
             completionTriggerCharacters: [], signatureHelpTriggerCharacters: [],
           },
         });
@@ -957,6 +976,7 @@ export class LspManager {
         documentSymbols: capabilities.documentSymbols,
         workspaceSymbols: capabilities.workspaceSymbols,
         signatureHelp: capabilities.signatureHelp,
+        documentHighlight: capabilities.documentHighlight,
         completionTriggerCharacters: [...capabilities.completionTriggerCharacters],
         signatureHelpTriggerCharacters: [...capabilities.signatureHelpTriggerCharacters],
       },

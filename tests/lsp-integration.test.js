@@ -252,6 +252,24 @@ test("LSP manager runs several servers for one document and routes features", { 
     assert.equal(signature.success, true);
     assert.equal(signature.help.source, "typescript-language-server");
 
+    // Occurrences of the symbol under the caret, with the write access kept
+    // distinguishable from the plain reads.
+    const highlights = await manager.documentHighlight({
+      path: documentPath,
+      position: { line: 0, character: 0 },
+    });
+    assert.equal(highlights.success, true);
+    assert.equal(highlights.highlights.length, 2);
+    assert.deepEqual(highlights.highlights.map((entry) => entry.kind), [2, 3]);
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(highlights.highlights[0].range.start)),
+      { line: 0, character: 0 },
+    );
+    // A position is required, and a bad one is refused rather than defaulted.
+    const noPosition = await manager.documentHighlight({ path: documentPath });
+    assert.equal(noPosition.success, false);
+    assert.equal(noPosition.code, "LSP_INVALID_ARGUMENT");
+
     assert.equal((await manager.saveDocument({ path: documentPath })).success, true);
     assert.equal((await manager.closeDocument({ path: documentPath })).success, true);
     await waitFor(() => {

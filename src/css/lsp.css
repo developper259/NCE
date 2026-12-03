@@ -6,6 +6,29 @@
   z-index: 4;
 }
 
+/* Occurrence highlights sit under the diagnostic underline: a squiggle marks a
+   problem, a wash marks "the same symbol elsewhere", and the two can overlap. */
+.editor-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 3;
+}
+
+.lsp-highlight {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 2px;
+  background: var(--selection-bg, rgba(255, 255, 255, 0.1));
+}
+
+/* A write access is the one that changes something, so it is the one that
+   reads differently. */
+.lsp-highlight-write {
+  background: color-mix(in srgb, var(--accent-primary) 22%, transparent);
+}
+
 .lsp-diagnostic {
   position: absolute;
   pointer-events: none;

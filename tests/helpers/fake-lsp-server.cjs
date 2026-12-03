@@ -42,6 +42,7 @@ function capabilities() {
     documentSymbolProvider: true,
     workspaceSymbolProvider: true,
     signatureHelpProvider: { triggerCharacters: ["("] },
+    documentHighlightProvider: true,
   };
 }
 
@@ -341,6 +342,20 @@ function handleRequest(message) {
         kind: 12,
         location: { uri: lastDocumentUri, range: range(1) },
       }],
+    });
+    return;
+  }
+  if (method === "textDocument/documentHighlight") {
+    // A read of the symbol on the requested line, plus a write on the next one,
+    // so a caller can tell the two kinds apart.
+    const line = Number(params?.position?.line) || 0;
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: [
+        { range: range(line), kind: 2 },
+        { range: range(line + 1), kind: 3 },
+      ],
     });
     return;
   }

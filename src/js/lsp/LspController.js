@@ -14,6 +14,10 @@ class LspController {
     this.diagnosticNodes = [];
     this.overlayFrame = null;
     this.problemsPanel = null;
+    this.highlightNodes = [];
+    this.highlightToken = 0;
+    this.highlightTimer = null;
+    this.lastHighlightKey = "";
     this.completionWidget = new LspCompletionWidget(editor);
     this.hoverPopover = new LspPopover(editor, "lsp-popover lsp-hover");
     this.signaturePopover = new LspPopover(editor, "lsp-popover lsp-signature");
@@ -37,6 +41,10 @@ class LspController {
     this.pointerDownHandler = (event) => {
       if (this.completionWidget.isVisible &&
           !event.target?.closest?.(".lsp-completion")) this.completionWidget.hide();
+      // A click moves the caret, so the occurrences of the new symbol are asked
+      // for once the editor has settled on the new position.
+      const file = this.editor.tabManager?.activeFile;
+      if (file) this.scheduleDocumentHighlight(file);
     };
     this.wheelHandler = () => this.hideTransientUi();
     this.keyDownHandler = (event) => this.handleKeyDown(event);
@@ -68,6 +76,9 @@ class LspController {
         this.scheduleDiagnosticsOverlay();
         this.updateProblemsStatus();
         this.hideTransientUi();
+        this.clearDocumentHighlight();
+        const file = editor.tabManager?.activeFile;
+        if (file) this.scheduleDocumentHighlight(file);
       });
       if (typeof unsubscribe === "function") this.unsubscribe.push(unsubscribe);
     }
@@ -189,6 +200,8 @@ class LspController {
           this.getTriggerCharacters("signature").includes(typedCharacter)) {
         this.scheduleSignatureHelp(file);
       }
+      // Typing can complete a symbol name, so the occurrences are re-asked.
+      this.scheduleDocumentHighlight(file);
     }
     this.hideHover();
   }
@@ -522,23 +535,28 @@ class LspController {
     });
   }
 
-  refreshDiagnosticsOverlay() {
-    const layer = this.editor.diagnosticsOutput;
-    const file = this.editor.tabManager?.activeFile;
-    if (!layer || !file) {
-      layer?.replaceChildren?.();
-      return;
-    }
-    const record = this.documents.get(file.id);
-    const diagnostics = record ? this.diagnosticsByPath.get(record.path) : null;
-    if (!diagnostics || !diagnostics.length) {
-      layer.replaceChildren();
-      this.diagnosticNodes = [];
-      return;
-    }
+  /**
+   * Turn document ranges into viewport rectangles.
+   *
+   * Both the diagnostic underline and the occurrence highlight need the same
+   * mapping: document row and character to a pixel x, a pixel y and a width,
+   * clipped to the visible columns and skipping rows that are not drawn. It
+   * lives in one place so a change to scrolling or to the line metrics cannot
+   * make one of them drift from the other.
+   *
+   * Each item is `{ range, ...payload }` and the payload is carried onto the
+   * rect, so a caller never has to pair a rect back to its source by index:
+   * the loop walks rows outside and ranges inside, so the two orders differ.
+   *
+   * Rows are 1-based in the editor and 0-based in the protocol, which is why
+   * every comparison adds one to a protocol line.
+   */
+  rangesToRects(items, options = {}) {
     const lc = this.editor.lineController;
     const cursor = this.editor.cursorController;
-    const outputRect = this.editor.domManager.getOutputRect();
+    const outputRect = this.editor.domManager?.getOutputRect?.();
+    if (!lc || !cursor || !outputRect) return [];
+    const limit = Number.isSafeInteger(options.limit) ? options.limit : 300;
     const renderStart = lc.renderStartIndex ?? lc.startIndex ?? 0;
     const startIndex = lc.startIndex ?? 0;
     const visibleStart = Math.max(0, startIndex - renderStart);
@@ -557,9 +575,9 @@ class LspController {
       const row = displayRow.documentIndex + 1;
       const lineNode = lc.lines[displayRow.documentIndex];
       const text = lineNode?.getText?.() || displayRow.text || "";
-      for (const diagnostic of diagnostics) {
-        const start = diagnostic.range?.start;
-        const end = diagnostic.range?.end;
+      for (const item of items) {
+        const start = item?.range?.start;
+        const end = item?.range?.end;
         if (!start || !end) continue;
         if (row < start.line + 1 || row > end.line + 1) continue;
         const realStart = row === start.line + 1 ? start.character : 0;
@@ -579,18 +597,38 @@ class LspController {
         const width = Math.max(2, (clippedEnd - clippedStart) * this.editor.letterSize);
         if (x + width < 0 || x > outputRect.width) continue;
         rects.push({
+          ...item,
           x,
           y: lc.getLineTop(screenIndex),
           width,
           height: cursor.mpY + 4,
-          severity: LspPositions.severityClass(diagnostic.severity),
-          message: diagnostic.message,
-          source: diagnostic.serverName || diagnostic.source || "LSP",
         });
-        if (rects.length >= 300) break;
+        if (rects.length >= limit) return rects;
       }
-      if (rects.length >= 300) break;
     }
+    return rects;
+  }
+
+  refreshDiagnosticsOverlay() {
+    const layer = this.editor.diagnosticsOutput;
+    const file = this.editor.tabManager?.activeFile;
+    if (!layer || !file) {
+      layer?.replaceChildren?.();
+      return;
+    }
+    const record = this.documents.get(file.id);
+    const diagnostics = record ? this.diagnosticsByPath.get(record.path) : null;
+    if (!diagnostics || !diagnostics.length) {
+      layer.replaceChildren();
+      this.diagnosticNodes = [];
+      return;
+    }
+    const rects = this.rangesToRects(diagnostics.map((diagnostic) => ({
+      range: diagnostic.range,
+      severity: LspPositions.severityClass(diagnostic.severity),
+      message: diagnostic.message,
+      source: diagnostic.serverName || diagnostic.source || "LSP",
+    })));
     this.renderDiagnosticRects(rects);
   }
 
@@ -619,6 +657,94 @@ class LspController {
       const title = `${rect.message}${rect.source ? ` — ${rect.source}` : ""}`;
       if (node.title !== title) node.title = title;
     }
+  }
+
+  /**
+   * Highlight the other occurrences of the symbol under the caret.
+   *
+   * This is what makes a rename or a read of unfamiliar code safe to reason
+   * about: the editor shows every place the symbol appears before you touch it.
+   *
+   * The request is debounced because the caret moves on every keystroke and on
+   * every arrow key, and it is dropped when the caret has moved by the time the
+   * answer arrives — a highlight for the previous symbol would point at text
+   * that is no longer the symbol under the caret. The same position is not
+   * asked twice: a caret that stays put while the user types elsewhere in the
+   * document does not re-request.
+   */
+  scheduleDocumentHighlight(file) {
+    if (this.highlightTimer) clearTimeout(this.highlightTimer);
+    this.highlightTimer = setTimeout(() => {
+      this.highlightTimer = null;
+      if (this.editor.tabManager?.activeFile !== file) return;
+      void this.documentHighlight();
+    }, 120);
+  }
+
+  async documentHighlight() {
+    const context = this.getActiveContext();
+    if (!context) return null;
+    const { file, record } = context;
+    const position = this.getPosition(file);
+    const key = `${record.path}:${position.line}:${position.character}`;
+    if (key === this.lastHighlightKey) return null;
+    this.lastHighlightKey = key;
+    const token = ++this.highlightToken;
+    const result = await this.api.documentHighlight?.({ path: record.path, position });
+    // A late answer describes a caret that has moved on.
+    if (token !== this.highlightToken) return null;
+    if (this.editor.tabManager?.activeFile !== file) return null;
+    const now = this.getPosition(file);
+    if (now.line !== position.line || now.character !== position.character) return null;
+    if (!result?.success) {
+      // A server that cannot do this is not an error worth interrupting for;
+      // the command simply does nothing.
+      if (result?.code && result.code !== "LSP_NO_PROVIDER" && result.code !== "LSP_UNSUPPORTED")
+        this.notify(result.error || "Document highlights failed.", "error");
+      this.clearDocumentHighlight();
+      return null;
+    }
+    this.renderDocumentHighlight(result.highlights || []);
+    return result.highlights || [];
+  }
+
+  /** Draw the occurrence rectangles, reusing the diagnostic overlay geometry. */
+  renderDocumentHighlight(highlights) {
+    const layer = this.editor.highlightOutput;
+    if (!layer || typeof document === "undefined") return;
+    const rects = this.rangesToRects(highlights.map((highlight) => ({
+      range: highlight.range,
+      // 3 is a write access, which reads differently from a plain occurrence.
+      kind: highlight.kind === 3 ? "write" : "text",
+    })), { limit: 500 });
+    while (this.highlightNodes.length < rects.length) {
+      const node = document.createElement("div");
+      node.className = "lsp-highlight";
+      layer.appendChild(node);
+      this.highlightNodes.push(node);
+    }
+    for (let index = 0; index < this.highlightNodes.length; index += 1) {
+      const node = this.highlightNodes[index];
+      const rect = rects[index];
+      if (!rect) {
+        node.style.display = "none";
+        continue;
+      }
+      node.style.display = "block";
+      node.className = `lsp-highlight lsp-highlight-${rect.kind}`;
+      node.style.left = `${rect.x}px`;
+      node.style.top = `${Math.round(rect.y)}px`;
+      node.style.width = `${rect.width}px`;
+      node.style.height = `${rect.height}px`;
+    }
+  }
+
+  clearDocumentHighlight() {
+    this.highlightToken += 1;
+    this.lastHighlightKey = "";
+    if (this.highlightTimer) clearTimeout(this.highlightTimer);
+    this.highlightTimer = null;
+    for (const node of this.highlightNodes) node.style.display = "none";
   }
 
   // ---- Feature commands ---------------------------------------------------------

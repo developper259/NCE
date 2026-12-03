@@ -1022,6 +1022,73 @@ test("a string parameter label is located inside the signature", () => {
   assert.equal(controller.parameterSpan("f(a)", [4, 9]), null);
 });
 
+// ---- Document highlights ------------------------------------------------------
+
+// A highlight that arrives after the caret moved describes the previous symbol.
+// Painting it would underline text that is no longer under the caret.
+test("a highlight answer for a caret that moved is dropped", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  controller.highlightToken = 0;
+  controller.highlightTimer = null;
+  controller.lastHighlightKey = "";
+  controller.highlightNodes = [];
+  let caret = { line: 0, character: 4 };
+  const file = { id: 1, path: "/ws/a.ts" };
+  controller.editor = { tabManager: { activeFile: file } };
+  controller.getActiveContext = () => ({ file, record: { path: "/ws/a.ts" } });
+  controller.getPosition = () => caret;
+  let rendered = 0;
+  controller.renderDocumentHighlight = () => { rendered += 1; };
+  let resolveRequest;
+  controller.api = {
+    documentHighlight: () => new Promise((resolve) => { resolveRequest = resolve; }),
+  };
+
+  const pending = controller.documentHighlight();
+  // The caret moves before the server answers.
+  caret = { line: 0, character: 9 };
+  resolveRequest({ success: true, highlights: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } }] });
+  assert.equal(await pending, null);
+  assert.equal(rendered, 0);
+
+  // The same position is not asked twice.
+  controller.getPosition = () => ({ line: 0, character: 9 });
+  controller.api.documentHighlight = async () => {
+    rendered += 100;
+    return { success: true, highlights: [] };
+  };
+  await controller.documentHighlight();
+  const afterFirst = rendered;
+  await controller.documentHighlight();
+  assert.equal(rendered, afterFirst, "a caret that did not move is not re-asked");
+});
+
+// A server that cannot highlight is not an error worth interrupting for.
+test("an unsupported highlight clears the overlay without notifying", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  controller.highlightToken = 0;
+  controller.highlightTimer = null;
+  controller.lastHighlightKey = "";
+  controller.highlightNodes = [{ style: {} }];
+  const file = { id: 1, path: "/ws/a.ts" };
+  controller.editor = { tabManager: { activeFile: file } };
+  controller.getActiveContext = () => ({ file, record: { path: "/ws/a.ts" } });
+  controller.getPosition = () => ({ line: 0, character: 0 });
+  const notices = [];
+  controller.notify = (message) => notices.push(message);
+  controller.api = { documentHighlight: async () => ({ success: false, code: "LSP_NO_PROVIDER" }) };
+
+  assert.equal(await controller.documentHighlight(), null);
+  assert.deepEqual(notices, []);
+  // The overlay is cleared, not left showing the previous symbol.
+  assert.equal(controller.highlightNodes[0].style.display, "none");
+  assert.equal(controller.lastHighlightKey, "");
+});
+
 // ---- Document synchronization races -------------------------------------------
 
 function syncFixture(file, api) {
