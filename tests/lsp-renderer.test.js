@@ -1085,9 +1085,18 @@ test("a highlight answer for a caret that moved is dropped", async () => {
   controller.lastHighlightKey = "";
   controller.highlightNodes = [];
   let caret = { line: 0, character: 4 };
-  const file = { id: 1, path: "/ws/a.ts" };
+  const file = {
+    id: 1,
+    path: "/ws/a.ts",
+    contentGeneration: 1,
+    editVersion: 1,
+    lines: makeFile("value").lines,
+  };
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
+  controller.documents = new Map([[file.id, record]]);
+  controller.changeQueues = new Map();
   controller.editor = { tabManager: { activeFile: file } };
-  controller.getActiveContext = () => ({ file, record: { path: "/ws/a.ts" } });
+  controller.getActiveContext = () => ({ file, record });
   controller.getPosition = () => caret;
   let rendered = 0;
   controller.renderDocumentHighlight = () => { rendered += 1; };
@@ -1097,6 +1106,7 @@ test("a highlight answer for a caret that moved is dropped", async () => {
   };
 
   const pending = controller.documentHighlight();
+  await Promise.resolve();
   // The caret moves before the server answers.
   caret = { line: 0, character: 9 };
   resolveRequest({ success: true, highlights: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } }] });
@@ -1115,6 +1125,47 @@ test("a highlight answer for a caret that moved is dropped", async () => {
   assert.equal(rendered, afterFirst, "a caret that did not move is not re-asked");
 });
 
+test("document highlights are invalidated immediately by edits and cursor changes", () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const file = { id: 2, path: "/ws/a.ts" };
+  const controller = Object.create(LspController.prototype);
+  controller.highlightToken = 4;
+  controller.highlightTimer = null;
+  controller.lastHighlightKey = "old-context";
+  controller.highlightContext = { file };
+  controller.highlightNodes = [{ style: { display: "block" } }];
+  controller.editor = { tabManager: { activeFile: file } };
+
+  controller.handleCursorChange();
+  assert.equal(controller.highlightToken, 5, "the old request is invalidated before the debounce");
+  assert.equal(controller.lastHighlightKey, "");
+  assert.equal(controller.highlightContext, null);
+  assert.equal(controller.highlightNodes[0].style.display, "none");
+  controller.clearDocumentHighlight();
+});
+
+test("pointer movement outside the highlighted symbol clears only its overlay", () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const file = { id: 3 };
+  const controller = Object.create(LspController.prototype);
+  controller.highlightToken = 0;
+  controller.highlightTimer = null;
+  controller.lastHighlightKey = "symbol";
+  controller.highlightContext = {
+    file,
+    position: { line: 1, character: 5 },
+    symbolRange: { start: 2, end: 8 },
+  };
+  controller.highlightNodes = [{ style: { display: "block" } }];
+  controller.editor = { tabManager: { activeFile: file } };
+
+  controller.clearDocumentHighlightOutsideSymbol({ row: 2, column: 8 });
+  assert.equal(controller.highlightContext !== null, true, "moving within the symbol keeps its highlights");
+  controller.clearDocumentHighlightOutsideSymbol({ row: 2, column: 9 });
+  assert.equal(controller.highlightContext, null);
+  assert.equal(controller.highlightNodes[0].style.display, "none");
+});
+
 // A server that cannot highlight is not an error worth interrupting for.
 test("an unsupported highlight clears the overlay without notifying", async () => {
   const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
@@ -1124,9 +1175,18 @@ test("an unsupported highlight clears the overlay without notifying", async () =
   controller.highlightTimer = null;
   controller.lastHighlightKey = "";
   controller.highlightNodes = [{ style: {} }];
-  const file = { id: 1, path: "/ws/a.ts" };
+  const file = {
+    id: 1,
+    path: "/ws/a.ts",
+    contentGeneration: 1,
+    editVersion: 1,
+    lines: makeFile("a").lines,
+  };
+  const record = { path: file.path, filePath: file.path, generation: file.contentGeneration };
+  controller.documents = new Map([[file.id, record]]);
+  controller.changeQueues = new Map();
   controller.editor = { tabManager: { activeFile: file } };
-  controller.getActiveContext = () => ({ file, record: { path: "/ws/a.ts" } });
+  controller.getActiveContext = () => ({ file, record });
   controller.getPosition = () => ({ line: 0, character: 0 });
   const notices = [];
   controller.notify = (message) => notices.push(message);

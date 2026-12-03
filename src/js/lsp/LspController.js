@@ -15,6 +15,7 @@ class LspController {
     this.overlayFrame = null;
     this.problemsPanel = null;
     this.highlightNodes = [];
+    this.highlightContext = null;
     this.inlayNodes = [];
     this.inlayHints = [];
     this.inlayToken = 0;
@@ -44,7 +45,10 @@ class LspController {
     this.markdownLoadPromise = null;
     this.disposed = false;
     this.unsubscribe = [];
-    this.pointerLeaveHandler = () => this.hideHover();
+    this.pointerLeaveHandler = () => {
+      this.hideHover();
+      this.clearDocumentHighlight();
+    };
     this.pointerMoveHandler = (event) => this.handlePointerMove(event);
     this.hoverTimer = null;
     this.hoverPointer = null;
@@ -167,6 +171,7 @@ class LspController {
     this.symbolsToken += 1;
     this.formatToken += 1;
     this.inlayToken += 1;
+    this.clearDocumentHighlight();
     this.changeQueues.clear();
     this.completionSession = null;
     if (this.overlayFrame !== null && typeof cancelAnimationFrame === "function") {
@@ -207,6 +212,7 @@ class LspController {
       void this.closeFileDocument(payload.file);
       return;
     }
+    this.clearDocumentHighlight();
     for (const record of [...this.documents.values()]) {
       void this.api?.closeDocument?.({ path: record.path });
     }
@@ -221,6 +227,9 @@ class LspController {
     const file = this.editor.tabManager?.activeFile;
     if (!file) return;
     if (this.completionWidget.isVisible) this.updateCompletionPrefix(file);
+    // Text edits invalidate the old symbol context immediately, including
+    // deletions and batched edits whose inserted text is empty.
+    this.scheduleDocumentHighlight(file);
     const record = this.documents.get(file.id);
     if (!record) {
       void this.ensureDocument(file);
@@ -240,8 +249,6 @@ class LspController {
           this.getTriggerCharacters("signature").includes(typedCharacter)) {
         this.scheduleSignatureHelp(file);
       }
-      // Typing can complete a symbol name, so the occurrences are re-asked.
-      this.scheduleDocumentHighlight(file);
       // The text changed, so the hints for the old version no longer apply.
       this.scheduleInlayHints(file);
     }
@@ -371,6 +378,7 @@ class LspController {
   }
 
   async closeRecord(record) {
+    if (this.highlightContext?.record === record) this.clearDocumentHighlight();
     this.documents.delete(record.fileId);
     this.unsupported.delete(record.fileId);
     // The sync queue is deliberately left alone: it self-cleans in
@@ -463,6 +471,7 @@ class LspController {
     this.diagnosticsByPath.clear();
     this.diagnosticsDocuments = [];
     this.completionWidget.hide();
+    this.clearDocumentHighlight();
     this.hideHover();
     this.signaturePopover.hide();
     this.refreshProblems();
@@ -715,6 +724,9 @@ class LspController {
    * document does not re-request.
    */
   scheduleDocumentHighlight(file) {
+    // Invalidate both the visible decorations and an answer already in flight
+    // as soon as the editor context changes, not when the debounce expires.
+    this.clearDocumentHighlight();
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
     this.highlightTimer = setTimeout(() => {
       this.highlightTimer = null;
@@ -728,16 +740,37 @@ class LspController {
     if (!context) return null;
     const { file, record } = context;
     const position = this.getPosition(file);
-    const key = `${record.path}:${position.line}:${position.character}`;
+    const editVersion = file.editVersion;
+    const key = `${file.id}:${record.path}:${record.generation}:${editVersion}:${position.line}:${position.character}`;
     if (key === this.lastHighlightKey) return null;
     this.lastHighlightKey = key;
     const token = ++this.highlightToken;
-    const result = await this.api.documentHighlight?.({ path: record.path, position });
-    // A late answer describes a caret that has moved on.
-    if (token !== this.highlightToken) return null;
-    if (this.editor.tabManager?.activeFile !== file) return null;
-    const now = this.getPosition(file);
-    if (now.line !== position.line || now.character !== position.character) return null;
+    const line = file.lines?.[position.line]?.getText?.() || "";
+    const symbol = LspPositions.wordRangeAt(line, position.character);
+    const highlightContext = {
+      file,
+      record,
+      editVersion,
+      position,
+      symbolRange: symbol.text ? { start: symbol.start, end: symbol.end } : null,
+    };
+    this.highlightContext = highlightContext;
+    // The feature request must observe the same document version as the
+    // server. Changes are queued independently over IPC, so wait for them and
+    // revalidate before sending the request.
+    await this.waitForPendingChanges(file);
+    if (!this.isHighlightContextCurrent(highlightContext, token)) return null;
+    let result = null;
+    try {
+      result = await this.api.documentHighlight?.({ path: record.path, position });
+    } catch (error) {
+      if (token === this.highlightToken) {
+        console.warn("[LSP] Document highlights failed", error);
+        this.clearDocumentHighlight();
+      }
+      return null;
+    }
+    if (!this.isHighlightContextCurrent(highlightContext, token)) return null;
     if (!result?.success) {
       // A server that cannot do this is not an error worth interrupting for;
       // the command simply does nothing.
@@ -747,6 +780,32 @@ class LspController {
     }
     this.renderDocumentHighlight(result.highlights || []);
     return result.highlights || [];
+  }
+
+  isHighlightContextCurrent(context, token) {
+    if (!context || token !== this.highlightToken) return false;
+    const { file, record, editVersion, position } = context;
+    if (this.editor.tabManager?.activeFile !== file || !this.isRecordCurrent(file, record)) return false;
+    if (file.editVersion !== editVersion) return false;
+    const now = this.getPosition(file);
+    return now.line === position.line && now.character === position.character;
+  }
+
+  clearDocumentHighlightOutsideSymbol(position) {
+    const context = this.highlightContext;
+    if (!context) return;
+    const range = context.symbolRange;
+    if (this.editor.tabManager?.activeFile !== context.file || !position || !range ||
+        position.row !== context.position.line + 1 ||
+        position.column < range.start || position.column > range.end) {
+      this.clearDocumentHighlight();
+    }
+  }
+
+  handleCursorChange() {
+    const file = this.editor.tabManager?.activeFile;
+    if (file) this.scheduleDocumentHighlight(file);
+    else this.clearDocumentHighlight();
   }
 
   /** Draw the occurrence rectangles, reusing the diagnostic overlay geometry. */
@@ -783,9 +842,10 @@ class LspController {
   clearDocumentHighlight() {
     this.highlightToken += 1;
     this.lastHighlightKey = "";
+    this.highlightContext = null;
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
     this.highlightTimer = null;
-    for (const node of this.highlightNodes) node.style.display = "none";
+    for (const node of this.highlightNodes || []) node.style.display = "none";
   }
 
   /**
@@ -1330,12 +1390,13 @@ class LspController {
    * This is off when the user turns it off; the manual command always works.
    */
   handlePointerMove(event) {
+    const position = this.positionFromPointer(event);
+    this.clearDocumentHighlightOutsideSymbol(position);
     if (!this.autoHoverEnabled()) {
       this.cancelAutoHover();
       return;
     }
     if (this.hoverPopover?.isVisible) return;
-    const position = this.positionFromPointer(event);
     if (!position) {
       this.cancelAutoHover();
       return;

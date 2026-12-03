@@ -104,7 +104,9 @@ class Events {
   }
   // Custom Event
   cursorMove(arg) {}
-  cursorChange(arg) {}
+  cursorChange(arg) {
+    this.editor.lspController?.handleCursorChange?.(arg);
+  }
   cursorDisabled(arg) {}
   cursorEnabled(arg) {}
   onSelect(arg) {}
