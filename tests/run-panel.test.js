@@ -612,6 +612,60 @@ test("Clear hides the facts line again", async () => {
   assert.equal(h.panel.infoResult.textContent, "");
 });
 
+// A cleared log is empty because the user emptied it, not because the program
+// printed nothing. It goes back to the prompt instead of reporting a result.
+
+test("Clear goes back to the prompt, not to a no-output message", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "running" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "before\n" });
+
+  h.panel.onClear();
+
+  assert.match(h.panel.log.renderedText, /Press Run to execute main\.py/);
+  assert.doesNotMatch(h.panel.log.renderedText, /No output/);
+});
+
+test("Clear on a finished run also goes back to the prompt", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "success" });
+  h.send({ type: "exit", runId: "run-1", exitCode: 0, durationMs: 30 });
+
+  h.panel.onClear();
+
+  assert.match(h.panel.log.renderedText, /Press Run to execute main\.py/);
+  assert.doesNotMatch(h.panel.log.renderedText, /No output/);
+});
+
+test("Clear on an unrunnable file explains that file, not a missing output", async () => {
+  const h = harness({
+    file: fileNode({ id: 4, name: "notes.md", path: "/project/notes.md", language: "markdown" }),
+  });
+
+  h.panel.onClear();
+
+  assert.match(h.panel.log.renderedText, /markdown/);
+  assert.doesNotMatch(h.panel.log.renderedText, /No output/);
+});
+
+test("a run that prints nothing after a Clear still reports no output", async () => {
+  const h = harness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "running" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "before\n" });
+  h.panel.onClear();
+  h.send({ type: "state", runId: "run-1", state: "success" });
+
+  // A second run resets the cleared state, so its silence is a result again.
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "success" });
+
+  assert.match(h.panel.log.renderedText, /No output/);
+  assert.doesNotMatch(h.panel.log.renderedText, /Press Run to execute/);
+});
+
 test("Clear forgets the run it described, not just its text", async () => {
   const h = harness({ file: fileNode() });
   await h.panel.run();
@@ -1126,6 +1180,180 @@ test("destroying the panel drops held events, which nothing could claim", async 
 
   h.panel.destroy();
   assert.equal(h.panel.unclaimedEvents.length, 0);
+});
+
+// ---- Switching files ------------------------------------------------------
+
+// The log is shared by the files of the window: output already on screen stays
+// there. The only thing that goes stale is the placeholder, which names a file.
+
+/** A tab manager that can broadcast an active-file change, as the real one does. */
+function tabManagerWith(file) {
+  const listeners = new Set();
+  return {
+    activeFile: file,
+    onActiveTabChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    switchTo(next) {
+      this.activeFile = next;
+      for (const listener of [...listeners]) listener(next);
+    },
+    get listenerCount() {
+      return listeners.size;
+    },
+  };
+}
+
+function switchHarness({ file, visible = true } = {}) {
+  const tabManager = tabManagerWith(file);
+  const calls = [];
+  let emit = null;
+  const api = {
+    onRunEvent(callback) {
+      emit = callback;
+      return () => { emit = null; };
+    },
+    async startRun(request) {
+      calls.push(["start", request]);
+      return { ok: true, runId: "run-1" };
+    },
+  };
+  const document = createDocument();
+  const globals = loadGlobals(
+    ["src/js/core/Path.js", "src/js/run/RunController.js", "src/js/run/RunPanel.js"],
+    "RunPanel",
+    { document, window: {} },
+  );
+  const editor = {
+    api,
+    fileExplorer: { rootPath: "/project" },
+    tabManager,
+    bottomPanelManager: { visible, activePanelId: "run" },
+  };
+  const panel = new globals(editor);
+  return { panel, editor, tabManager, calls, send: (event) => emit?.(event) };
+}
+
+test("switching to a file that has never run refreshes the empty state", () => {
+  const h = switchHarness({ file: fileNode() });
+  assert.match(h.panel.log.renderedText, /Press Run to execute main\.py/);
+
+  h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
+
+  // The line names the file, so leaving it is the bug: it would still say main.py.
+  assert.match(h.panel.log.renderedText, /Press Run to execute other\.js/);
+  assert.doesNotMatch(h.panel.log.renderedText, /main\.py/);
+});
+
+test("switching to a file that cannot run explains why, for that file", () => {
+  const h = switchHarness({ file: fileNode() });
+  h.tabManager.switchTo(
+    fileNode({ id: 3, name: "notes.md", path: "/project/notes.md", language: "markdown" }),
+  );
+
+  assert.match(h.panel.log.renderedText, /markdown/);
+  assert.doesNotMatch(h.panel.log.renderedText, /main\.py/);
+});
+
+test("switching files with no active file does not throw or keep the old name", () => {
+  const h = switchHarness({ file: fileNode() });
+  h.tabManager.switchTo(null);
+
+  assert.match(h.panel.log.renderedText, /Open a file to run it/);
+  assert.doesNotMatch(h.panel.log.renderedText, /main\.py/);
+});
+
+test("switching to a file whose run has finished leaves the output alone", async () => {
+  const h = switchHarness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "from python\n" });
+  h.send({ type: "state", runId: "run-1", state: "success" });
+  h.send({ type: "exit", runId: "run-1", exitCode: 0, durationMs: 40 });
+
+  h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
+
+  // Output is shared, not per file: it stays exactly as the run left it.
+  assert.match(h.panel.log.renderedText, /from python/);
+  assert.doesNotMatch(h.panel.log.renderedText, /Press Run to execute/);
+});
+
+test("a live run keeps its output when the user looks at another file", async () => {
+  const h = switchHarness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "running" });
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "still here\n" });
+
+  h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
+
+  assert.match(h.panel.log.renderedText, /still here/);
+  // And the run itself was never touched.
+  assert.equal(h.calls.filter(([kind]) => kind === "start").length, 1);
+});
+
+test("output that arrives while another file is shown is kept and drawn on return", async () => {
+  const h = switchHarness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "running" });
+
+  h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "python only\n" });
+
+  // The run is not the visible file's, so it is not drawn over what is on screen.
+  assert.doesNotMatch(h.panel.log.renderedText, /python only/);
+
+  // Nothing was lost: coming back draws it.
+  h.tabManager.switchTo(fileNode());
+  assert.match(h.panel.log.renderedText, /python only/);
+});
+
+test("a file switch never clears output the user is reading", async () => {
+  const h = switchHarness({ file: fileNode() });
+  await h.panel.run();
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "keep me\n" });
+  h.send({ type: "state", runId: "run-1", state: "success" });
+  const before = h.panel.log.renderedText;
+
+  h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
+  h.tabManager.switchTo(fileNode({ id: 3, name: "notes.md", path: "/project/notes.md", language: "markdown" }));
+
+  assert.equal(h.panel.log.renderedText, before);
+  assert.equal(h.panel.entryNodes.size > 0, true);
+});
+
+test("a hidden Output panel is not repainted on a file switch", () => {
+  const h = switchHarness({ file: fileNode(), visible: false });
+  const before = h.panel.log.renderedText;
+
+  h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
+
+  assert.equal(h.panel.log.renderedText, before);
+});
+
+test("another bottom panel showing means Output is not repainted", () => {
+  const h = switchHarness({ file: fileNode() });
+  h.editor.bottomPanelManager.activePanelId = "terminal";
+  const before = h.panel.log.renderedText;
+
+  h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
+
+  assert.equal(h.panel.log.renderedText, before);
+});
+
+test("the panel joins the tab strip's existing notification, and leaves it on destroy", () => {
+  const h = switchHarness({ file: fileNode() });
+  assert.equal(h.tabManager.listenerCount, 1);
+
+  h.panel.destroy();
+  assert.equal(h.tabManager.listenerCount, 0);
+});
+
+test("subscribing twice does not register the tab listener twice", () => {
+  const h = switchHarness({ file: fileNode() });
+  h.panel.subscribeActiveTab();
+  h.panel.subscribeActiveTab();
+  assert.equal(h.tabManager.listenerCount, 1);
 });
 
 // ---- Subscriptions --------------------------------------------------------

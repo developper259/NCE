@@ -36,6 +36,9 @@ const UNRUNNABLE_REASONS = Object.freeze({
 class RunPanel {
   static RUNNABLE = RUNNABLE;
 
+  /** The bottom panel id this view is registered under. */
+  static PANEL_ID = "run";
+
   /**
    * How many events one unclaimed run may hold.
    *
@@ -98,6 +101,9 @@ class RunPanel {
     /** True while the view should follow new output. */
     this.following = true;
     this.unsubscribe = null;
+    this.unsubscribeActiveTab = null;
+    /** True when the user cleared the log, so the placeholder is a prompt. */
+    this.cleared = false;
     /**
      * Events that arrived before any controller had adopted their run id.
      *
@@ -131,8 +137,62 @@ class RunPanel {
 
     this.log.addEventListener("scroll", () => this.syncFollow());
 
+    this.subscribeActiveTab();
     this.subscribe();
     this.render();
+  }
+
+  /**
+   * Repaint when the active file changes.
+   *
+   * The tab strip already broadcasts this through onActiveTabChange, so the
+   * panel joins that list rather than growing a second notification path.
+   */
+  subscribeActiveTab() {
+    if (typeof this.unsubscribeActiveTab === "function") return false;
+    const subscribe = this.editor.tabManager?.onActiveTabChange;
+    if (typeof subscribe !== "function") return false;
+    const unsubscribe = subscribe.call(this.editor.tabManager, () => this.onActiveFileChange());
+    this.unsubscribeActiveTab = typeof unsubscribe === "function" ? unsubscribe : null;
+    return true;
+  }
+
+  /**
+   * True when the Output panel is the one on screen.
+   *
+   * "Open" is not enough: another panel can be showing in the same slot, and
+   * repainting a hidden view would be work nobody can see.
+   */
+  isPanelVisible() {
+    const manager = this.editor.bottomPanelManager;
+    if (!manager) return true;
+    return manager.visible === true && manager.activePanelId === RunPanel.PANEL_ID;
+  }
+
+  /**
+   * The active file changed: refresh the placeholder, never the output.
+   *
+   * The log is shared by the files of this window, and output already on screen
+   * belongs to whoever produced it: a tab switch must not wipe it or rebuild it
+   * from another controller. The only thing that goes stale is the empty state,
+   * which names the file, so it is refreshed only while there is no output.
+   */
+  onActiveFileChange() {
+    if (!this.isPanelVisible()) return false;
+    // Output already on screen is never touched: it belongs to whoever produced
+    // it, and a tab switch is not a reason to clear what the user is reading.
+    if (this.entryNodes.size > 0) return false;
+
+    // Nothing is drawn yet. Either this file has output that was never drawn
+    // (it ran while another file was on screen), or it has none at all and the
+    // placeholder has to name it instead of the file the user just left.
+    const entries = this.controller.entries;
+    if (entries.length > 0) {
+      this.clearLogNodes();
+      for (const entry of entries) this.renderEntry(entry);
+    }
+    this.render();
+    return true;
   }
 
   /**
@@ -354,6 +414,8 @@ class RunPanel {
 
   destroy() {
     this.unsubscribeEvents();
+    if (typeof this.unsubscribeActiveTab === "function") this.unsubscribeActiveTab();
+    this.unsubscribeActiveTab = null;
     this.entryNodes.clear();
     // Nothing can claim a held event once the panel is gone.
     this.unclaimedEvents = [];
@@ -489,7 +551,9 @@ class RunPanel {
     const hasEntries = this.controller.entries.length > 0;
     const existing = this.log.querySelector?.(".run-panel-empty");
 
-    if (hasEntries || this.controller.isLive) {
+    // A cleared log shows the prompt even while the process is still live: the
+    // user emptied the view, and leaving it blank would look like a bug.
+    if (hasEntries || (this.controller.isLive && !this.cleared)) {
       if (existing) existing.remove();
       return;
     }
@@ -504,7 +568,10 @@ class RunPanel {
   }
 
   emptyText() {
-    if (this.controller.state === RunController.STATES.IDLE) {
+    // A cleared log is empty on purpose, so it goes back to the prompt. The run
+    // may still be live (Clear does not stop it), and "No output." would read
+    // as a result when it is only the state of the view.
+    if (this.cleared || this.controller.state === RunController.STATES.IDLE) {
       const file = this.editor.tabManager?.activeFile;
       const target = RunPanel.describeRunTarget(file);
       return target.runnable
@@ -700,6 +767,9 @@ class RunPanel {
 
     this.lastPath = file.path;
     controller.begin(snapshot, null);
+    // A new run is not a cleared log: its own empty state, if it prints nothing,
+    // is a result and has to say so.
+    this.cleared = false;
     if (file.path === this.visiblePath) {
       this.clearLogNodes();
       this.following = true;
@@ -832,6 +902,10 @@ class RunPanel {
   clear() {
     this.controller.clear();
     this.clearLogNodes();
+    // The log is empty because the user emptied it, not because the run printed
+    // nothing: the placeholder goes back to the prompt rather than reporting a
+    // result. The next run clears this again.
+    this.cleared = true;
     this.renderEmptyState();
   }
 
