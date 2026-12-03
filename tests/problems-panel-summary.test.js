@@ -9,14 +9,27 @@ class FakeElement {
     this.className = "";
     this.dataset = {};
     this.children = [];
-    this.textContent = "";
+    this._textContent = "";
     this.hidden = false;
     this.listeners = new Map();
   }
 
+  get textContent() {
+    return this.children.length
+      ? this.children.map((child) => child.textContent).join("")
+      : this._textContent;
+  }
+  set textContent(value) {
+    this.children = [];
+    this._textContent = String(value ?? "");
+  }
+
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.children.push(node); return node; }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
+  replaceChildren(...nodes) {
+    this.children = [...nodes];
+    this._textContent = "";
+  }
   setAttribute(name, value) { this.attributes = { ...(this.attributes || {}), [name]: value }; }
   removeAttribute() {}
   addEventListener(name, callback) { this.listeners.set(name, callback); }
@@ -34,7 +47,7 @@ function createPanel() {
   return { panel, ProblemsPanel };
 }
 
-test("the Problems summary reads as three severity segments, not one bold string", () => {
+test("the Problems summary preserves spaces between its severity segments", () => {
   const { panel } = createPanel();
   panel.render([{
     path: "/ws/a.ts",
@@ -47,8 +60,7 @@ test("the Problems summary reads as three severity segments, not one bold string
     ],
   }]);
 
-  // The words are unchanged: the text is what the panel always said.
-  assert.equal(panel.summary.textContent, "2 errors, 1 warning, 1 info");
+  assert.equal(panel.summary.textContent, "2 errors, 1 warning, 1 info, 0 hints");
 
   const items = panel.summary.children.filter(
     (child) => child.className === "problems-panel-summary-item",
@@ -222,7 +234,7 @@ test("a zero count is not coloured, so an empty severity stays quiet", () => {
     ],
   }]);
 
-  assert.equal(panel.summary.textContent, "1 error, 0 warnings, 0 info");
+  assert.equal(panel.summary.textContent, "1 error, 0 warnings, 0 infos, 0 hints");
   const items = panel.summary.children.filter(
     (child) => child.className === "problems-panel-summary-item",
   );

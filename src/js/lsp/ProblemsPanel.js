@@ -94,9 +94,6 @@ class ProblemsPanel {
       left.path.localeCompare(right.path) ||
       left.diagnostic.range.start.line - right.diagnostic.range.start.line);
     this.lastEntries = entries;
-    this.summary.textContent = `${counts.errors} error${counts.errors === 1 ? "" : "s"}, `
-      + `${counts.warnings} warning${counts.warnings === 1 ? "" : "s"}, `
-      + `${counts.infos} info`;
     this.renderSummary(counts);
     this.renderEntries(entries);
   }

@@ -333,6 +333,8 @@
 
 .problems-panel-summary-separator {
   color: var(--text-tertiary);
+  /* Each separator is its own flex item; preserve its literal trailing space. */
+  white-space: pre;
 }
 
 .problems-panel-servers {

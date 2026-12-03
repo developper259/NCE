@@ -1804,9 +1804,9 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
   );
   await nextFrame();
   check(
-    document.querySelector(".problems-panel-summary").textContent
-      .startsWith("2 errors, 1 warning, 1 info"),
-    "Problems panel reflects the same counts",
+    document.querySelector(".problems-panel-summary").textContent ===
+      "2 errors, 1 warning, 1 info, 0 hints",
+    "Problems panel reflects all counts with spaces between them",
   );
   // The counts are header text, not a heading: same size and weight as the
   // server status beside them, and severity carried per segment in the same
@@ -1824,7 +1824,13 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
       `vs ${serversStyle.fontSize})`,
   );
   const summaryItems = [...summary.querySelectorAll(".problems-panel-summary-item")];
-  check(summaryItems.length === 3, "Problems counts are three severity segments");
+  check(summaryItems.length === 4, "Problems counts are four severity segments");
+  const separators = [...summary.querySelectorAll(".problems-panel-summary-separator")];
+  check(
+    separators.length === 3 && separators.every((separator) =>
+      getComputedStyle(separator).whiteSpace === "pre"),
+    "literal separator spaces remain visible between flex items",
+  );
   const errorItem = summaryItems.find((item) => item.dataset.severity === "error");
   const warningItem = summaryItems.find((item) => item.dataset.severity === "warning");
   const infoItem = summaryItems.find((item) => item.dataset.severity === "info");
