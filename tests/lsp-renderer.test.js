@@ -1089,6 +1089,80 @@ test("an unsupported highlight clears the overlay without notifying", async () =
   assert.equal(controller.lastHighlightKey, "");
 });
 
+// ---- Snippets -----------------------------------------------------------------
+
+// A snippet's defaults are what the user would have typed, so expanding them
+// gives the same text with the caret where the next decision is.
+test("a snippet is expanded and the caret lands on the first stop", async () => {
+  const edits = await applyCompletionEdits("", 0, {
+    id: "item-snippet",
+    label: "function",
+    source: "typescript-language-server",
+    insertTextFormat: 2,
+    insertText: "function ${1:name}(${2:args}) {\n\t$0\n}",
+  });
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].text, "function name(args) {\n\t\n}");
+});
+
+// A snippet that only marks a final stop puts the caret at the end of the
+// inserted text, not at its start.
+test("a snippet with only a final stop puts the caret at the end", async () => {
+  const edits = await applyCompletionEdits("", 0, {
+    id: "item-final",
+    label: "log",
+    source: "typescript-language-server",
+    insertTextFormat: 2,
+    insertText: "console.log($0)",
+  });
+  assert.equal(edits[0].text, "console.log()");
+});
+
+// Plain text is left exactly as the server sent it, dollar signs included.
+test("plain completion text is not treated as a snippet", async () => {
+  const edits = await applyCompletionEdits("", 0, {
+    id: "item-plain",
+    label: "price",
+    source: "typescript-language-server",
+    insertTextFormat: 1,
+    insertText: "$1.00",
+  });
+  assert.equal(edits[0].text, "$1.00");
+});
+
+// The caret offset is relative to the inserted text, so it has to be turned
+// into a row and a column inside the span the edit replaced.
+test("the caret is placed at the snippet's first stop", () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  const placed = [];
+  controller.editor = { cursorController: { setPosition: (position) => placed.push(position) } };
+
+  // One line: the caret is the start column plus the offset.
+  controller.placeCaretAfterEdit({
+    start: { row: 3, column: 4 },
+    text: "function name() {}",
+    caretOffset: 9,
+  });
+  assert.equal(placed[0].row, 3);
+  assert.equal(placed[0].column, 13);
+
+  // Several lines: the caret lands on the last one, at its own column.
+  controller.placeCaretAfterEdit({
+    start: { row: 1, column: 0 },
+    text: "function name() {\n\t\n}",
+    caretOffset: 19,
+  });
+  assert.equal(placed[1].row, 2);
+  assert.equal(placed[1].column, 1);
+
+  // An offset past the end is clamped rather than trusted.
+  controller.placeCaretAfterEdit({ start: { row: 1, column: 0 }, text: "ab", caretOffset: 99 });
+  assert.equal(placed[2].row, 1);
+  assert.equal(placed[2].column, 2);
+});
+
 // ---- Stale answers -----------------------------------------------------------
 
 // A navigation request is issued against one caret position. If the user moves

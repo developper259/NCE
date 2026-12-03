@@ -1071,6 +1071,19 @@ class LspController {
     }
     const file = session.file;
     if (this.documents.get(file.id) !== session.record) return;
+    // insertTextFormat 2 means the text is a snippet. The editor has no tab-stop
+    // engine, so the defaults are expanded and the caret is put on the first
+    // stop: the text is what the user would have typed, and the caret is where
+    // the next decision is.
+    const snippet = item.insertTextFormat === 2;
+    const expand = (value) => {
+      if (!snippet || typeof value !== "string") return { text: value, caretOffset: null };
+      return LspPositions.expandSnippet(value, {
+        fileName: file.path ? String(file.path).split(/[\\/]/).pop() : "",
+        directory: file.path ? String(file.path).replace(/[\\/][^\\/]*$/, "") : "",
+        line: file.row - 1,
+      });
+    };
     const edits = [];
     const currentVersionMatches = file.editVersion === session.editVersion;
     const textEdit = currentVersionMatches && LspPositions.isValidRange(item.textEdit?.range)
@@ -1078,7 +1091,10 @@ class LspController {
       : null;
     if (textEdit) {
       const range = LspPositions.editorRange(textEdit.range, file.lines.length);
-      if (range) edits.push({ ...range, text: textEdit.newText });
+      if (range) {
+        const expanded = expand(textEdit.newText);
+        edits.push({ ...range, text: expanded.text, caretOffset: expanded.caretOffset });
+      }
     }
     if (!edits.length) {
       const line = file.lines[file.row - 1]?.getText?.() || "";
@@ -1086,10 +1102,12 @@ class LspController {
       // character (for example the dot in `object.`) must stay in place.
       let start = Math.min(file.column, line.length);
       while (start > 0 && LspPositions.isWordCharacter(line[start - 1])) start -= 1;
+      const expanded = expand(item.insertText ?? item.label ?? "");
       edits.push({
         start: { row: file.row, column: start },
         end: { row: file.row, column: file.column },
-        text: item.insertText ?? item.label ?? "",
+        text: expanded.text,
+        caretOffset: expanded.caretOffset,
       });
     }
     if (currentVersionMatches && Array.isArray(item.additionalTextEdits)) {
@@ -1102,13 +1120,44 @@ class LspController {
     edits.sort((left, right) =>
       right.start.row - left.start.row ||
       right.start.column - left.start.column);
+    // The caret only follows the snippet when the main edit is the last one
+    // applied, which is the case when it sits after every additional edit.
+    const mainEdit = edits[edits.length - 1];
     for (const edit of edits) {
       this.editor.writerController.applyRangeEdit(edit.start, edit.end, edit.text, {
         source: "lsp.completion",
         ensureVisible: false,
       });
     }
+    if (mainEdit && Number.isSafeInteger(mainEdit.caretOffset)) {
+      this.placeCaretAfterEdit(mainEdit);
+    }
     this.completionSession = null;
+  }
+
+  /**
+   * Put the caret where the snippet asked for it.
+   *
+   * The offset is relative to the inserted text, so it is converted to a row and
+   * a column inside the span the edit replaced. The editor is not asked to move
+   * the caret when it cannot: a caret in the wrong place is worse than one that
+   * stayed where the user left it.
+   */
+  placeCaretAfterEdit(edit) {
+    const text = String(edit.text ?? "");
+    const offset = Math.min(Math.max(edit.caretOffset, 0), text.length);
+    const before = text.slice(0, offset).split("\n");
+    const row = edit.start.row + before.length - 1;
+    const column = before.length === 1
+      ? edit.start.column + before[0].length
+      : before[before.length - 1].length;
+    const cursor = this.editor.cursorController;
+    if (!cursor || typeof cursor.setPosition !== "function") return;
+    try {
+      cursor.setPosition({ row, column });
+    } catch {
+      // A caret that cannot be placed leaves the user where they were.
+    }
   }
 
   shouldTriggerCompletion(character, file) {

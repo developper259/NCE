@@ -520,7 +520,9 @@ export class LspSession implements LspServerSessionLike {
             dynamicRegistration: true,
             contextSupport: true,
             completionItem: {
-              snippetSupport: false,
+              // The renderer expands the defaults and places the caret on the
+              // first stop, so a server may send a snippet.
+              snippetSupport: true,
               insertReplaceSupport: false,
               documentationFormat: ["markdown", "plaintext"],
               resolveSupport: { properties: ["documentation", "detail", "additionalTextEdits"] },
