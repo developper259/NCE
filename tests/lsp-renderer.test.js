@@ -176,6 +176,7 @@ test("typed trigger characters dispatch without throwing on ready sessions", () 
   controller.editor = { tabManager: { activeFile: file } };
   controller.documents = new Map([[file.id, { path: file.path }]]);
   controller.completionWidget = { isVisible: false };
+  controller.signaturePopover = { isVisible: false };
   controller.queueChange = () => {};
   controller.scheduleAutoCompletion = (_file, character) => scheduled.push(["completion", character]);
   controller.scheduleSignatureHelp = () => scheduled.push(["signature"]);
@@ -215,6 +216,7 @@ test("completion ignores dots typed inside quoted strings", () => {
   controller.editor = { tabManager: { activeFile: quoted } };
   controller.documents = new Map([[1, { path: "/ws/main.ts" }]]);
   controller.completionWidget = { isVisible: false };
+  controller.signaturePopover = { isVisible: false };
   controller.queueChange = () => {};
   controller.scheduleAutoCompletion = (_file, character) => scheduled.push(character);
   controller.scheduleSignatureHelp = () => {};
@@ -916,6 +918,69 @@ test("an incomplete list is requested again when the prefix changes", async () =
   // The same prefix does not ask twice.
   controller.updateCompletionPrefix(file);
   assert.deepEqual(scheduled, ["completion"]);
+});
+
+// The signature popup used to print every label as plain text and then skip
+// every later refresh, so the active parameter stayed on the first one for the
+// whole call. It now marks the parameter the caret is on, in both label forms.
+test("the signature popup marks the active parameter", () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const document = {
+    createElement: (tagName) => ({
+      tagName: String(tagName).toUpperCase(),
+      className: "",
+      children: [],
+      textContent: "",
+      classList: { toggle() {} },
+      appendChild(node) { this.children.push(node); return node; },
+    }),
+    createTextNode: (text) => ({ textContent: String(text), className: "" }),
+  };
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", {
+    LspPositions,
+    document,
+  });
+  const controller = Object.create(LspController.prototype);
+  const help = {
+    signatures: [{
+      label: "createUser(name, age, email)",
+      parameters: [
+        { label: [11, 4] },
+        { label: [17, 3], documentation: "The age in years." },
+        { label: [22, 5] },
+      ],
+    }],
+    activeSignature: 0,
+    activeParameter: 1,
+    source: "typescript-language-server",
+  };
+  const content = controller.renderSignatureContent(help);
+  const line = content.children[0];
+  const emphasised = line.children.find((child) => child.className === "lsp-signature-parameter");
+  assert.ok(emphasised, "the active parameter is a distinct element");
+  assert.equal(emphasised.textContent, "age");
+  // The label is still whole, in order, around the emphasis.
+  const text = line.children.map((child) => child.textContent).join("");
+  assert.equal(text, "createUser(name, age, email)");
+  // The active parameter's own documentation is shown, not the signature's.
+  const docs = content.children.find((child) => child.className === "lsp-signature-parameter-documentation");
+  assert.equal(docs.textContent, "The age in years.");
+});
+
+// A string parameter label is the other form servers send.
+test("a string parameter label is located inside the signature", () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const controller = Object.create(LspController.prototype);
+  assert.deepEqual(
+    plain(controller.parameterSpan("f(alpha, beta)", "beta")),
+    { start: 9, length: 4 },
+  );
+  // A label the signature does not contain leaves it plain rather than
+  // highlighting the wrong text.
+  assert.equal(controller.parameterSpan("f(alpha)", "gamma"), null);
+  // An out-of-range offset pair is rejected too.
+  assert.equal(controller.parameterSpan("f(a)", [4, 9]), null);
 });
 
 // ---- Document synchronization races -------------------------------------------

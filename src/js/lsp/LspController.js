@@ -177,7 +177,11 @@ class LspController {
       if (this.shouldRequestCompletion(typedCharacter, file)) {
         this.scheduleAutoCompletion(file, typedCharacter);
       }
-      if (this.getTriggerCharacters("signature").includes(typedCharacter)) {
+      // While the signature popup is open every typed character can move the
+      // active parameter (a comma, the first letter of an argument), so it is
+      // refreshed on input, not only on the server's trigger characters.
+      if (this.signaturePopover.isVisible ||
+          this.getTriggerCharacters("signature").includes(typedCharacter)) {
         this.scheduleSignatureHelp(file);
       }
     }
@@ -947,7 +951,9 @@ class LspController {
     this.signatureTimer = setTimeout(() => {
       this.signatureTimer = null;
       if (this.editor.tabManager?.activeFile !== file) return;
-      if (this.signaturePopover.isVisible) return;
+      // A visible popup is refreshed, not skipped. Returning here meant the
+      // signature froze on the first `(` and never followed the arguments, so
+      // the active parameter stayed on the first one for the whole call.
       void this.signatureHelp();
     }, 80);
   }
@@ -1048,27 +1054,106 @@ class LspController {
       return null;
     }
     if (!result.help?.signatures?.length) {
-      this.notify("No signature information.", "info");
+      // The caret left the call: the popup must not linger over unrelated code.
+      this.signaturePopover.hide();
       return null;
     }
+    const content = this.renderSignatureContent(result.help);
+    const anchor = this.editor.cD?.getBoundingClientRect?.();
+    this.signaturePopover.setContent(content);
+    if (anchor) this.signaturePopover.showAt(anchor.right, anchor.bottom, { width: 440 });
+    return result.help;
+  }
+
+  /**
+   * Build the signature popup, marking the active parameter.
+   *
+   * The server says which signature and which parameter the caret is on. The
+   * popup used to print every label as plain text, so a call with three
+   * arguments looked the same on the first and on the second. The active
+   * signature is the only one shown in full; the others stay listed so a
+   * user can see there are overloads, and the active parameter is emphasised
+   * inside the label.
+   */
+  renderSignatureContent(help) {
     const content = document.createElement("div");
     content.className = "lsp-signature-content";
-    for (const signature of result.help.signatures) {
+    const signatures = help.signatures || [];
+    const activeIndex = Math.min(
+      Math.max(Number.isSafeInteger(help.activeSignature) ? help.activeSignature : 0, 0),
+      Math.max(signatures.length - 1, 0),
+    );
+    signatures.forEach((signature, index) => {
       const line = document.createElement("div");
       line.className = "lsp-signature-line";
-      line.textContent = signature.label;
+      line.classList.toggle("is-active", index === activeIndex);
+      this.appendSignatureLabel(line, signature, index === activeIndex ? help.activeParameter : -1);
       content.appendChild(line);
+      if (index !== activeIndex) return;
       if (signature.documentation) {
         const documentation = document.createElement("div");
         documentation.className = "lsp-signature-documentation";
         documentation.textContent = signature.documentation;
         content.appendChild(documentation);
       }
+      const parameter = this.activeParameterInfo(signature, help.activeParameter);
+      if (parameter?.documentation) {
+        const documentation = document.createElement("div");
+        documentation.className = "lsp-signature-parameter-documentation";
+        documentation.textContent = parameter.documentation;
+        content.appendChild(documentation);
+      }
+    });
+    return content;
+  }
+
+  /** The parameter the caret is on, resolved from either label form. */
+  activeParameterInfo(signature, activeParameter) {
+    const parameters = signature?.parameters || [];
+    if (!Number.isSafeInteger(activeParameter) || activeParameter < 0) return null;
+    return parameters[activeParameter] || null;
+  }
+
+  /**
+   * Write a signature label, emphasising the active parameter.
+   *
+   * A parameter label is either a string to find inside the signature label or
+   * an [offset, length] pair into it, which is what most servers send. Both
+   * forms are handled; an unreadable label leaves the signature plain rather
+   * than guessing a range and highlighting the wrong text.
+   */
+  appendSignatureLabel(container, signature, activeParameter) {
+    const label = String(signature?.label || "");
+    const parameter = this.activeParameterInfo(signature, activeParameter);
+    const span = this.parameterSpan(label, parameter?.label);
+    if (!span) {
+      container.textContent = label;
+      return;
     }
-    const anchor = this.editor.cD?.getBoundingClientRect?.();
-    this.signaturePopover.setContent(content);
-    if (anchor) this.signaturePopover.showAt(anchor.right, anchor.bottom, { width: 440 });
-    return result.help;
+    if (span.start > 0) container.appendChild(document.createTextNode(label.slice(0, span.start)));
+    const emphasised = document.createElement("span");
+    emphasised.className = "lsp-signature-parameter";
+    emphasised.textContent = label.slice(span.start, span.start + span.length);
+    container.appendChild(emphasised);
+    if (span.start + span.length < label.length)
+      container.appendChild(document.createTextNode(label.slice(span.start + span.length)));
+  }
+
+  /** Resolve a parameter label to an offset and a length inside the signature. */
+  parameterSpan(label, parameterLabel) {
+    if (Array.isArray(parameterLabel) && parameterLabel.length === 2) {
+      const start = Number(parameterLabel[0]);
+      const length = Number(parameterLabel[1]);
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length)) return null;
+      if (start < 0 || length <= 0 || start + length > label.length) return null;
+      return { start, length };
+    }
+    if (typeof parameterLabel === "string" && parameterLabel) {
+      const start = label.indexOf(parameterLabel);
+      if (start < 0) return null;
+      return { start, length: parameterLabel.length };
+    }
+    return null;
   }
 
   async definition() { return this.navigateLocations("definition", "Go to Definition"); }

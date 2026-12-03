@@ -60,6 +60,27 @@
   font-weight: 600;
 }
 
+/* An overload that is not the active one stays readable but recedes, so the
+   popup does not read as several equally current signatures. */
+.lsp-signature-line:not(.is-active) {
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+/* The parameter the caret is on. The accent is used sparingly across NCE, and
+   this is the one place in the popup that needs to be found at a glance. */
+.lsp-signature-parameter {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lsp-signature-parameter-documentation {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
 .lsp-hover-content p,
 .lsp-hover-content ul,
 .lsp-hover-content ol {
