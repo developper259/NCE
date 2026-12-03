@@ -766,17 +766,30 @@ test("automatic hover is delayed, cancellable and configurable", async () => {
   const controller = Object.create(LspController.prototype);
   controller.hoverToken = 0;
   controller.hoverTimer = null;
+  controller.hoverCloseTimer = null;
   controller.hoverPointer = null;
+  controller.hoverSource = null;
   controller.hoverPopover = { isVisible: false, hide() {} };
+  const file = {
+    id: 1,
+    path: "/ws/a.ts",
+    row: 1,
+    column: 1,
+    editVersion: 0,
+    contentGeneration: 1,
+    lines: makeFile("alpha\nbeta").lines,
+  };
+  const record = { fileId: file.id, filePath: file.path, path: file.path, generation: 1 };
   controller.editor = {
-    tabManager: { activeFile: { id: 1, path: "/ws/a.ts", row: 1, column: 1 } },
+    tabManager: { activeFile: file },
     settingsManager: { get: () => ({ hoverAuto: true, hoverDelay: 5 }) },
     cursorController: {
-      positionFromClientCoordinates: () => ({ row: 2, column: 4 }),
+      positionFromClientCoordinates: () => ({ row: 1, column: 2 }),
     },
   };
+  controller.documents = new Map([[file.id, record]]);
   const requested = [];
-  controller.getActiveContext = () => ({ file: controller.editor.tabManager.activeFile, record: {} });
+  controller.getActiveContext = () => ({ file: controller.editor.tabManager.activeFile, record });
   controller.requestHover = (_context, position) => { requested.push(position); return Promise.resolve(null); };
 
   // A pointer move schedules, it does not request immediately.
@@ -784,13 +797,19 @@ test("automatic hover is delayed, cancellable and configurable", async () => {
   assert.deepEqual(requested, []);
   assert.ok(controller.hoverTimer, "the request is pending");
 
-  // Moving to another position cancels the pending one.
-  controller.editor.cursorController.positionFromClientCoordinates = () => ({ row: 5, column: 0 });
+  // Small pointer motion within the same symbol keeps the original timer.
+  const sameSymbolTimer = controller.hoverTimer;
+  controller.editor.cursorController.positionFromClientCoordinates = () => ({ row: 1, column: 4 });
   controller.handlePointerMove({ clientX: 10, clientY: 40 });
+  assert.equal(controller.hoverTimer, sameSymbolTimer);
+
+  // Moving to a different symbol cancels the pending request and starts a new delay.
+  controller.editor.cursorController.positionFromClientCoordinates = () => ({ row: 2, column: 2 });
+  controller.handlePointerMove({ clientX: 10, clientY: 50 });
   assert.equal(requested.length, 0);
 
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual(plain(requested), [{ line: 4, character: 0 }]);
+  assert.deepEqual(plain(requested), [{ line: 1, character: 2 }]);
 
   // Turning the setting off stops the automatic request; the manual one still
   // goes through requestHover.
@@ -798,6 +817,74 @@ test("automatic hover is delayed, cancellable and configurable", async () => {
   controller.handlePointerMove({ clientX: 10, clientY: 10 });
   assert.equal(controller.hoverTimer, null);
   assert.equal(controller.autoHoverEnabled(), false);
+  controller.editor.settingsManager = { get: () => ({ hoverAuto: true }) };
+  assert.equal(controller.autoHoverDelay(), 2_000, "the renderer uses the shared default delay");
+});
+
+test("clicking the editor cancels automatic hover without requesting one", async () => {
+  const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", { LspPositions });
+  const file = {
+    id: 1,
+    path: "/ws/a.ts",
+    row: 1,
+    column: 1,
+    editVersion: 0,
+    lines: makeFile("alpha").lines,
+  };
+  const controller = Object.create(LspController.prototype);
+  Object.assign(controller, {
+    hoverToken: 0,
+    hoverTimer: null,
+    hoverCloseTimer: null,
+    hoverPointer: null,
+    hoverSource: null,
+    requestToken: 0,
+    completionSession: null,
+    hoverPopover: { isVisible: false, hide() {} },
+    completionWidget: { isVisible: false, hide() {} },
+    editor: {
+      tabManager: { activeFile: file },
+      editorOBJ: { contains: () => true },
+      settingsManager: { get: () => ({ hoverAuto: true, hoverDelay: 5 }) },
+      cursorController: { positionFromClientCoordinates: () => ({ row: 1, column: 2 }) },
+    },
+  });
+  controller.scheduleDocumentHighlight = () => {};
+  let requests = 0;
+  controller.getActiveContext = () => ({ file, record: {} });
+  controller.requestHover = () => { requests += 1; return Promise.resolve(null); };
+
+  controller.handlePointerMove({ clientX: 10, clientY: 10 });
+  controller.handlePointerDown({ target: {} });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  assert.equal(requests, 0);
+  assert.equal(controller.hoverTimer, null);
+});
+
+test("hover remains open across the symbol-to-popup transition, then closes after leaving", async () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const controller = Object.create(LspController.prototype);
+  let hidden = 0;
+  Object.assign(controller, {
+    hoverToken: 0,
+    hoverTimer: null,
+    hoverCloseTimer: null,
+    hoverPointer: {},
+    hoverPointerInsidePopover: false,
+    hoverSource: "pointer",
+    hoverPopover: { hide() { hidden += 1; } },
+  });
+
+  controller.scheduleHoverDismiss();
+  controller.handleHoverPopoverEnter();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(hidden, 0, "entering the popup cancels the transition close");
+
+  controller.handleHoverPopoverLeave();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(hidden, 1, "leaving both the symbol and popup closes the hover");
 });
 
 test("definition navigation accepts Windows paths with a different drive-letter case", async () => {
@@ -1036,7 +1123,13 @@ test("a hover answer for a caret that has moved is dropped", async () => {
   controller.hoverToken = 0;
   controller.hoverPopover = { isVisible: false, setContent() {}, showAt() {}, hide() {} };
   controller.renderHover = () => { controller.rendered = true; };
-  const record = { path: file.path, generation: 1 };
+  const record = {
+    fileId: file.id,
+    filePath: file.path,
+    path: file.path,
+    generation: file.contentGeneration,
+  };
+  controller.documents.set(file.id, record);
 
   const pending = controller.requestHover({ file, record }, { line: 0, character: 3 });
   await Promise.resolve();
@@ -1046,6 +1139,44 @@ test("a hover answer for a caret that has moved is dropped", async () => {
 
   assert.equal(await pending, null);
   assert.equal(controller.rendered, undefined, "the stale hover is not rendered");
+});
+
+test("a pointer hover answer is dropped after leaving its symbol", async () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController", {
+    LspPositions,
+  });
+  const file = syncFile({ row: 1, column: 3 });
+  let release = null;
+  const controller = syncFixture(file, {
+    hover: () => new Promise((resolve) => { release = resolve; }),
+  });
+  const record = {
+    fileId: file.id,
+    filePath: file.path,
+    path: file.path,
+    generation: file.contentGeneration,
+  };
+  controller.documents.set(file.id, record);
+  controller.hoverToken = 0;
+  controller.hoverCloseTimer = null;
+  controller.hoverPopover = { isVisible: false, hide() {} };
+  controller.hideHover = LspController.prototype.hideHover.bind(controller);
+  controller.hoverPointer = controller.hoverTargetAt(file, { row: 1, column: 3 }, {
+    clientX: 20,
+    clientY: 30,
+  });
+  controller.renderHover = () => { controller.rendered = true; };
+
+  const target = controller.hoverPointer;
+  const pending = controller.requestHover({ file, record }, target.position, {
+    pointerTarget: target,
+  });
+  await Promise.resolve();
+  controller.hideHover();
+  release({ success: true, hover: { contents: "old symbol" } });
+
+  assert.equal(await pending, null);
+  assert.equal(controller.rendered, undefined, "the popup is not recreated after pointerleave");
 });
 
 // Signature help has the same contract: an answer for a caret that has moved
@@ -1568,7 +1699,10 @@ test("destroy clears every debounce the controller owns", () => {
     editor: { editorOBJ: null, diagnosticsOutput: null },
   });
   // Real timers that would keep the process alive if they were not cleared.
-  const fields = ["signatureTimer", "hoverTimer", "autoCompletionTimer", "highlightTimer", "inlayTimer"];
+  const fields = [
+    "signatureTimer", "hoverTimer", "hoverCloseTimer",
+    "autoCompletionTimer", "highlightTimer", "inlayTimer",
+  ];
   for (const field of fields) controller[field] = setTimeout(() => {}, 60_000);
 
   controller.destroy();

@@ -343,7 +343,7 @@ test("LSP settings default the automatic hover and bound its delay", () => {
   // Missing values take the documented defaults.
   const defaults = sanitizeLspSettings({ enabled: true, servers: {} });
   assert.equal(defaults.hoverAuto, true);
-  assert.equal(defaults.hoverDelay, 300);
+  assert.equal(defaults.hoverDelay, 2_000);
 
   // A delay outside the bounds is clamped, not rejected: a settings file that
   // says 99999 should still leave hover working.
@@ -351,7 +351,7 @@ test("LSP settings default the automatic hover and bound its delay", () => {
   assert.equal(sanitizeLspSettings({ hoverDelay: -5 }).hoverDelay, 0);
   assert.equal(sanitizeLspSettings({ hoverDelay: 12.6 }).hoverDelay, 13);
   // A non-number falls back to the default rather than to zero.
-  assert.equal(sanitizeLspSettings({ hoverDelay: "fast" }).hoverDelay, 300);
+  assert.equal(sanitizeLspSettings({ hoverDelay: "fast" }).hoverDelay, 2_000);
   assert.equal(sanitizeLspSettings({ hoverAuto: false }).hoverAuto, false);
   assert.equal(sanitizeLspSettings({ hoverAuto: "no" }).hoverAuto, true);
 });
@@ -402,7 +402,7 @@ test("SettingsManager persists validated LSP settings", async () => {
     assert.deepEqual(settings.lsp, {
       enabled: true,
       hoverAuto: true,
-      hoverDelay: 300,
+      hoverDelay: 2_000,
       inlayHints: true,
       servers: {},
     });

@@ -95,10 +95,18 @@
   line-height: 1.5;
 }
 
-.lsp-hover,
 .lsp-signature {
   pointer-events: none;
 }
+
+.lsp-hover,
+.lsp-hover * {
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.lsp-hover { cursor: text; }
 
 .lsp-hover-content,
 .lsp-signature-content {

@@ -1,3 +1,5 @@
+const HOVER_POINTER_GRACE_MS = 120;
+
 class LspController {
   constructor(editor) {
     this.editor = editor;
@@ -29,6 +31,10 @@ class LspController {
     this.hoverPopover = new LspPopover(editor, "lsp-popover lsp-hover");
     this.signaturePopover = new LspPopover(editor, "lsp-popover lsp-signature");
     this.hoverToken = 0;
+    this.hoverCloseTimer = null;
+    this.hoverPointerInsidePopover = false;
+    this.hoverFile = null;
+    this.hoverSource = null;
     this.signatureToken = 0;
     this.requestToken = 0;
     this.selectionVersion = 0;
@@ -46,25 +52,13 @@ class LspController {
     this.markdownLoadPromise = null;
     this.disposed = false;
     this.unsubscribe = [];
-    this.pointerLeaveHandler = () => {
-      this.hideHover();
-      this.clearDocumentHighlight();
-    };
+    this.pointerLeaveHandler = (event) => this.handleEditorPointerLeave(event);
     this.pointerMoveHandler = (event) => this.handlePointerMove(event);
     this.hoverTimer = null;
     this.hoverPointer = null;
-    this.pointerDownHandler = (event) => {
-      const target = event.target;
-      const inCompletion = target?.closest?.(".lsp-completion");
-      const inHelpPopover = target?.closest?.(".lsp-hover, .lsp-signature");
-      const inEditor = this.editor.editorOBJ?.contains?.(target);
-      if (!inCompletion && !inHelpPopover &&
-          (inEditor || this.completionWidget.isVisible)) this.invalidateCompletion();
-      // A click moves the caret, so the occurrences of the new symbol are asked
-      // for once the editor has settled on the new position.
-      const file = this.editor.tabManager?.activeFile;
-      if (file) this.scheduleDocumentHighlight(file);
-    };
+    this.pointerDownHandler = (event) => this.handlePointerDown(event);
+    this.hoverPopoverEnterHandler = () => this.handleHoverPopoverEnter();
+    this.hoverPopoverLeaveHandler = (event) => this.handleHoverPopoverLeave(event);
     this.wheelHandler = () => this.hideTransientUi();
     this.keyDownHandler = (event) => this.handleKeyDown(event);
 
@@ -117,6 +111,8 @@ class LspController {
     }
     editor.editorOBJ?.addEventListener("pointerleave", this.pointerLeaveHandler);
     editor.editorOBJ?.addEventListener("pointermove", this.pointerMoveHandler, { passive: true });
+    this.hoverPopover.element.addEventListener("pointerenter", this.hoverPopoverEnterHandler);
+    this.hoverPopover.element.addEventListener("pointerleave", this.hoverPopoverLeaveHandler);
     editor.editorOBJ?.addEventListener("wheel", this.wheelHandler, { passive: true });
     document.addEventListener("pointerdown", this.pointerDownHandler, true);
     // Window capture runs before the editor's document-level key handler. Only
@@ -167,7 +163,7 @@ class LspController {
     // that survives destroy fires against a torn-down editor: it reads a file
     // that is gone, or it draws into a detached overlay.
     for (const field of [
-      "signatureTimer", "hoverTimer", "autoCompletionTimer", "highlightTimer", "inlayTimer",
+      "signatureTimer", "hoverTimer", "hoverCloseTimer", "autoCompletionTimer", "highlightTimer", "inlayTimer",
     ]) {
       if (this[field]) clearTimeout(this[field]);
       this[field] = null;
@@ -188,6 +184,8 @@ class LspController {
     }
     this.editor.editorOBJ?.removeEventListener("pointerleave", this.pointerLeaveHandler);
     this.editor.editorOBJ?.removeEventListener("pointermove", this.pointerMoveHandler);
+    this.hoverPopover?.element?.removeEventListener?.("pointerenter", this.hoverPopoverEnterHandler);
+    this.hoverPopover?.element?.removeEventListener?.("pointerleave", this.hoverPopoverLeaveHandler);
     this.editor.editorOBJ?.removeEventListener("wheel", this.wheelHandler);
     document.removeEventListener("pointerdown", this.pointerDownHandler, true);
     window.removeEventListener("keydown", this.keyDownHandler, true);
@@ -217,9 +215,12 @@ class LspController {
 
   handleCloseFile(payload) {
     if (payload?.file) {
+      if (this.hoverFile === payload.file || this.hoverPointer?.file === payload.file)
+        this.hideHover();
       void this.closeFileDocument(payload.file);
       return;
     }
+    this.hideHover();
     this.clearDocumentHighlight();
     for (const record of [...this.documents.values()]) {
       void this.api?.closeDocument?.({ path: record.path });
@@ -815,6 +816,7 @@ class LspController {
 
   handleCursorChange() {
     const file = this.editor.tabManager?.activeFile;
+    if (this.hoverSource === "manual") this.hideHover();
     const session = this.completionSession;
     clearTimeout(this.autoCompletionTimer);
     this.autoCompletionTimer = null;
@@ -1499,6 +1501,8 @@ class LspController {
   async hover() {
     const context = this.getActiveContext();
     if (!context) return null;
+    this.cancelAutoHover();
+    this.hoverPointer = null;
     const result = await this.requestHover(context, this.getPosition(context.file));
     if (!result) {
       this.notify("No hover information.", "info");
@@ -1520,32 +1524,118 @@ class LspController {
   handlePointerMove(event) {
     const position = this.positionFromPointer(event);
     this.clearDocumentHighlightOutsideSymbol(position);
+    clearTimeout(this.hoverCloseTimer);
+    this.hoverCloseTimer = null;
+    this.hoverPointerInsidePopover = false;
+    const file = this.editor.tabManager?.activeFile;
+    const target = this.hoverTargetAt(file, position, event);
     if (!this.autoHoverEnabled()) {
       this.cancelAutoHover();
+      this.hoverPointer = null;
+      if (this.hoverSource === "pointer") this.hideHover();
       return;
     }
-    if (this.hoverPopover?.isVisible) return;
-    if (!position) {
+    if (!target) {
       this.cancelAutoHover();
+      if (this.hoverPointer || this.hoverPopover?.isVisible) this.hideHover();
       return;
     }
     const previous = this.hoverPointer;
-    this.hoverPointer = position;
-    // Same symbol: the pending request already describes it.
-    if (previous && previous.row === position.row && previous.column === position.column &&
-        this.hoverTimer) return;
+    if (previous && this.isSameHoverTarget(previous, target)) {
+      previous.position = target.position;
+      previous.clientX = target.clientX;
+      previous.clientY = target.clientY;
+      if (this.hoverPopover?.isVisible || this.hoverTimer || this.hoverSource === "pointer") return;
+    } else {
+      if (previous || this.hoverPopover?.isVisible || this.hoverSource) this.hideHover();
+      this.hoverPointer = target;
+    }
     this.cancelAutoHover();
-    this.hoverPointer = position;
-    const file = this.editor.tabManager?.activeFile;
-    if (!file) return;
+    const hoverTarget = this.hoverPointer;
+    if (!hoverTarget) return;
     this.hoverTimer = setTimeout(() => {
       this.hoverTimer = null;
-      if (this.editor.tabManager?.activeFile !== file) return;
-      if (this.hoverPopover?.isVisible) return;
+      if (!this.autoHoverEnabled() || this.hoverPointer !== hoverTarget ||
+          this.editor.tabManager?.activeFile !== hoverTarget.file ||
+          hoverTarget.file.editVersion !== hoverTarget.editVersion) return;
       const context = this.getActiveContext();
-      if (!context) return;
-      void this.requestHover(context, LspPositions.position(position.row, position.column));
+      if (!context || context.file !== hoverTarget.file ||
+          !this.isRecordCurrent(hoverTarget.file, context.record)) return;
+      void this.requestHover(context, hoverTarget.position, { pointerTarget: hoverTarget });
     }, this.autoHoverDelay());
+  }
+
+  handlePointerDown(event) {
+    const target = event.target;
+    const inCompletion = target?.closest?.(".lsp-completion");
+    const inHelpPopover = target?.closest?.(".lsp-hover, .lsp-signature");
+    const inEditor = this.editor.editorOBJ?.contains?.(target);
+    if (!inCompletion && !inHelpPopover &&
+        (inEditor || this.completionWidget.isVisible)) {
+      this.invalidateCompletion();
+      if (inEditor) this.hideHover();
+    }
+    // A click moves the caret, so the occurrences of the new symbol are asked
+    // for once the editor has settled on the new position.
+    const file = this.editor.tabManager?.activeFile;
+    if (file) this.scheduleDocumentHighlight(file);
+  }
+
+  hoverTargetAt(file, position, event) {
+    if (!file || !position) return null;
+    const line = file.lines?.[position.row - 1]?.getText?.() || "";
+    const symbol = LspPositions.wordRangeAt(line, position.column);
+    if (symbol.start >= symbol.end ||
+        !Array.from(symbol.text).some((character) => LspPositions.isWordCharacter(character)))
+      return null;
+    const column = Math.min(Math.max(position.column, symbol.start), symbol.end - 1);
+    return {
+      file,
+      filePath: file.path,
+      editVersion: file.editVersion,
+      row: position.row,
+      start: symbol.start,
+      end: symbol.end,
+      text: symbol.text,
+      position: LspPositions.position(position.row, column),
+      clientX: event.clientX,
+      clientY: event.clientY,
+    };
+  }
+
+  isSameHoverTarget(left, right) {
+    return Boolean(left && right && left.file === right.file &&
+      left.filePath === right.filePath && left.editVersion === right.editVersion &&
+      left.row === right.row && left.start === right.start && left.end === right.end &&
+      left.text === right.text);
+  }
+
+  handleEditorPointerLeave(event) {
+    this.clearDocumentHighlight();
+    if (event.relatedTarget?.closest?.(".lsp-hover")) {
+      this.handleHoverPopoverEnter();
+      return;
+    }
+    this.scheduleHoverDismiss();
+  }
+
+  handleHoverPopoverEnter() {
+    clearTimeout(this.hoverCloseTimer);
+    this.hoverCloseTimer = null;
+    this.hoverPointerInsidePopover = true;
+  }
+
+  handleHoverPopoverLeave() {
+    this.hoverPointerInsidePopover = false;
+    this.scheduleHoverDismiss();
+  }
+
+  scheduleHoverDismiss() {
+    clearTimeout(this.hoverCloseTimer);
+    this.hoverCloseTimer = setTimeout(() => {
+      this.hoverCloseTimer = null;
+      if (!this.hoverPointerInsidePopover) this.hideHover();
+    }, HOVER_POINTER_GRACE_MS);
   }
 
   cancelAutoHover() {
@@ -1558,7 +1648,7 @@ class LspController {
     const settings = this.editor.settingsManager?.get?.("lsp") || this.editor.settings?.lsp || {};
     return {
       enabled: settings.hoverAuto !== false,
-      delay: Number.isFinite(settings.hoverDelay) ? settings.hoverDelay : 300,
+      delay: Number.isFinite(settings.hoverDelay) ? settings.hoverDelay : 2_000,
     };
   }
 
@@ -1581,28 +1671,40 @@ class LspController {
     return { row: position.row, column: position.column };
   }
 
-  async requestHover(context, position) {
+  async requestHover(context, position, { pointerTarget = null } = {}) {
     const { file, record } = context;
+    const editVersion = file.editVersion;
     const token = ++this.hoverToken;
+    this.hoverFile = file;
+    this.hoverSource = pointerTarget ? "pointer" : "manual";
     let result = null;
     try {
       result = await this.api.hover({ path: record.path, position });
     } catch {
       return null;
     }
-    if (token !== this.hoverToken || this.editor.tabManager?.activeFile !== file) return null;
-    // The caret may have moved while the server was answering. A hover belongs
-    // to the symbol under the caret that asked for it, so anything else is a
-    // stale answer and must not be shown at the new position.
-    if (this.getPosition(file).line !== position.line ||
-        this.getPosition(file).character !== position.character) return null;
+    const isCurrent = () => token === this.hoverToken &&
+      this.editor.tabManager?.activeFile === file &&
+      this.isRecordCurrent(file, record) && file.editVersion === editVersion &&
+      (pointerTarget
+        ? this.hoverPointer === pointerTarget && pointerTarget.filePath === file.path
+        : this.getPosition(file).line === position.line &&
+          this.getPosition(file).character === position.character);
+    if (!isCurrent()) return null;
     if (!result?.success) {
       this.reportFailure(result, "Hover failed.");
       return null;
     }
     if (!result.hover?.contents) return null;
-    const anchor = this.editor.cD?.getBoundingClientRect?.();
-    this.renderHover(result.hover, anchor, token);
+    const currentAnchor = pointerTarget
+      ? {
+        left: pointerTarget.clientX,
+        right: pointerTarget.clientX,
+        top: pointerTarget.clientY,
+        bottom: pointerTarget.clientY,
+      }
+      : this.editor.cD?.getBoundingClientRect?.();
+    this.renderHover(result.hover, currentAnchor, token);
     return result.hover;
   }
 
@@ -1637,7 +1739,12 @@ class LspController {
     // answer cannot reopen the popover after the caret left the symbol.
     this.hoverToken += 1;
     this.cancelAutoHover();
+    clearTimeout(this.hoverCloseTimer);
+    this.hoverCloseTimer = null;
     this.hoverPointer = null;
+    this.hoverPointerInsidePopover = false;
+    this.hoverFile = null;
+    this.hoverSource = null;
     this.hoverPopover.hide();
   }
 
