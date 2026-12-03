@@ -16,9 +16,25 @@
  * extension separator, so ".gitignore" is a name, not a file with extension
  * "gitignore".
  *
- * Every icon class below exists in the Flaticon build shipped with NCE. The
- * build prunes unused glyphs (scripts/flaticon-css.js), so a class that is not
- * referenced from the sources would silently render as an empty box.
+ * ## Two icon sources, one decision
+ *
+ * A technology icon is either a Flaticon font glyph or a generated brand logo,
+ * and the choice is made here, not by the caller:
+ *
+ *   - Flaticon ships real logos for about thirty technologies (JavaScript,
+ *     TypeScript, React, Python, HTML, CSS, Sass, PHP, Java, C, Swift, Node,
+ *     Docker, GitHub, Haskell, MySQL, PostgreSQL, Figma, Sketch, Unity...).
+ *     Those keep their font glyph.
+ *   - Flaticon has nothing at all for Vue, Rust, Go, C++, C#, Kotlin, Ruby,
+ *     Svelte, Astro, Markdown, JSON, NPM and roughly a hundred more. For those
+ *     the logo is generated from simple-icons (CC0) by
+ *     scripts/build-tech-icons.mjs and drawn as a mask painted with the brand
+ *     colour below.
+ *
+ * A generic glyph recoloured to look like a language is exactly what this
+ * replaces: a .vue file must show the Vue mark, not a recoloured code icon.
+ * When no logo exists anywhere, the entry falls back to a semantic glyph, and
+ * only then to the generic file icon.
  */
 const FileIconResolver = (() => {
   const DEFAULT_COLOR = "#94A3B8";
@@ -34,80 +50,193 @@ const FileIconResolver = (() => {
    */
   const MIN_LUMINANCE = 0.1;
 
+  /**
+   * Every entry names its icon with one of three prefixes:
+   *   "fi ..."  a Flaticon font glyph
+   *   "tech:"   a generated brand logo, resolved to a CSS class below
+   * Anything else is a bug, and resolve() will surface it.
+   */
   const ICONS = {
-    // Languages
-    javascript: { icon: "fi fi-rr-javascript", color: "#F7DF1E" },
+    // Languages with a real Flaticon logo
+    javascript: { icon: "fi fi-brands-js", color: "#F7DF1E" },
     typescript: { icon: "fi fi-brands-typescript", color: "#3178C6" },
     react: { icon: "fi fi-rr-react", color: "#61DAFB" },
-    vue: { icon: "fi fi-rr-code-simple", color: "#41B883" },
-    svelte: { icon: "fi fi-rr-code-simple", color: "#FF3E00" },
-    angular: { icon: "fi fi-rr-code-simple", color: "#DD0031" },
-    astro: { icon: "fi fi-rr-code-simple", color: "#FF5D01" },
-    node: { icon: "fi fi-brands-node-js", color: "#339933" },
     python: { icon: "fi fi-brands-python", color: "#3776AB" },
     html: { icon: "fi fi-brands-html5", color: "#E34F26" },
     css: { icon: "fi fi-brands-css3", color: "#1572B6" },
     scss: { icon: "fi fi-brands-sass", color: "#CC6699" },
-    less: { icon: "fi fi-brands-css3", color: "#1D365D" },
-    rust: { icon: "fi fi-rr-gears", color: "#DEA584" },
-    go: { icon: "fi fi-rr-code-simple", color: "#00ADD8" },
-    java: { icon: "fi fi-brands-java", color: "#ED8B00" },
     php: { icon: "fi fi-brands-php", color: "#777BB4" },
-    ruby: { icon: "fi fi-rr-gem", color: "#CC342D" },
+    java: { icon: "fi fi-brands-java", color: "#ED8B00" },
     c: { icon: "fi fi-brands-c", color: "#A8B9CC" },
-    cpp: { icon: "fi fi-rr-code-simple", color: "#00599C" },
-    csharp: { icon: "fi fi-rr-code-simple", color: "#9B4F96" },
     swift: { icon: "fi fi-brands-swift", color: "#F05138" },
-    kotlin: { icon: "fi fi-rr-code-simple", color: "#7F52FF" },
-    dart: { icon: "fi fi-rr-dart", color: "#0175C2" },
-    flutter: { icon: "fi fi-rr-dart", color: "#02569B" },
-    lua: { icon: "fi fi-rr-script", color: "#000080" },
-    r: { icon: "fi fi-rr-chart-pie", color: "#276DC3" },
-    scala: { icon: "fi fi-rr-code-simple", color: "#DC322F" },
-    elixir: { icon: "fi fi-rr-flask", color: "#6E4A7E" },
-    erlang: { icon: "fi fi-rr-flask", color: "#A90533" },
     haskell: { icon: "fi fi-brands-haskell", color: "#5D4F85" },
-    clojure: { icon: "fi fi-rr-code-simple", color: "#5881D8" },
-    groovy: { icon: "fi fi-rr-code-simple", color: "#4298B8" },
-    perl: { icon: "fi fi-rr-script", color: "#39457E" },
+    node: { icon: "fi fi-brands-node-js", color: "#339933" },
+
+    // Languages with a generated brand logo
+    vue: { icon: "tech:vue", color: "#41B883" },
+    svelte: { icon: "tech:svelte", color: "#FF3E00" },
+    astro: { icon: "tech:astro", color: "#BC52EE" },
+    angular: { icon: "tech:angular", color: "#DD0031" },
+    rust: { icon: "tech:rust", color: "#DEA584" },
+    go: { icon: "tech:go", color: "#00ADD8" },
+    cpp: { icon: "tech:cpp", color: "#00599C" },
+    csharp: { icon: "tech:csharp", color: "#9B4F96" },
+    kotlin: { icon: "tech:kotlin", color: "#7F52FF" },
+    ruby: { icon: "tech:ruby", color: "#CC342D" },
+    lua: { icon: "tech:lua", color: "#000080" },
+    dart: { icon: "tech:dart", color: "#0175C2" },
+    flutter: { icon: "tech:flutter", color: "#02569B" },
+    scala: { icon: "tech:scala", color: "#DC322F" },
+    elixir: { icon: "tech:elixir", color: "#6E4A7E" },
+    erlang: { icon: "tech:erlang", color: "#A90533" },
+    clojure: { icon: "tech:clojure", color: "#5881D8" },
+    groovy: { icon: "tech:groovy", color: "#4298B8" },
+    perl: { icon: "tech:perl", color: "#39457E" },
+    ocaml: { icon: "tech:ocaml", color: "#EC6813" },
+    nim: { icon: "tech:nim", color: "#FFE953" },
+    zig: { icon: "tech:zig", color: "#F7A41D" },
+    julia: { icon: "tech:julia", color: "#9558B2" },
+    r: { icon: "tech:r", color: "#276DC3" },
+    fsharp: { icon: "tech:fsharp", color: "#378BBA" },
+    crystal: { icon: "tech:crystal", color: "#000000" },
+    d: { icon: "tech:d", color: "#B03931" },
+    fortran: { icon: "tech:fortran", color: "#734F96" },
+    haxe: { icon: "tech:haxe", color: "#DF7900" },
+    elm: { icon: "tech:elm", color: "#1293D8" },
+    purescript: { icon: "tech:purescript", color: "#14161A" },
+    racket: { icon: "tech:racket", color: "#9F1D20" },
+    commonlisp: { icon: "tech:commonlisp", color: "#000000" },
+    rescript: { icon: "tech:rescript", color: "#E6484F" },
+    solidity: { icon: "tech:solidity", color: "#363636" },
+    graphql: { icon: "tech:graphql", color: "#E10098" },
+    markdown: { icon: "tech:markdown", color: "#4B9BE5" },
+    json: { icon: "tech:json", color: "#E5B94E" },
+    yaml: { icon: "tech:yaml", color: "#CB171E" },
+    toml: { icon: "tech:toml", color: "#9C4121" },
+    xml: { icon: "tech:xml", color: "#E5B94E" },
+    latex: { icon: "tech:latex", color: "#008080" },
+    wasm: { icon: "tech:wasm", color: "#654FF0" },
+    assembly: { icon: "tech:assembly", color: "#007ACC" },
+
+    // Languages with neither, kept on a semantic glyph
     matlab: { icon: "fi fi-rr-file-chart-line", color: "#0076A8" },
-    fsharp: { icon: "fi fi-rr-code-simple", color: "#378BBA" },
     vb: { icon: "fi fi-rr-code-simple", color: "#945DB7" },
     objectivec: { icon: "fi fi-rr-code-simple", color: "#438EFF" },
-    zig: { icon: "fi fi-rr-code-simple", color: "#F7A41D" },
-    nim: { icon: "fi fi-rr-code-simple", color: "#FFE953" },
-    julia: { icon: "fi fi-rr-code-simple", color: "#9558B2" },
-    ocaml: { icon: "fi fi-rr-code-simple", color: "#EC6813" },
-    solidity: { icon: "fi fi-rr-cube", color: "#363636" },
-    graphql: { icon: "fi fi-rr-diagram-project", color: "#E10098" },
     proto: { icon: "fi fi-rr-diagram-project", color: "#4285F4" },
-    terraform: { icon: "fi fi-rr-cloud", color: "#7B42BC" },
-    wasm: { icon: "fi fi-rr-binary", color: "#654FF0" },
-    assembly: { icon: "fi fi-rr-microchip", color: "#6E4C13" },
-    shell: { icon: "fi fi-rr-terminal", color: "#4EAA25" },
+    terraform: { icon: "tech:terraform", color: "#7B42BC" },
+    shell: { icon: "tech:bash", color: "#4EAA25" },
     powershell: { icon: "fi fi-rr-terminal", color: "#5391FE" },
     batch: { icon: "fi fi-rr-terminal", color: "#C1F12E" },
     sql: { icon: "fi fi-rr-database", color: "#38BDF8" },
 
     // Tooling and project metadata
-    npm: { icon: "fi fi-rr-package", color: "#CB3837" },
-    yarn: { icon: "fi fi-rr-package", color: "#2C8EBB" },
-    pnpm: { icon: "fi fi-rr-package", color: "#F69220" },
-    bun: { icon: "fi fi-rr-package", color: "#FBF0DF" },
+    npm: { icon: "tech:npm", color: "#CB3837" },
+    yarn: { icon: "tech:yarn", color: "#2C8EBB" },
+    pnpm: { icon: "tech:pnpm", color: "#F69220" },
+    bun: { icon: "tech:bun", color: "#FBF0DF" },
+    deno: { icon: "tech:deno", color: "#70FFAF" },
+    electron: { icon: "tech:electron", color: "#47848F" },
+    tauri: { icon: "tech:tauri", color: "#24C8DB" },
+    vite: { icon: "tech:vite", color: "#9135FF" },
+    webpack: { icon: "tech:webpack", color: "#8DD6F9" },
+    babel: { icon: "tech:babel", color: "#F9DC3E" },
+    eslint: { icon: "tech:eslint", color: "#4B32C3" },
+    prettier: { icon: "tech:prettier", color: "#F7B93E" },
+    tailwind: { icon: "tech:tailwind", color: "#06B6D4" },
+    nextjs: { icon: "tech:nextjs", color: "#94A3B8" },
+    nuxt: { icon: "tech:nuxt", color: "#00DC82" },
+    jquery: { icon: "tech:jquery", color: "#0769AD" },
+    bootstrap: { icon: "tech:bootstrap", color: "#7952B3" },
     docker: { icon: "fi fi-brands-docker", color: "#2496ED" },
-    git: { icon: "fi fi-rr-code-branch", color: "#F05032" },
-    cargo: { icon: "fi fi-rr-gears", color: "#DEA584" },
-    make: { icon: "fi fi-rr-hammer", color: "#6D8086" },
-    cmake: { icon: "fi fi-rr-hammer", color: "#064F8C" },
-    gradle: { icon: "fi fi-rr-hammer", color: "#02303A" },
-    maven: { icon: "fi fi-rr-hammer", color: "#C71A36" },
+    git: { icon: "tech:git", color: "#F05032" },
+    github: { icon: "fi fi-brands-github", color: "#94A3B8" },
+    gitlab: { icon: "tech:gitlab", color: "#FC6D26" },
+    cmake: { icon: "tech:cmake", color: "#064F8C" },
+    make: { icon: "tech:make", color: "#6D8086" },
+    gradle: { icon: "tech:gradle", color: "#02303A" },
+    maven: { icon: "tech:maven", color: "#C71A36" },
+    cargo: { icon: "tech:rust", color: "#DEA584" },
     composer: { icon: "fi fi-rr-package", color: "#885630" },
-    gem: { icon: "fi fi-rr-gem", color: "#CC342D" },
+    gem: { icon: "tech:ruby", color: "#CC342D" },
     nuget: { icon: "fi fi-rr-package", color: "#004880" },
-    cocoapods: { icon: "fi fi-rr-gem", color: "#EE3322" },
+    cocoapods: { icon: "tech:ruby", color: "#EE3322" },
     lock: { icon: "fi fi-rr-lock", color: "#94A3B8" },
     config: { icon: "fi fi-rr-gears", color: "#94A3B8" },
     env: { icon: "fi fi-rr-key", color: "#94A3B8" },
+
+    // Testing and frameworks
+    vitest: { icon: "tech:vitest", color: "#6E9F18" },
+    jest: { icon: "tech:jest", color: "#C21325" },
+    cypress: { icon: "tech:cypress", color: "#69D3A7" },
+    storybook: { icon: "tech:storybook", color: "#FF4785" },
+    threejs: { icon: "tech:threejs", color: "#94A3B8" },
+    express: { icon: "tech:express", color: "#94A3B8" },
+    django: { icon: "tech:django", color: "#092E20" },
+    flask: { icon: "tech:flask", color: "#94A3B8" },
+    fastapi: { icon: "tech:fastapi", color: "#009688" },
+    tensorflow: { icon: "tech:tensorflow", color: "#FF6F00" },
+    pytorch: { icon: "tech:pytorch", color: "#EE4C2C" },
+    pandas: { icon: "tech:pandas", color: "#150458" },
+    numpy: { icon: "tech:numpy", color: "#013243" },
+    jupyter: { icon: "tech:jupyter", color: "#F37626" },
+    anaconda: { icon: "tech:anaconda", color: "#44A833" },
+    poetry: { icon: "tech:poetry", color: "#60A5FA" },
+    ruff: { icon: "tech:ruff", color: "#D7FF64" },
+    pytest: { icon: "tech:pytest", color: "#0A9EDC" },
+    sphinx: { icon: "tech:sphinx", color: "#94A3B8" },
+    docusaurus: { icon: "tech:docusaurus", color: "#3ECC5F" },
+    hugo: { icon: "tech:hugo", color: "#FF4088" },
+    jekyll: { icon: "tech:jekyll", color: "#CC0000" },
+    gatsby: { icon: "tech:gatsby", color: "#663399" },
+    remix: { icon: "tech:remix", color: "#94A3B8" },
+    qwik: { icon: "tech:qwik", color: "#AC7EF4" },
+    solid: { icon: "tech:solid", color: "#2C4F7C" },
+    preact: { icon: "tech:preact", color: "#673AB8" },
+    lit: { icon: "tech:lit", color: "#324FFF" },
+    redux: { icon: "tech:redux", color: "#764ABC" },
+    mobx: { icon: "tech:mobx", color: "#FF9955" },
+    xstate: { icon: "tech:xstate", color: "#2C3E50" },
+    chartjs: { icon: "tech:chartjs", color: "#FF6384" },
+    mapbox: { icon: "tech:mapbox", color: "#94A3B8" },
+    leaflet: { icon: "tech:leaflet", color: "#199900" },
+    ffmpeg: { icon: "tech:ffmpeg", color: "#007808" },
+    obsstudio: { icon: "tech:obsstudio", color: "#94A3B8" },
+    audacity: { icon: "tech:audacity", color: "#0000CC" },
+    kubernetes: { icon: "tech:kubernetes", color: "#326CE5" },
+    nginx: { icon: "tech:nginx", color: "#009639" },
+    apache: { icon: "tech:apache", color: "#D22128" },
+    ansible: { icon: "tech:ansible", color: "#EE0000" },
+    prometheus: { icon: "tech:prometheus", color: "#E6522C" },
+    grafana: { icon: "tech:grafana", color: "#F46800" },
+    elasticsearch: { icon: "tech:elasticsearch", color: "#005571" },
+    rabbitmq: { icon: "tech:rabbitmq", color: "#FF6600" },
+    mariadb: { icon: "tech:mariadb", color: "#003545" },
+    supabase: { icon: "tech:supabase", color: "#3FCF8E" },
+    firebase: { icon: "tech:firebase", color: "#FFCA28" },
+    prisma: { icon: "tech:prisma", color: "#2D3748" },
+    apollographql: { icon: "tech:apollographql", color: "#311C87" },
+    hasura: { icon: "tech:hasura", color: "#1EB4D4" },
+    strapi: { icon: "tech:strapi", color: "#4945FF" },
+    ghost: { icon: "tech:ghost", color: "#94A3B8" },
+    drupal: { icon: "tech:drupal", color: "#0678BE" },
+    joomla: { icon: "tech:joomla", color: "#5091CD" },
+    shopify: { icon: "tech:shopify", color: "#7AB55C" },
+    wordpress: { icon: "tech:wordpress", color: "#21759B" },
+    figma: { icon: "tech:figma", color: "#F24E1E" },
+    sketch: { icon: "tech:sketch", color: "#F7B500" },
+    blender: { icon: "tech:blender", color: "#E87D0D" },
+    unity: { icon: "tech:unity", color: "#94A3B8" },
+    linux: { icon: "tech:linux", color: "#FCC624" },
+    apple: { icon: "tech:apple", color: "#94A3B8" },
+    javaarchive: { icon: "fi fi-brands-java", color: "#ED8B00" },
+
+    // Data and storage
+    sqlite: { icon: "tech:sqlite", color: "#003B57" },
+    mysql: { icon: "fi fi-brands-mysql", color: "#4479A1" },
+    postgresql: { icon: "fi fi-brands-postgre", color: "#4169E1" },
+    mongodb: { icon: "tech:mongodb", color: "#47A248" },
+    redis: { icon: "tech:redis", color: "#FF4438" },
+    database: { icon: "fi fi-rr-database", color: "#38BDF8" },
 
     // Documents
     document: { icon: "fi fi-rr-document", color: "#4B9BE5" },
@@ -116,14 +245,13 @@ const FileIconResolver = (() => {
     word: { icon: "fi fi-rr-file-word", color: "#4B9BE5" },
     excel: { icon: "fi fi-rr-file-excel", color: "#4B9BE5" },
     powerpoint: { icon: "fi fi-rr-file-powerpoint", color: "#4B9BE5" },
-    readme: { icon: "fi fi-rr-book-font", color: "#4B9BE5" },
+    readme: { icon: "tech:markdown", color: "#4B9BE5" },
     license: { icon: "fi fi-rr-license", color: "#94A3B8" },
     changelog: { icon: "fi fi-rr-file-chart-line", color: "#4B9BE5" },
 
     // Data
-    data: { icon: "fi fi-rr-file-code", color: "#E5B94E" },
+    data: { icon: "tech:json", color: "#E5B94E" },
     csv: { icon: "fi fi-rr-file-csv", color: "#E5B94E" },
-    database: { icon: "fi fi-rr-database", color: "#38BDF8" },
 
     // Media
     image: { icon: "fi fi-rr-file-image", color: "#A78BFA" },
@@ -152,20 +280,33 @@ const FileIconResolver = (() => {
     "pnpm-workspace.yaml": "pnpm",
     "bun.lock": "bun",
     "bun.lockb": "bun",
+    "deno.json": "deno",
+    "deno.jsonc": "deno",
     "tsconfig.json": "typescript",
     "jsconfig.json": "typescript",
-    ".babelrc": "config",
-    ".eslintrc": "config",
-    ".prettierrc": "config",
+    ".babelrc": "babel",
+    "babel.config.json": "babel",
+    ".eslintrc": "eslint",
+    "eslint.config.js": "eslint",
+    "eslint.config.mjs": "eslint",
+    "eslint.config.ts": "eslint",
+    ".prettierrc": "prettier",
+    "prettier.config.js": "prettier",
     ".editorconfig": "config",
-    "vite.config.js": "javascript",
-    "vite.config.ts": "typescript",
-    "next.config.js": "javascript",
-    "next.config.ts": "typescript",
-    "webpack.config.js": "javascript",
-    "babel.config.js": "javascript",
-    "eslint.config.js": "config",
-    "prettier.config.js": "config",
+    "vite.config.js": "vite",
+    "vite.config.ts": "vite",
+    "vite.config.mjs": "vite",
+    "next.config.js": "nextjs",
+    "next.config.ts": "nextjs",
+    "next.config.mjs": "nextjs",
+    "nuxt.config.js": "nuxt",
+    "nuxt.config.ts": "nuxt",
+    "webpack.config.js": "webpack",
+    "webpack.config.ts": "webpack",
+    "tailwind.config.js": "tailwind",
+    "tailwind.config.ts": "tailwind",
+    "postcss.config.js": "config",
+    "postcss.config.mjs": "config",
 
     // Python
     "requirements.txt": "python",
@@ -174,12 +315,15 @@ const FileIconResolver = (() => {
     "setup.cfg": "python",
     "pipfile": "python",
     "pipfile.lock": "python",
-    "poetry.lock": "python",
+    "poetry.lock": "poetry",
     "uv.lock": "python",
-    "tox.ini": "python",
-    "pytest.ini": "python",
+    "tox.ini": "pytest",
+    "pytest.ini": "pytest",
     "mypy.ini": "python",
     ".python-version": "python",
+    "manage.py": "django",
+    "wsgi.py": "python",
+    "asgi.py": "python",
 
     // Docker
     dockerfile: "docker",
@@ -195,6 +339,8 @@ const FileIconResolver = (() => {
     ".gitmodules": "git",
     ".gitkeep": "git",
     ".gitconfig": "git",
+    ".gitlab-ci.yml": "gitlab",
+    ".github": "github",
 
     // Build systems
     makefile: "make",
@@ -211,6 +357,19 @@ const FileIconResolver = (() => {
     "composer.lock": "composer",
     "podfile": "cocoapods",
     "package.swift": "swift",
+    "build.gradle": "gradle",
+    "build.gradle.kts": "gradle",
+    "settings.gradle": "gradle",
+    "settings.gradle.kts": "gradle",
+    "gradlew": "gradle",
+    "pom.xml": "maven",
+    "build.sbt": "scala",
+    "mix.exs": "elixir",
+    "rebar.config": "erlang",
+    "dune-project": "ocaml",
+    "project.clj": "clojure",
+    "build.zig": "zig",
+    "project.toml": "julia",
 
     // General
     readme: "readme",
@@ -246,13 +405,20 @@ const FileIconResolver = (() => {
     [/^history([-._].+)?$/, "changelog"],
     [/^contributing([-._].+)?$/, "readme"],
     [/^authors([-._].+)?$/, "readme"],
-    [/^\.eslintrc(\..+)?$/, "config"],
-    [/^\.prettierrc(\..+)?$/, "config"],
-    [/^\.babelrc(\..+)?$/, "config"],
-    [/^eslint\.config\.[cm]?[jt]s$/, "config"],
-    [/^prettier\.config\.[cm]?[jt]s$/, "config"],
+    [/^\.eslintrc(\..+)?$/, "eslint"],
+    [/^\.prettierrc(\..+)?$/, "prettier"],
+    [/^\.babelrc(\..+)?$/, "babel"],
+    [/^eslint\.config\.[cm]?[jt]s$/, "eslint"],
+    [/^prettier\.config\.[cm]?[jt]s$/, "prettier"],
     [/^postcss\.config\.[cm]?[jt]s$/, "config"],
-    [/^tailwind\.config\.[cm]?[jt]s$/, "config"],
+    [/^tailwind\.config\.[cm]?[jt]s$/, "tailwind"],
+    [/^vite\.config\.[cm]?[jt]s$/, "vite"],
+    [/^next\.config\.[cm]?[jt]s$/, "nextjs"],
+    [/^nuxt\.config\.[cm]?[jt]s$/, "nuxt"],
+    [/^webpack\.config\.[cm]?[jt]s$/, "webpack"],
+    [/^jest\.config\.[cm]?[jt]s$/, "jest"],
+    [/^vitest\.config\.[cm]?[jt]s$/, "vitest"],
+    [/^cypress\.config\.[cm]?[jt]s$/, "cypress"],
     [/\.config\.ts$/, "typescript"],
     [/\.config\.(js|mjs|cjs)$/, "javascript"],
   ];
@@ -267,6 +433,10 @@ const FileIconResolver = (() => {
     "spec.tsx": "react",
     "test.jsx": "react",
     "spec.jsx": "react",
+    "test.ts": "typescript",
+    "spec.ts": "typescript",
+    "test.js": "javascript",
+    "spec.js": "javascript",
     "tar.gz": "archive",
     "tar.bz2": "archive",
     "tar.xz": "archive",
@@ -294,19 +464,20 @@ const FileIconResolver = (() => {
     css: "css",
     scss: "scss",
     sass: "scss",
-    less: "less",
+    less: "css",
     py: "python",
     pyw: "python",
     pyi: "python",
     pyx: "python",
-    ipynb: "python",
+    ipynb: "jupyter",
     rb: "ruby",
     rake: "ruby",
+    gemspec: "ruby",
     php: "php",
     java: "java",
-    jar: "java",
-    war: "java",
-    class: "java",
+    jar: "javaarchive",
+    war: "javaarchive",
+    class: "javaarchive",
     go: "go",
     rs: "rust",
     c: "c",
@@ -327,6 +498,7 @@ const FileIconResolver = (() => {
     rmd: "r",
     scala: "scala",
     sc: "scala",
+    sbt: "scala",
     ex: "elixir",
     exs: "elixir",
     erl: "erlang",
@@ -336,6 +508,7 @@ const FileIconResolver = (() => {
     clj: "clojure",
     cljs: "clojure",
     cljc: "clojure",
+    edn: "clojure",
     groovy: "groovy",
     gradle: "gradle",
     pl: "perl",
@@ -345,6 +518,7 @@ const FileIconResolver = (() => {
     mli: "ocaml",
     fs: "fsharp",
     fsx: "fsharp",
+    fsi: "fsharp",
     vb: "vb",
     vbs: "vb",
     mm: "objectivec",
@@ -372,25 +546,43 @@ const FileIconResolver = (() => {
     bat: "batch",
     cmd: "batch",
     sql: "sql",
-    sqlite: "database",
-    sqlite3: "database",
-    db: "database",
-    mdb: "database",
-    accdb: "database",
+    sqlite: "sqlite",
+    sqlite3: "sqlite",
+    db: "sqlite",
+    mdb: "sqlite",
+    accdb: "sqlite",
+    cr: "crystal",
+    d: "d",
+    f: "fortran",
+    f90: "fortran",
+    f95: "fortran",
+    hx: "haxe",
+    elm: "elm",
+    purs: "purescript",
+    rkt: "racket",
+    lisp: "commonlisp",
+    cl: "commonlisp",
+    el: "commonlisp",
+    res: "rescript",
+    resi: "rescript",
+    tex: "latex",
+    sty: "latex",
+    cls: "latex",
+    bib: "latex",
 
     // Data and configuration
-    json: "data",
-    jsonc: "data",
-    json5: "data",
-    xml: "data",
-    xsd: "data",
-    xsl: "data",
-    xslt: "data",
-    yaml: "data",
-    yml: "data",
+    json: "json",
+    jsonc: "json",
+    json5: "json",
+    xml: "xml",
+    xsd: "xml",
+    xsl: "xml",
+    xslt: "xml",
+    yaml: "yaml",
+    yml: "yaml",
     csv: "csv",
     tsv: "csv",
-    toml: "config",
+    toml: "toml",
     ini: "config",
     cfg: "config",
     conf: "config",
@@ -399,9 +591,9 @@ const FileIconResolver = (() => {
     env: "env",
 
     // Documents
-    md: "document",
-    markdown: "document",
-    mdx: "document",
+    md: "markdown",
+    markdown: "markdown",
+    mdx: "markdown",
     txt: "text",
     log: "text",
     rst: "document",
@@ -432,6 +624,9 @@ const FileIconResolver = (() => {
     psd: "design",
     ai: "design",
     eps: "design",
+    fig: "figma",
+    sketch: "sketch",
+    blend: "blender",
     mp4: "video",
     mov: "video",
     avi: "video",
@@ -584,9 +779,26 @@ const FileIconResolver = (() => {
     return keyForExtension(segments) || "unknown";
   }
 
+  /**
+   * Turn an entry's icon reference into the classes and attributes a caller
+   * needs. A font glyph is a class string on an <i>. A generated logo is a
+   * class string plus the tech-icon class that paints the mask, and it must be
+   * drawn on an element that can carry a background, so callers get a flag.
+   */
   function specFor(key) {
     const entry = ICONS[key] || ICONS.unknown;
-    return { icon: entry.icon, color: ensureVisible(entry.color) };
+    const color = ensureVisible(entry.color);
+
+    if (entry.icon.startsWith("tech:")) {
+      const logo = entry.icon.slice("tech:".length);
+      return {
+        icon: `file-icon-tech file-icon-tech-${logo}`,
+        color,
+        logo: true,
+      };
+    }
+
+    return { icon: entry.icon, color, logo: false };
   }
 
   /**
@@ -603,7 +815,7 @@ const FileIconResolver = (() => {
    */
   function resolveFolder(folderName, isOpen = false) {
     const entry = isOpen ? FOLDER_ICONS.open : FOLDER_ICONS.closed;
-    return { icon: entry.icon, color: ensureVisible(entry.color) };
+    return { icon: entry.icon, color: ensureVisible(entry.color), logo: false };
   }
 
   /** Convenience for callers that only need the class string. */
@@ -616,11 +828,17 @@ const FileIconResolver = (() => {
     return resolve(fileName).color;
   }
 
+  /** True when this file's icon is a generated logo rather than a glyph. */
+  function isLogo(fileName) {
+    return resolve(fileName).logo;
+  }
+
   return Object.freeze({
     resolve,
     resolveFolder,
     iconFor,
     colorFor,
+    isLogo,
     keyFor,
     ensureVisible,
     luminance,

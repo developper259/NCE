@@ -10,7 +10,7 @@
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run sync-assets && npm run build:main && npm run build:renderer",
-    "sync-assets": "node scripts/sync-assets.js",
+    "sync-assets": "node scripts/sync-assets.js && node scripts/build-tech-icons.mjs",
     "sync-nsh-themes": "npm run sync-assets",
     "prestart": "npm run sync-assets",
     "prebuild": "npm run sync-assets",
@@ -153,6 +153,7 @@
     "electron": "^42.11.18",
     "electron-builder": "^26.15.3",
     "postcss": "8.5.28",
+    "simple-icons": "^16.39.0",
     "typescript": "^5.2.2",
     "vite": "^8.3.5",
     "yazl": "^3.3.1"

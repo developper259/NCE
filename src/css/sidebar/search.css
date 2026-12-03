@@ -357,6 +357,16 @@
   color: var(--file-icon-color, var(--text-secondary));
 }
 
+/*
+ * A generated logo is a mask, not a glyph. The fixed width above would leave
+ * it off-centre, so it takes a square box of its own.
+ */
+.search-sidebar-file-icon.file-icon-tech {
+  width: 1em;
+  height: 1em;
+  margin-right: 5px;
+}
+
 .search-sidebar-file-header:hover .search-sidebar-file-icon,
 .search-sidebar-file-header.is-active .search-sidebar-file-icon {
   color: var(--file-icon-color, var(--text-secondary));

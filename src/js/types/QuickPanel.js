@@ -610,7 +610,11 @@ class QuickPanel {
     row.disabled = Boolean(item.disabled);
 
     if (item.icon) {
-      const icon = document.createElement("i");
+      // A generated brand logo is a mask painted by CSS, not a font glyph, so
+      // it needs an element that can carry a background. The class string is
+      // the same either way; only the tag differs.
+      const isLogo = /(?:^|\s)file-icon-tech(?:\s|$)/.test(item.icon);
+      const icon = document.createElement(isLogo ? "span" : "i");
       icon.className = item.icon;
       icon.setAttribute("aria-hidden", "true");
       // File entries carry their own colour; other entries keep the accent.

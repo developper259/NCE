@@ -229,6 +229,17 @@
   color: var(--file-icon-color, var(--text-secondary));
 }
 
+/*
+ * A generated logo is a mask, not a glyph, so it is drawn on a <span> and
+ * needs the square box that the glyph got from its font size.
+ */
+.quick-panel-item > .file-icon-tech {
+  width: 1em;
+  height: 1em;
+  flex: 0 0 auto;
+  margin-right: 8px;
+}
+
 .quick-panel-item > i.language-logo-javascript { color: #f7df1e; }
 .quick-panel-item > i.language-logo-typescript { color: #3178c6; }
 .quick-panel-item > i.language-logo-python { color: #3776ab; }

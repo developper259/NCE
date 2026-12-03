@@ -4,6 +4,7 @@ src/libs
 src/assets/fonts/Jetbrains mono/ttf
 src/assets/fonts/Jetbrains mono/variable
 assets/flaticon/
+assets/tech-icons/
 src/assets/
 release/
 .vscode

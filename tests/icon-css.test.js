@@ -29,7 +29,7 @@ test("Flaticon CSS retains source and dynamic icons with reproducible mappings",
 
   assert.ok(iconClasses.has("fi-rr-angle-small-down"), "static HTML icon is safelisted");
   assert.ok(iconClasses.has("fi-rr-angle-small-up"), "classList-toggled icon is safelisted");
-  assert.ok(iconClasses.has("fi-brands-kotlin"), "dynamic file-type config is safelisted");
+  assert.ok(iconClasses.has("fi-brands-haskell"), "dynamic file-type config is safelisted");
   assert.ok(iconClasses.has("fi-brands-python"), "language icon is safelisted");
   assert.equal(first.css, second.css);
   assert.equal(first.sourceMap, second.sourceMap);

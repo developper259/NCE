@@ -1199,6 +1199,10 @@ class FileExplorer extends Sidebar {
    * The colour travels as a CSS custom property rather than an inline `color`
    * so the stylesheet stays in charge of how it is applied, and so a hover or
    * selected row cannot repaint the icon through a broader `color` rule.
+   *
+   * A generated brand logo is a mask painted with that same property, so it
+   * needs the colour too; the class already carries the mask. Nothing else
+   * differs, which is why both icon kinds go through this one method.
    */
   applyIconColor(iconElement, fileName) {
     if (!iconElement?.setCSSVariable) return;

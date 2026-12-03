@@ -101,6 +101,17 @@
 }
 
 /*
+ * A generated logo is a mask, not a glyph: it paints its own box. This rule
+ * carries the extra class so it wins over the 16px width above whatever order
+ * the stylesheets land in, and it must stay specific to the explorer because
+ * the search results and the quick panel do not use .file-icon.
+ */
+.file-icon.file-icon-tech {
+  width: 1em;
+  height: 1em;
+}
+
+/*
  * Hover and selection repaint the row text, never the icon: the colour is the
  * thing that identifies the file type, so it has to survive both states.
  */

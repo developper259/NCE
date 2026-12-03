@@ -918,7 +918,10 @@ class SearchSidebar extends Sidebar {
       caret.setClassName("fi fi-rr-angle-small-down search-sidebar-file-caret");
       caret.setAttribute("aria-hidden", "true");
 
-      const icon = dom.createFastElement("i");
+      // A generated brand logo is a mask painted by CSS, not a font glyph, so
+      // it needs an element that can carry a background.
+      const isLogo = /(?:^|\s)file-icon-tech(?:\s|$)/.test(item.icon);
+      const icon = dom.createFastElement(isLogo ? "span" : "i");
       icon.setClassName(`${item.icon} search-sidebar-file-icon`);
       icon.setAttribute("aria-hidden", "true");
       if (item.iconColor) icon.setCSSVariable("--file-icon-color", item.iconColor);

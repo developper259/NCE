@@ -19,6 +19,13 @@ export default defineConfig({
   build: {
     outDir: path.join(projectRoot, "dist/renderer"),
     emptyOutDir: true,
+    /*
+     * File icons are CSS masks. Inlining every one of them keeps an icon from
+     * depending on a relative asset path, which is the one thing that could
+     * silently render a blank box in a packaged build. The largest mask is a
+     * little over 5 KB, so 8 KB covers the whole set.
+     */
+    assetsInlineLimit: 8192,
     rollupOptions: {
       input: {
         app: path.join(sourceRoot, "html/index.html"),
