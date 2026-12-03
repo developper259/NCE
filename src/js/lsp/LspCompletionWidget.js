@@ -1,6 +1,10 @@
 const LSP_MEMBER_COMPLETION_KIND_ORDER = new Map([
   [2, 0], [5, 1], [10, 2], [20, 3], [21, 4], [6, 5],
 ]);
+const LSP_COMPLETION_NAVIGATION_KEYS = new Set([
+  "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight",
+  "Home", "End", "PageDown", "PageUp", "Enter", "Tab",
+]);
 
 class LspCompletionWidget {
   constructor(editor) {
@@ -457,13 +461,28 @@ class LspCompletionWidget {
 
   handleKeyDown(event) {
     if (!this.isVisible) return false;
+    if (event.isComposing || event.keyCode === 229) return false;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       this.hide();
       return true;
     }
-    if (!this.visibleItems.length) return false;
+    if (this.session?.interactionMode !== "explicit") {
+      // Automatic suggestions are passive. Let the editor keep its normal
+      // keyboard behavior, and dismiss the list before navigation can move the
+      // caret into a context the list no longer describes.
+      if (LSP_COMPLETION_NAVIGATION_KEYS.has(event.key)) this.hide();
+      return false;
+    }
+    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
+      if (LSP_COMPLETION_NAVIGATION_KEYS.has(event.key)) this.hide();
+      return false;
+    }
+    if (!this.visibleItems.length) {
+      if (LSP_COMPLETION_NAVIGATION_KEYS.has(event.key)) this.hide();
+      return false;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       event.stopPropagation();
@@ -496,11 +515,11 @@ class LspCompletionWidget {
     if (!item) return;
     const session = this.session;
     const accept = this.onAccept;
-    this.hide();
+    this.hide("accept");
     accept?.(item, session);
   }
 
-  hide() {
+  hide(reason = "dismiss") {
     if (this.element.hidden) return;
     this.element.hidden = true;
     this.viewport.replaceChildren();
@@ -513,7 +532,7 @@ class LspCompletionWidget {
     this.session = null;
     this.onAccept = null;
     this.onChange = null;
-    this.onDismiss?.();
+    this.onDismiss?.(reason);
   }
 
   destroy() {

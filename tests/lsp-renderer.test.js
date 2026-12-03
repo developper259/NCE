@@ -407,19 +407,23 @@ test("quick panel ownership pauses completion key handling", () => {
   const controller = Object.create(LspController.prototype);
   let hidden = 0;
   let handled = 0;
+  let invalidated = 0;
   controller.completionWidget = {
     isVisible: true,
-    hide() { hidden += 1; },
+    hide() { hidden += 1; this.isVisible = false; },
     handleKeyDown() { handled += 1; return true; },
   };
+  controller.invalidateCompletion = () => { invalidated += 1; controller.completionWidget.hide(); };
   controller.hoverPopover = { isVisible: false };
   controller.signaturePopover = { isVisible: false };
   controller.editor = { quickPanel: { isOpen: () => true } };
   controller.handleKeyDown({ key: "ArrowDown", preventDefault() {}, stopPropagation() {} });
   assert.equal(hidden, 1);
+  assert.equal(invalidated, 1);
   assert.equal(handled, 0);
 
   controller.editor.quickPanel = { isOpen: () => false };
+  controller.completionWidget.isVisible = true;
   controller.handleKeyDown({ key: "ArrowDown", preventDefault() {}, stopPropagation() {} });
   assert.equal(handled, 1);
 });
@@ -460,20 +464,44 @@ test("empty completion opens the suggestion menu without notifying", async () =>
   assert.deepEqual(notifications, []);
 });
 
-test("empty completion leaves editor keys untouched", () => {
+test("passive completion yields navigation keys while explicit completion owns its list keys", () => {
   const LspCompletionWidget = loadGlobal("src/js/lsp/LspCompletionWidget.js", "LspCompletionWidget");
   const widget = Object.create(LspCompletionWidget.prototype);
   widget.element = { hidden: false };
-  widget.visibleItems = [];
+  widget.visibleItems = [{}];
+  widget.session = { interactionMode: "passive" };
   let hidden = 0;
+  let moved = 0;
+  let accepted = 0;
   widget.hide = () => { hidden += 1; };
-  const event = () => ({ preventDefault() {}, stopPropagation() {} });
+  widget.move = () => { moved += 1; };
+  widget.acceptSelected = () => { accepted += 1; };
+  const event = () => {
+    const result = { prevented: false, stopped: false };
+    result.preventDefault = () => { result.prevented = true; };
+    result.stopPropagation = () => { result.stopped = true; };
+    return result;
+  };
 
-  for (const key of ["ArrowDown", "ArrowUp", "Enter", "Tab"]) {
-    assert.equal(widget.handleKeyDown({ key, ...event() }), false, `${key} falls through`);
-  }
-  assert.equal(widget.handleKeyDown({ key: "Escape", ...event() }), true);
-  assert.equal(hidden, 1);
+  const passiveArrow = event();
+  assert.equal(widget.handleKeyDown({ key: "ArrowDown", ...passiveArrow }), false);
+  assert.equal(passiveArrow.prevented, false);
+  assert.equal(passiveArrow.stopped, false);
+  assert.equal(hidden, 1, "navigation dismisses a passive list");
+
+  widget.session = { interactionMode: "explicit" };
+  const explicitArrow = event();
+  assert.equal(widget.handleKeyDown({ key: "ArrowDown", ...explicitArrow }), true);
+  assert.equal(explicitArrow.prevented, true);
+  assert.equal(moved, 1);
+  const horizontal = event();
+  assert.equal(widget.handleKeyDown({ key: "ArrowLeft", ...horizontal }), false);
+  assert.equal(horizontal.prevented, false, "horizontal navigation remains with the editor");
+  const enter = event();
+  assert.equal(widget.handleKeyDown({ key: "Enter", ...enter }), true);
+  assert.equal(accepted, 1);
+  const escape = event();
+  assert.equal(widget.handleKeyDown({ key: "Escape", ...escape }), true);
 });
 
 async function applyCompletionEdits(text, column, item, resolvedItem = null) {
@@ -1086,7 +1114,12 @@ test("an incomplete list is requested again when the prefix changes", async () =
   };
   controller.resolveCompletionDetails = () => {};
   controller.editor.cD = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 10, bottom: 10 }) };
-  controller.documents.set(file.id, { path: file.path, generation: 1 });
+  controller.documents.set(file.id, {
+    fileId: file.id,
+    filePath: file.path,
+    path: file.path,
+    generation: file.contentGeneration,
+  });
   const scheduled = [];
   controller.scheduleAutoCompletion = () => scheduled.push("completion");
 
@@ -1683,6 +1716,85 @@ test("completion recovers once from LSP_DOCUMENT_NOT_OPEN", async () => {
   assert.equal(completionCalls, 2, "exactly one retry");
   assert.equal(openCalls, 2, "the document was resynchronized once");
   assert.equal(controller.notifications.length, 0, "a recovered request reports no error");
+});
+
+test("completion replies are dropped after cursor navigation", async () => {
+  const file = syncFile({ row: 1, column: 7 });
+  let releaseCompletion;
+  let shown = 0;
+  const controller = syncFixture(file, {
+    async openDocument() {
+      return { success: true, supported: true, path: file.path, languageId: "python", servers: [] };
+    },
+    completion() {
+      return new Promise((resolve) => { releaseCompletion = resolve; });
+    },
+  });
+  controller.completionWidget = { show() { shown += 1; }, hide() {}, isVisible: false };
+  controller.scheduleDocumentHighlight = () => {};
+  await controller.ensureDocument(file);
+
+  const request = controller.requestCompletion(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof releaseCompletion, "function", "the request reached the server");
+  file.column = 8;
+  controller.handleCursorChange();
+  releaseCompletion({ success: true, items: [{ label: "os" }] });
+
+  assert.equal(await request, null);
+  assert.equal(shown, 0, "a late reply cannot reopen suggestions at the new caret");
+});
+
+test("completion replies are dropped after a selection change", async () => {
+  const file = syncFile({ row: 1, column: 7 });
+  let releaseCompletion;
+  let shown = 0;
+  const controller = syncFixture(file, {
+    async openDocument() {
+      return { success: true, supported: true, path: file.path, languageId: "python", servers: [] };
+    },
+    completion() {
+      return new Promise((resolve) => { releaseCompletion = resolve; });
+    },
+  });
+  controller.completionWidget = { show() { shown += 1; }, hide() {}, isVisible: false };
+  controller.scheduleDocumentHighlight = () => {};
+  await controller.ensureDocument(file);
+
+  const request = controller.requestCompletion(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.handleSelectionChange();
+  releaseCompletion({ success: true, items: [{ label: "os" }] });
+
+  assert.equal(await request, null);
+  assert.equal(shown, 0, "a changed selection invalidates the pending completion context");
+});
+
+test("Escape cancels an explicit completion request before it renders", async () => {
+  const file = syncFile({ row: 1, column: 7 });
+  let releaseCompletion;
+  let shown = 0;
+  const controller = syncFixture(file, {
+    async openDocument() {
+      return { success: true, supported: true, path: file.path, languageId: "python", servers: [] };
+    },
+    completion() {
+      return new Promise((resolve) => { releaseCompletion = resolve; });
+    },
+  });
+  controller.completionWidget = { show() { shown += 1; }, hide() {}, isVisible: false };
+  controller.hoverPopover = { isVisible: false };
+  controller.signaturePopover = { isVisible: false };
+  controller.editor.quickPanel = { isOpen: () => false };
+  await controller.ensureDocument(file);
+
+  const request = controller.requestCompletion(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.handleKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  releaseCompletion({ success: true, items: [{ label: "os" }] });
+
+  assert.equal(await request, null);
+  assert.equal(shown, 0, "Escape keeps a late response from opening the widget");
 });
 
 test("a completion that keeps failing surfaces the real error without looping", async () => {

@@ -109,7 +109,9 @@ class Events {
   }
   cursorDisabled(arg) {}
   cursorEnabled(arg) {}
-  onSelect(arg) {}
+  onSelect(arg) {
+    this.editor.lspController?.handleSelectionChange?.(arg);
+  }
   onChange(arg) {
     this.editor.highlightController?.handleChange(arg);
     // ------- LineController  ------

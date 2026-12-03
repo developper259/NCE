@@ -31,6 +31,7 @@ class LspController {
     this.hoverToken = 0;
     this.signatureToken = 0;
     this.requestToken = 0;
+    this.selectionVersion = 0;
     this.navigationToken = 0;
     this.referencesToken = 0;
     this.symbolsToken = 0;
@@ -53,8 +54,12 @@ class LspController {
     this.hoverTimer = null;
     this.hoverPointer = null;
     this.pointerDownHandler = (event) => {
-      if (this.completionWidget.isVisible &&
-          !event.target?.closest?.(".lsp-completion")) this.completionWidget.hide();
+      const target = event.target;
+      const inCompletion = target?.closest?.(".lsp-completion");
+      const inHelpPopover = target?.closest?.(".lsp-hover, .lsp-signature");
+      const inEditor = this.editor.editorOBJ?.contains?.(target);
+      if (!inCompletion && !inHelpPopover &&
+          (inEditor || this.completionWidget.isVisible)) this.invalidateCompletion();
       // A click moves the caret, so the occurrences of the new symbol are asked
       // for once the editor has settled on the new position.
       const file = this.editor.tabManager?.activeFile;
@@ -114,17 +119,20 @@ class LspController {
     editor.editorOBJ?.addEventListener("pointermove", this.pointerMoveHandler, { passive: true });
     editor.editorOBJ?.addEventListener("wheel", this.wheelHandler, { passive: true });
     document.addEventListener("pointerdown", this.pointerDownHandler, true);
-    // Window capture runs before the editor's document-level key handler so the
-    // completion list can consume navigation keys without moving the caret.
+    // Window capture runs before the editor's document-level key handler. Only
+    // an explicitly opened completion list consumes its navigation keys.
     window.addEventListener("keydown", this.keyDownHandler, true);
     void this.refreshStatus();
   }
 
   handleKeyDown(event) {
     if (this.editor.quickPanel?.isOpen?.()) {
-      if (this.completionWidget.isVisible) this.completionWidget.hide();
+      this.invalidateCompletion();
       return;
     }
+    // Escape also cancels a first explicit request that has not rendered yet.
+    if (event.key === "Escape" && !this.completionWidget.isVisible)
+      this.invalidateCompletion();
     if (this.completionWidget.isVisible && this.completionWidget.handleKeyDown(event)) return;
     if (event.key === "Escape" && (this.hoverPopover.isVisible || this.signaturePopover.isVisible)) {
       event.preventDefault();
@@ -226,6 +234,9 @@ class LspController {
   handleChange(payload) {
     const file = this.editor.tabManager?.activeFile;
     if (!file) return;
+    // A reply requested for the previous document version must not reopen the
+    // list after this edit. The current visible list can still filter locally.
+    this.requestToken += 1;
     if (this.completionWidget.isVisible) this.updateCompletionPrefix(file);
     // Text edits invalidate the old symbol context immediately, including
     // deletions and batched edits whose inserted text is empty.
@@ -804,8 +815,34 @@ class LspController {
 
   handleCursorChange() {
     const file = this.editor.tabManager?.activeFile;
+    const session = this.completionSession;
+    clearTimeout(this.autoCompletionTimer);
+    this.autoCompletionTimer = null;
+    if ((session && (file !== session.file || file.row !== session.row ||
+        file.column !== session.column)) || (!session && this.completionWidget?.isVisible)) {
+      this.invalidateCompletion();
+    } else {
+      // Cursor movement invalidates an in-flight reply even before a widget or
+      // a completion session exists.
+      this.requestToken += 1;
+    }
     if (file) this.scheduleDocumentHighlight(file);
     else this.clearDocumentHighlight();
+  }
+
+  handleSelectionChange() {
+    this.selectionVersion = (this.selectionVersion || 0) + 1;
+    if (this.completionSession || this.completionWidget?.isVisible)
+      this.invalidateCompletion();
+    else this.requestToken += 1;
+  }
+
+  invalidateCompletion() {
+    // Invalidate before hiding: the widget's dismissal callback may run
+    // synchronously and must not leave an in-flight reply eligible to render.
+    this.requestToken += 1;
+    this.completionSession = null;
+    this.completionWidget?.hide?.();
   }
 
   /** Draw the occurrence rectangles, reusing the diagnostic overlay geometry. */
@@ -995,9 +1032,19 @@ class LspController {
   }
 
   async requestCompletion(triggerKind = 1, triggerCharacter = undefined) {
+    const intendedSelectionVersion = this.selectionVersion || 0;
+    const intendedFile = this.editor.tabManager?.activeFile;
+    const intent = intendedFile ? {
+      file: intendedFile,
+      row: intendedFile.row,
+      column: intendedFile.column,
+      editVersion: intendedFile.editVersion,
+    } : null;
+    if (triggerKind === 1 && this.completionWidget.isVisible && this.completionSession)
+      this.completionSession.interactionMode = "explicit";
     let context = this.getActiveContext();
     if (!context) {
-      const file = this.editor.tabManager?.activeFile;
+      const file = intendedFile;
       if (!file || !this.api) return null;
       await this.ensureDocument(file);
       context = this.getActiveContext();
@@ -1008,15 +1055,24 @@ class LspController {
     // has. Wait for queued changes, then confirm the record still describes this
     // file and this content generation.
     await this.waitForPendingChanges(file);
+    if (!intent || intent.file !== file || this.editor.tabManager?.activeFile !== file ||
+        file.row !== intent.row || file.column !== intent.column ||
+        file.editVersion !== intent.editVersion ||
+        (this.selectionVersion || 0) !== intendedSelectionVersion) return null;
     if (!this.isRecordCurrent(file, record)) {
       await this.ensureDocument(file, { force: true });
       context = this.getActiveContext();
       if (!context) return null;
       ({ file, record } = context);
+      if (intent.file !== file || this.editor.tabManager?.activeFile !== file ||
+          file.row !== intent.row || file.column !== intent.column ||
+          file.editVersion !== intent.editVersion ||
+          (this.selectionVersion || 0) !== intendedSelectionVersion) return null;
     }
     const requestRow = file.row;
     const requestColumn = file.column;
     const requestEditVersion = file.editVersion;
+    const requestPosition = this.getPosition(file);
     const previousSession = this.completionSession;
     let triggerColumn = this.completionPrefixStart(file);
     if (previousSession?.file === file && previousSession.row === requestRow &&
@@ -1026,11 +1082,18 @@ class LspController {
     const requestLine = file.lines[requestRow - 1]?.getText?.() || "";
     const requestedPrefix = requestLine.slice(triggerColumn, requestColumn);
     const token = ++this.requestToken;
+    const requestContextIsCurrent = (currentRecord = record) =>
+      token === this.requestToken &&
+      this.editor.tabManager?.activeFile === file &&
+      file.row === requestRow && file.column === requestColumn &&
+      file.editVersion === requestEditVersion &&
+      (this.selectionVersion || 0) === intendedSelectionVersion &&
+      this.isRecordCurrent(file, currentRecord);
     let result = null;
     try {
       result = await this.api.completion({
         path: record.path,
-        position: this.getPosition(file),
+        position: requestPosition,
         triggerKind,
         ...(triggerCharacter ? { triggerCharacter } : {}),
       });
@@ -1045,11 +1108,11 @@ class LspController {
       this.documents.delete(file.id);
       await this.ensureDocument(file, { force: true });
       const retried = this.getActiveContext();
-      if (!retried || retried.file !== file) return null;
+      if (!retried || retried.file !== file || !requestContextIsCurrent(retried.record)) return null;
       try {
         result = await this.api.completion({
           path: retried.record.path,
-          position: this.getPosition(file),
+          position: requestPosition,
           triggerKind,
           ...(triggerCharacter ? { triggerCharacter } : {}),
         });
@@ -1059,8 +1122,7 @@ class LspController {
       }
       record = retried.record;
     }
-    if (token !== this.requestToken || this.editor.tabManager?.activeFile !== file) return null;
-    if (file.row !== requestRow || file.column < requestColumn) return null;
+    if (!requestContextIsCurrent()) return null;
     if (!result?.success) {
       this.reportFailure(result, "Completion failed.");
       return null;
@@ -1082,6 +1144,11 @@ class LspController {
       triggerColumn,
       triggerKind,
       triggerCharacter,
+      interactionMode: triggerKind === 1
+        ? "explicit"
+        : previousSession?.file === file && previousSession.row === requestRow
+          ? previousSession.interactionMode || "passive"
+          : "passive",
       // A server that says its list is incomplete is telling the client to ask
       // again once the prefix changes. Keeping the flag lets the widget keep
       // filtering what it has while the next request is in flight, instead of
@@ -1097,8 +1164,12 @@ class LspController {
       preserveSelection: this.completionWidget.isVisible &&
         previousSession?.file === file && previousSession.row === requestRow,
       onAccept: (item, session) => this.applyCompletion(item, session),
-      onDismiss: () => {
-        if (this.completionSession?.token === token) this.completionSession = null;
+      onDismiss: (reason) => {
+        if (reason === "accept") return;
+        if (this.completionSession?.token === token) {
+          this.completionSession = null;
+          this.requestToken += 1;
+        }
       },
     });
     if (result.incomplete === true && currentPrefix !== requestedPrefix) {
@@ -1154,6 +1225,8 @@ class LspController {
     }
     const line = file.lines[file.row - 1]?.getText?.() || "";
     const prefix = line.slice(session.triggerColumn, file.column);
+    session.column = file.column;
+    session.editVersion = file.editVersion;
     this.completionWidget.setPrefix(prefix);
     this.completionWidget.position(this.editor.cD?.getBoundingClientRect?.());
     // An incomplete list is only valid for the prefix that produced it. Once
@@ -1174,7 +1247,18 @@ class LspController {
   }
 
   async applyCompletion(item, session) {
-    if (!item || !session || this.editor.tabManager?.activeFile !== session.file) return;
+    if (!item || !session) return;
+    const acceptedContext = {
+      row: session.row ?? session.file?.row,
+      column: session.column ?? session.file?.column,
+      editVersion: session.editVersion ?? session.file?.editVersion,
+    };
+    const requireActiveSession = this.completionSession === session;
+    const acceptedRequestToken = this.requestToken;
+    const isCurrent = () => this.isCompletionSessionCurrent(session, acceptedContext) &&
+      this.requestToken === acceptedRequestToken &&
+      (!requireActiveSession || this.completionSession === session);
+    if (!isCurrent()) return;
     if (item.id && typeof this.api.resolveCompletion === "function") {
       try {
         const resolved = await this.api.resolveCompletion({ id: item.id });
@@ -1184,7 +1268,7 @@ class LspController {
       } catch {}
     }
     const file = session.file;
-    if (this.documents.get(file.id) !== session.record) return;
+    if (!isCurrent()) return;
     // insertTextFormat 2 means the text is a snippet. The editor has no tab-stop
     // engine, so the defaults are expanded and the caret is put on the first
     // stop: the text is what the user would have typed, and the caret is where
@@ -1199,8 +1283,7 @@ class LspController {
       });
     };
     const edits = [];
-    const currentVersionMatches = file.editVersion === session.editVersion;
-    const textEdit = currentVersionMatches && LspPositions.isValidRange(item.textEdit?.range)
+    const textEdit = LspPositions.isValidRange(item.textEdit?.range)
       ? item.textEdit
       : null;
     if (textEdit) {
@@ -1224,7 +1307,7 @@ class LspController {
         caretOffset: expanded.caretOffset,
       });
     }
-    if (currentVersionMatches && Array.isArray(item.additionalTextEdits)) {
+    if (Array.isArray(item.additionalTextEdits)) {
       for (const additional of item.additionalTextEdits) {
         if (!LspPositions.isValidRange(additional?.range)) continue;
         const range = LspPositions.editorRange(additional.range, file.lines.length);
@@ -1247,6 +1330,16 @@ class LspController {
       this.placeCaretAfterEdit(mainEdit);
     }
     this.completionSession = null;
+  }
+
+  isCompletionSessionCurrent(session, context = session) {
+    const file = session?.file;
+    return Boolean(file &&
+      this.editor.tabManager?.activeFile === file &&
+      this.documents.get(file.id) === session.record &&
+      file.row === (context?.row ?? file.row) &&
+      file.column === (context?.column ?? file.column) &&
+      file.editVersion === (context?.editVersion ?? file.editVersion));
   }
 
   /**
@@ -1377,9 +1470,16 @@ class LspController {
 
   scheduleAutoCompletion(file, triggerCharacter = undefined) {
     clearTimeout(this.autoCompletionTimer);
+    const context = {
+      row: file?.row,
+      column: file?.column,
+      editVersion: file?.editVersion,
+    };
     this.autoCompletionTimer = setTimeout(() => {
       this.autoCompletionTimer = null;
-      if (this.editor.tabManager?.activeFile !== file) return;
+      if (this.editor.tabManager?.activeFile !== file ||
+          file.row !== context.row || file.column !== context.column ||
+          file.editVersion !== context.editVersion) return;
       void this.requestCompletion(2, triggerCharacter);
     }, 40);
   }
