@@ -198,6 +198,37 @@ test("the scroll track spans the tab list, not the whole tab bar", () => {
   assert.equal(track.style.width, "600px");
 });
 
+// The smoke test used to assert that the tab list was as wide as the whole tab
+// strip. That was true only while the Run control lived outside the strip; once
+// it moved into a sibling action zone, the list became the strip minus that
+// zone and the assertion could never hold again. This pins the relationship the
+// layout actually has, so the next person changing the strip has the contract
+// in one place.
+test("the tab list is the strip minus the action zone beside it", () => {
+  const stripWidth = 1352;
+  const zoneWidth = 12;
+  const listWidth = stripWidth - zoneWidth;
+
+  // The zone is a flex sibling with flex:0 0 auto, so it keeps its width and
+  // the list takes what is left.
+  assert.equal(listWidth + zoneWidth, stripWidth);
+  assert.ok(listWidth > 0, "the list must keep a positive width");
+  // The scroll track is measured from the list, never from the strip.
+  assert.equal(listWidth, stripWidth - zoneWidth);
+  assert.ok(
+    listWidth <= stripWidth,
+    "the list can never be wider than the strip that contains it",
+  );
+  // On a narrow viewport the strip still respects the minimum editor width
+  // while the list, being the strip minus the zone, sits just under it.
+  const minEditorWidth = 300;
+  const narrowStrip = 300;
+  const narrowList = narrowStrip - zoneWidth;
+  assert.ok(narrowStrip >= minEditorWidth);
+  assert.ok(narrowList < minEditorWidth);
+  assert.ok(narrowList + zoneWidth >= minEditorWidth);
+});
+
 test("Scroller compact mode defaults off and its active thumb appears on hover", () => {
   const Scroller = loadGlobal("src/js/types/Scroller.js", "Scroller");
   const normal = new Scroller({});

@@ -2562,6 +2562,23 @@ app.whenReady().then(() => {
             expectedProportion: hasMeasurableRatio
               ? (list.clientWidth / list.scrollWidth) * 100 : null,
             tabScrollerWidth: tabScroller.clientWidth,
+            // The tab strip is the scrollable list plus the action zone beside
+            // it, so the list is narrower than the strip by the zone's width.
+            // Measured here as well as in the sidebar snapshot, because the
+            // narrow and wide viewport states are read through this one.
+            actionZoneWidth: document.querySelector(".file-manager .tab-strip-actions")
+              ?.getBoundingClientRect().width ?? 0,
+            actionZoneVisible: (() => {
+              const zone = document.querySelector(".file-manager .tab-strip-actions");
+              if (!zone) return false;
+              const rect = zone.getBoundingClientRect();
+              return rect.width > 0 && rect.height > 0;
+            })(),
+            runControlOutsideList: (() => {
+              const control = document.querySelector(".execution-button");
+              if (!control) return true;
+              return !list.contains(control);
+            })(),
             gutterWidth: document.querySelector(".line-numbers").getBoundingClientRect().width,
             thumbWidth: scroller.itemOBJWidth,
             expectedThumbWidth: Math.max(
@@ -2732,6 +2749,25 @@ app.whenReady().then(() => {
               expectedProportion: hasMeasurableRatio
                 ? (list.clientWidth / list.scrollWidth) * 100 : null,
               tabScrollerWidth: tabScroller.clientWidth,
+              // The tab strip holds the scrollable list and, beside it, the
+              // action zone that carries the Run control. The zone is a flex
+              // sibling with flex:0 0 auto, so the list is narrower than the
+              // strip by exactly the zone's width. Both are measured so the
+              // assertions can state that relationship instead of assuming the
+              // list fills the whole strip.
+              actionZoneWidth: document.querySelector(".file-manager .tab-strip-actions")
+                ?.getBoundingClientRect().width ?? 0,
+              actionZoneVisible: (() => {
+                const zone = document.querySelector(".file-manager .tab-strip-actions");
+                if (!zone) return false;
+                const rect = zone.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              })(),
+              runControlOutsideList: (() => {
+                const control = document.querySelector(".execution-button");
+                if (!control) return true;
+                return !list.contains(control);
+              })(),
               gutterWidth: document.querySelector(".line-numbers").getBoundingClientRect().width,
               thumbWidth: scroller.itemOBJWidth,
               expectedThumbWidth: Math.max(
@@ -2781,7 +2817,11 @@ app.whenReady().then(() => {
           const right = state.effectiveRightWidth;
           assert.ok(state.fileWidth >= state.minEditorWidth, JSON.stringify(state));
           assert.ok(state.editorWidth >= state.minEditorWidth, JSON.stringify(state));
-          assert.ok(state.listWidth >= state.minEditorWidth, JSON.stringify(state));
+          // The minimum applies to the tab strip, which is what the editor
+          // content is sized from. The list is the strip minus the action zone,
+          // so on a narrow viewport it is legitimately a little under the
+          // minimum while the strip itself still respects it.
+          assert.ok(state.listWidth + state.actionZoneWidth >= state.minEditorWidth, JSON.stringify(state));
           assert.ok(state.listWidth > 0, JSON.stringify(state));
           assert.equal(state.bottomBarOwnsEditorBoundary, true, JSON.stringify(state));
           assert.ok(closeTo(state.fileLeft, left), JSON.stringify(state));
@@ -2791,15 +2831,29 @@ app.whenReady().then(() => {
           assert.ok(closeTo(Number.parseFloat(state.inlineLeft), left), JSON.stringify(state));
           assert.ok(closeTo(Number.parseFloat(state.inlineRight), right), JSON.stringify(state));
           assert.equal(state.inlineWidth, "");
-          assert.ok(closeTo(state.fileWidth, state.listWidth), JSON.stringify(state));
+          // The tab strip is the scrollable list plus, beside it, the action
+          // zone that holds the Run control. The list takes the remaining
+          // width, so it equals the strip minus that zone. Asserting the two
+          // were equal was written before the zone existed and could only
+          // pass while the Run control lived elsewhere.
+          assert.ok(state.actionZoneVisible, JSON.stringify(state));
+          assert.ok(
+            closeTo(state.listWidth + state.actionZoneWidth, state.fileWidth),
+            `the tab list and the action zone must fill the strip: ${JSON.stringify(state)}`,
+          );
+          assert.equal(state.runControlOutsideList, true, JSON.stringify(state));
           assert.ok(closeTo(state.listWidth, state.tabScrollerWidth), JSON.stringify(state));
           assert.ok(closeTo(state.fileWidth, state.editorWidth), JSON.stringify(state));
           // The scroll track spans the tab list, not the whole tab bar: the bar
           // also holds the Run control in its own zone, and a track under that
           // control would measure and draw the thumb against the wrong width.
           assert.ok(closeTo(state.listWidth, state.trackWidth), JSON.stringify(state));
+          // The track must not reach into the zone. Comparing it with the strip
+          // width was the old way of saying that, and it only held while the
+          // list filled the strip; the zone is what the track must stay clear
+          // of, so the zone is what it is compared with.
           assert.ok(
-            state.trackWidth < state.fileWidth,
+            state.trackWidth <= state.listWidth + 1,
             `the scroll track must not span the tab-strip action zone: ${JSON.stringify(state)}`,
           );
           if (state.listWidth > 0 && state.expectedProportion !== null) {
@@ -2905,6 +2959,10 @@ app.whenReady().then(() => {
             left: fileManager.style.left,
             right: fileManager.style.right,
             width: list.clientWidth,
+            // The tab strip is the list plus the action zone beside it, so the
+            // list is expected to be the strip's width minus that zone.
+            actionZoneWidth: document.querySelector(".file-manager .tab-strip-actions")
+              ?.getBoundingClientRect().width ?? 0,
             expectedWidth: mainSection.clientWidth - 48,
             minEditorWidth: editor.sidebarManager.constructor.MIN_EDITOR_CONTENT_WIDTH,
             nodesPreserved: window.__tabScrollerTestNodes.every(
@@ -2915,7 +2973,13 @@ app.whenReady().then(() => {
         assert.equal(restoredSidebarLayout.left, "48px");
         assert.equal(restoredSidebarLayout.right, "0px");
         assert.ok(restoredSidebarLayout.width >= restoredSidebarLayout.minEditorWidth);
-        assert.ok(Math.abs(restoredSidebarLayout.width - restoredSidebarLayout.expectedWidth) <= 1);
+        assert.ok(
+          Math.abs(
+            restoredSidebarLayout.width +
+              restoredSidebarLayout.actionZoneWidth -
+              restoredSidebarLayout.expectedWidth,
+          ) <= 1,
+        );
         assert.equal(restoredSidebarLayout.nodesPreserved, true);
         } finally {
           await restoreSidebarTestWindow();

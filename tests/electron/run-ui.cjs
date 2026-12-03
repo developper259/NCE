@@ -17,7 +17,10 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
       if (await predicate()) return true;
       await sleep(50);
     }
-    throw new Error(`Timed out waiting for ${description}`);
+    // A description may be a function so a failure can report the state it saw
+    // at the end, not the state it was written against.
+    const detail = typeof description === "function" ? description() : description;
+    throw new Error(`Timed out waiting for ${detail}`);
   };
 
   // The Output view is created the first time the panel opens, so everything
@@ -175,11 +178,45 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
   // ---- a long-running program: Stop -----------------------------------
   await openFile(jsFile);
   const liveController = needPanel().controllerForPath(jsFile);
+  // A refused launch used to surface only as "Timed out waiting for the long
+  // run to start (state=idle)", which says nothing about why. Capture the
+  // panel's own result and the control's readiness so a refusal names its
+  // cause: a missing runtime, a missing workspace, an unsupported file, or the
+  // main process saying no.
+  const panelInstance = needPanel();
+  const originalRunMethod = panelInstance.run;
+  const originalRun = originalRunMethod.bind(panelInstance);
+  let launchResult = null;
+  panelInstance.run = async (options) => {
+    launchResult = await originalRun(options);
+    return launchResult;
+  };
+  const describeLaunchFailure = () => {
+    const active = editor.tabManager?.activeFile;
+    const target = panelInstance.constructor.describeRunTarget(active, { ignoreUnsaved: true });
+    return [
+      `state=${liveController.state}`,
+      `launchResult=${JSON.stringify(launchResult)}`,
+      `mode=${actionElement.dataset.mode}`,
+      `controlTitle=${actionButton.title}`,
+      `file=${active?.path}`,
+      `language=${active?.language}`,
+      `saved=${active?.isSaved}`,
+      `loaded=${active?.isLoaded}`,
+      `root=${editor.fileExplorer?.rootPath}`,
+      `runnable=${JSON.stringify(target)}`,
+      `manager=${JSON.stringify(editor.executionManager?.activeRecord?.() ?? null)}`,
+      `panelError=${JSON.stringify(liveController.error ?? null)}`,
+    ].join(", ");
+  };
   actionButton.click();
   await waitFor(
     () => liveController.state === "running",
-    `the long run to start (state=${liveController.state})`,
+    () => `the long run to start (${describeLaunchFailure()})`,
   );
+  // The launch succeeded, so the wrapper has served its purpose: put the
+  // panel's own run() back before the rest of the checks use it.
+  panelInstance.run = originalRunMethod;
 
   // The controller learns its run id when startRun() resolves, which can land
   // a moment after the first state event. The control reads the manager, so
