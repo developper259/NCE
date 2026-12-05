@@ -202,7 +202,7 @@ module.exports = async function exerciseUI() {
       { label: 'Gamma', detail: null, source: 'eslint-language-server' },
     ],
     prefix: '',
-    session: { file: editor.tabManager.activeFile },
+    session: { file: editor.tabManager.activeFile, interactionMode: 'explicit' },
     anchorRect: null,
   });
   check(Boolean(completionWidget.element.querySelector('.lsp-completion-label')), 'Completion label');
@@ -251,6 +251,12 @@ module.exports = async function exerciseUI() {
     completionWidget.handleKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} }) === false,
     'Empty completion leaves Enter to the editor',
   );
+  completionWidget.show({
+    items: [],
+    prefix: '',
+    session: { file: editor.tabManager.activeFile, interactionMode: 'explicit' },
+    anchorRect: null,
+  });
   check(
     completionWidget.handleKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }) === true,
     'Empty completion Escape closes the list',
@@ -270,7 +276,7 @@ module.exports = async function exerciseUI() {
   }]);
   const problemMeta = problemsPanel.list.querySelector('.problem-meta')?.textContent || '';
   check(
-    problemMeta.endsWith(':1:1') && !problemMeta.includes('typescript'),
+    problemMeta === '1:1 · typescript' && !problemMeta.includes('typescript-language-server'),
     'Problems hide the language server name',
   );
   const settingsView = editor.getSettingsView();
