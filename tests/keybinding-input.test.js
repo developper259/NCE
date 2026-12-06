@@ -3,7 +3,20 @@ const assert = require("node:assert/strict");
 const { loadGlobal } = require("./helpers/runtime");
 
 class Element {
-  closest() { return null; }
+  closest(selector) {
+    for (const candidate of String(selector).split(",").map((part) => part.trim())) {
+      if (candidate === "input" && this instanceof HTMLInputElement) return this;
+      if (candidate === "textarea" && this instanceof HTMLTextAreaElement) return this;
+      if (candidate === "select" && this instanceof HTMLSelectElement) return this;
+      const contentEditableSelector = candidate === "[contenteditable='true']" ||
+        candidate === "[contenteditable='']";
+      if (contentEditableSelector && this.isContentEditable) return this;
+      const classMatches = candidate.startsWith(".") &&
+        String(this.className || "").split(/\s+/).includes(candidate.slice(1));
+      if (classMatches) return this;
+    }
+    return null;
+  }
 }
 class HTMLElement extends Element {
   constructor() {
@@ -19,7 +32,6 @@ class HTMLTextAreaElement extends HTMLElement {
     this.selectionStart = 5;
     this.selectionEnd = 5;
   }
-  closest() { return this; }
   setRangeText(text, start, end) {
     this.value = this.value.slice(0, start) + text + this.value.slice(end);
     this.selectionStart = this.selectionEnd = start + text.length;
@@ -27,6 +39,12 @@ class HTMLTextAreaElement extends HTMLElement {
   dispatchEvent() {}
 }
 class HTMLSelectElement extends HTMLElement {}
+
+function editorTextInput() {
+  const input = new HTMLTextAreaElement();
+  input.className = "native-text-input";
+  return input;
+}
 
 function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
   const calls = [];
@@ -363,7 +381,7 @@ test("AltGraph characters are left to the browser instead of being typed twice",
       "Ctrl+Alt+3",
     );
     manager.editor.selected = true;
-    const event = keyboardEvent(new HTMLTextAreaElement(), {
+    const event = keyboardEvent(editorTextInput(), {
       key: layout.key,
       metaKey: false,
       ctrlKey: true,
@@ -394,7 +412,7 @@ test("macOS Option characters are left to the browser instead of being dropped",
       "Alt+Unused",
     );
     manager.editor.selected = true;
-    const event = keyboardEvent(new HTMLTextAreaElement(), {
+    const event = keyboardEvent(editorTextInput(), {
       key: character,
       altKey: true,
       metaKey: false,
@@ -428,7 +446,7 @@ test("a dead key is never treated as a shortcut key", () => {
       "Alt+Unused",
     );
     manager.editor.selected = true;
-    const event = keyboardEvent(new HTMLTextAreaElement(), {
+    const event = keyboardEvent(editorTextInput(), {
       key: "Dead",
       code,
       metaKey: false,
@@ -452,7 +470,7 @@ test("Ctrl+Alt letter shortcuts still dispatch when AltGraph is not reported", (
     "Ctrl+Alt+o",
   );
   manager.editor.selected = true;
-  const event = keyboardEvent(new HTMLTextAreaElement(), {
+  const event = keyboardEvent(editorTextInput(), {
     key: "o",
     metaKey: false,
     ctrlKey: true,
@@ -828,9 +846,7 @@ test("editor commands still reach the editor from its own input surface", () => 
       shortcut,
     );
     manager.editor.selected = true;
-    const target = new HTMLTextAreaElement();
-    target.closest = (selector) =>
-      selector === ".native-text-input" ? target : null;
+    const target = editorTextInput();
     // keyboardEvent defaults to Meta; these cases use Ctrl or no modifier.
     const event = keyboardEvent(target, { metaKey: false, ...modifiers });
 
@@ -857,9 +873,7 @@ test("plain typing on the editor input surface is never intercepted", () => {
       key,
     );
     manager.editor.selected = true;
-    const target = new HTMLTextAreaElement();
-    target.closest = (selector) =>
-      selector === ".native-text-input" ? target : null;
+    const target = editorTextInput();
     const event = keyboardEvent(target, { key, keyCode: 0, metaKey: false });
 
     manager.onKey(event);
