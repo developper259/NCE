@@ -3806,6 +3806,56 @@ app.whenReady().then(() => {
         await run(
           'SETTINGS_SET("keybindings.open_command", "Mod+Shift+P").then(result => result.success)',
         );
+        const nativePasteText = "nce_native_input_clipboard_paste";
+        clipboard.writeText(nativePasteText);
+        assert.equal(await run(`(() => {
+          const input = document.createElement("input");
+          input.type = "text";
+          input.id = "nce-native-input-clipboard-smoke";
+          input.value = "prefix-REPLACE-suffix";
+          input.setSelectionRange(7, 14);
+          input.dataset.inputEvents = "0";
+          input.addEventListener("input", () => {
+            input.dataset.inputEvents = String(Number(input.dataset.inputEvents) + 1);
+          });
+          document.body.append(input);
+          input.focus();
+          return document.activeElement === input;
+        })()`), true, "the real text input receives focus before clipboard paste");
+        const nativePasteModifiers = process.platform === "darwin"
+          ? ["meta"]
+          : ["control"];
+        win.webContents.sendInputEvent({
+          type: "keyDown",
+          keyCode: "V",
+          modifiers: nativePasteModifiers,
+        });
+        win.webContents.sendInputEvent({
+          type: "keyUp",
+          keyCode: "V",
+          modifiers: nativePasteModifiers,
+        });
+        await waitForCondition(
+          async () => (await run(`document.querySelector(
+            "#nce-native-input-clipboard-smoke",
+          )?.value`)) === `prefix-${nativePasteText}-suffix`,
+          { timeout: 5000, description: "the real native input to receive clipboard text" },
+        );
+        assert.deepEqual(await run(`(() => {
+          const input = document.querySelector("#nce-native-input-clipboard-smoke");
+          const result = {
+            value: input?.value,
+            inputEvents: Number(input?.dataset.inputEvents),
+            stillFocused: document.activeElement === input,
+          };
+          input?.remove();
+          return result;
+        })()`), {
+          value: `prefix-${nativePasteText}-suffix`,
+          inputEvents: 1,
+          stillFocused: true,
+        }, "a real Cmd/Ctrl+V replaces the selected text and dispatches input once");
+        traceStep("real native input clipboard paste passed");
         traceStep("AltGr typing checks passed");
         // Leave no unsaved edits: TabManager refuses to quit with dirty files.
         await run(`(() => {

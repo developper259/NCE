@@ -656,14 +656,138 @@ test("Meta+V pastes into the focused native input through KeyBindingManager", as
   const { manager, calls } = fixture(
     { action: "paste", in_editor: true },
     { activeElement: input },
+    "Meta+v",
   );
-  const event = keyboardEvent(input);
+  const event = keyboardEvent(input, { key: "v", keyCode: 86 });
 
   manager.onKey(event);
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(input.value, "hello world");
   assert.deepEqual(calls, []);
+  assert.equal(event.defaultPrevented, true);
+});
+
+test("Cmd and Ctrl editing shortcuts stay in focused native text fields", async () => {
+  const modifiers = [
+    { prefix: "Meta", metaKey: true, ctrlKey: false },
+    { prefix: "Ctrl", metaKey: false, ctrlKey: true },
+  ];
+  const actions = [
+    { action: "copy", key: "c" },
+    { action: "cut", key: "x" },
+    { action: "paste", key: "v" },
+    { action: "select_all", key: "a" },
+    { action: "undo", key: "z" },
+    { action: "redo", key: "y" },
+  ];
+
+  for (const modifier of modifiers) {
+    for (const { action, key } of actions) {
+      const input = new HTMLInputElement("text");
+      const execCommandCalls = [];
+      const { manager, calls } = fixture(
+        { action, in_editor: true },
+        { activeElement: input, execCommandCalls },
+        `${modifier.prefix}+${key}`,
+      );
+      const event = keyboardEvent(input, {
+        key,
+        keyCode: key.toUpperCase().charCodeAt(0),
+        ...modifier,
+      });
+
+      manager.onKey(event);
+      if (action === "paste") {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+
+      assert.deepEqual(calls, [], `${modifier.prefix}+${key} must not reach the editor`);
+      assert.equal(event.defaultPrevented, true, `${modifier.prefix}+${key} is handled`);
+      if (action === "paste") {
+        assert.equal(input.value, "hello world", `${modifier.prefix}+V inserts once`);
+        assert.equal(input.events.length, 1, `${modifier.prefix}+V dispatches one input event`);
+        assert.deepEqual(execCommandCalls, []);
+      } else if (action === "select_all") {
+        assert.equal(input.selectCalls, 1);
+        assert.deepEqual(execCommandCalls, []);
+      } else {
+        assert.deepEqual(execCommandCalls, [[action]], `${action} uses the focused field`);
+      }
+    }
+  }
+});
+
+test("editor textarea shortcuts use the document model instead of native input editing", async () => {
+  const actions = [
+    { action: "copy", key: "c" },
+    { action: "cut", key: "x" },
+    { action: "paste", key: "v" },
+    { action: "select_all", key: "a" },
+    { action: "undo", key: "z" },
+    { action: "redo", key: "y" },
+  ];
+
+  for (const { action, key } of actions) {
+    const input = editorTextInput();
+    const execCommandCalls = [];
+    let clipboardReads = 0;
+    const { manager, calls } = fixture(
+      { action, in_editor: true },
+      {
+        activeElement: input,
+        activeFile: {},
+        execCommandCalls,
+        clipboardReadText: () => {
+          clipboardReads += 1;
+          return " world";
+        },
+      },
+      `Meta+${key}`,
+    );
+    manager.editor.selected = true;
+    const event = keyboardEvent(input, {
+      key,
+      keyCode: key.toUpperCase().charCodeAt(0),
+    });
+
+    manager.onKey(event);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(calls, [action], `${action} is dispatched to the editor model`);
+    assert.deepEqual(execCommandCalls, [], `${action} is not sent to native input editing`);
+    assert.equal(clipboardReads, 0, `${action} does not read the native clipboard`);
+    assert.equal(input.value, "hello");
+    assert.equal(event.defaultPrevented, true);
+  }
+});
+
+test("contenteditable Cmd+V preserves a focused nested selection", async () => {
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const textNode = editable.appendChild(new Element());
+  const execCommandCalls = [];
+  const { manager, calls } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      selection: selectionRange({
+        anchorNode: textNode,
+        anchorOffset: 1,
+        focusNode: textNode,
+        focusOffset: 2,
+      }),
+    },
+    "Meta+v",
+  );
+  const event = keyboardEvent(textNode, { key: "v", keyCode: 86 });
+
+  manager.onKey(event);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(calls, []);
+  assert.deepEqual(execCommandCalls, [["insertText", false, " world"]]);
   assert.equal(event.defaultPrevented, true);
 });
 
