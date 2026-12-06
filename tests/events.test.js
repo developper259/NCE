@@ -76,6 +76,7 @@ test("Events routes input, tab, and editor context menus from one root listener"
     path: "/workspace/main.js",
     hasPath() { return true; },
   };
+  const NativeInputElement = class HTMLInputElement {};
   const editor = {
     contextMenuManager: {
       openContextMenu(...args) {
@@ -98,6 +99,7 @@ test("Events routes input, tab, and editor context menus from one root listener"
   const Events = loadGlobal("src/js/core/Event.js", "Events", {
     document,
     window,
+    HTMLInputElement: NativeInputElement,
     requestAnimationFrame(callback) { callback(); },
   });
   const events = new Events(editor);
@@ -140,6 +142,21 @@ test("Events routes input, tab, and editor context menus from one root listener"
   assert.equal(calls[2][1].selectedText, "selected");
   assert.equal(outputEvent.prevented, true);
   assert.equal(outputEvent.stopped, true);
+
+  const nativeInputs = [
+    { matches: (selector) => selector === "select" },
+    new NativeInputElement(),
+  ];
+  nativeInputs[1].type = "email";
+  nativeInputs[1].matches = () => false;
+  for (const nativeInput of nativeInputs) {
+    const event = createContextEvent({
+      "input:not([type='button']):not([type='submit']):not([type='reset']):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']), textarea, select, [contenteditable='true'], [contenteditable='']": nativeInput,
+    });
+    events.onContextMenu(event);
+    assert.equal(event.prevented, false);
+    assert.equal(event.stopped, false);
+  }
 });
 
 test("Events lets the terminal panel claim its context menus before generic inputs", () => {

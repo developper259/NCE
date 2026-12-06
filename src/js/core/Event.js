@@ -267,6 +267,12 @@ class Events {
       "input:not([type='button']):not([type='submit']):not([type='reset']):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']), textarea, select, [contenteditable='true'], [contenteditable='']",
     );
     if (input) {
+      if (
+        input.matches?.("select") ||
+        (typeof HTMLInputElement !== "undefined" &&
+          input instanceof HTMLInputElement &&
+          !this.editor.keyBindingManager?.isNativeTextInput?.(input))
+      ) return;
       event.preventDefault();
       event.stopPropagation();
       this.editor.contextMenuManager?.openContextMenu("input", input);

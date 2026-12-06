@@ -1,7 +1,13 @@
 function buildInputContextMenu(editor) {
+  const supportsTextSelection = (element) =>
+    editor.keyBindingManager?.isNativeTextInput?.(element) === true;
+
   const getSelection = (element) => {
     if (!element) return { hasSelection: false, hasContent: false };
     if (element.matches("input, textarea")) {
+      if (!supportsTextSelection(element)) {
+        return { hasSelection: false, hasContent: false };
+      }
       const value = element.value || "";
       const start = element.selectionStart;
       const end = element.selectionEnd;
@@ -11,10 +17,7 @@ function buildInputContextMenu(editor) {
       };
     }
     if (element.matches("select")) {
-      return {
-        hasSelection: element.selectedIndex >= 0,
-        hasContent: element.options.length > 0,
-      };
+      return { hasSelection: false, hasContent: false };
     }
     const selection = window.getSelection?.();
     return {
@@ -23,8 +26,11 @@ function buildInputContextMenu(editor) {
     };
   };
   const isEditable = (element) =>
-    !element.disabled && !element.readOnly &&
-    (element.matches("input, textarea, select") || element.isContentEditable);
+    Boolean(
+      !element.disabled &&
+        !element.readOnly &&
+        (supportsTextSelection(element) || element.isContentEditable),
+    );
   const run = (action, element) =>
     editor.keyBindingManager?.executeNativeInputAction(action, element);
 

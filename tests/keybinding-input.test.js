@@ -47,7 +47,35 @@ class HTMLElement extends Element {
     this.isContentEditable = false;
   }
 }
-class HTMLInputElement extends HTMLElement {}
+class HTMLInputElement extends HTMLElement {
+  constructor(type = "text") {
+    super();
+    this.type = type;
+    this.disabled = false;
+    this.readOnly = false;
+    this.value = "hello";
+    this.selectionStart = 5;
+    this.selectionEnd = 5;
+    this.events = [];
+    this.selectCalls = 0;
+  }
+
+  setRangeText(text, start, end) {
+    if (!["text", "search", "password", "tel", "url"].includes(this.type)) {
+      throw new Error(`setRangeText is unsupported for ${this.type}`);
+    }
+    this.value = this.value.slice(0, start) + text + this.value.slice(end);
+    this.selectionStart = this.selectionEnd = start + text.length;
+  }
+
+  select() {
+    this.selectCalls += 1;
+  }
+
+  dispatchEvent(event) {
+    this.events.push(event);
+  }
+}
 class HTMLTextAreaElement extends HTMLElement {
   constructor() {
     super();
@@ -282,9 +310,19 @@ test("named shortcut keys retain modifiers and modifier-only keys stay sane", ()
 });
 
 test("failed execCommand is not swallowed and clipboard IPC is the paste fallback", async () => {
-  const copy = fixture({ action: "copy", in_editor: true }, { execCommandResult: false });
-  const copyEvent = keyboardEvent(new HTMLTextAreaElement());
+  const copyInput = new HTMLTextAreaElement();
+  const copyExecCalls = [];
+  const copy = fixture(
+    { action: "copy", in_editor: true },
+    {
+      activeElement: copyInput,
+      execCommandResult: false,
+      execCommandCalls: copyExecCalls,
+    },
+  );
+  const copyEvent = keyboardEvent(copyInput);
   copy.manager.onKey(copyEvent);
+  assert.deepEqual(copyExecCalls, [["copy"]]);
   assert.equal(copyEvent.defaultPrevented, false);
 
   const paste = fixture(
@@ -309,8 +347,12 @@ test("native menu actions execute through KeyBindingManager", () => {
 });
 
 test("native input editing shortcuts are handled without reaching the editor", () => {
-  const { manager, calls } = fixture({ action: "copy", in_editor: true });
-  const event = keyboardEvent(new HTMLTextAreaElement());
+  const input = new HTMLTextAreaElement();
+  const { manager, calls } = fixture(
+    { action: "copy", in_editor: true },
+    { activeElement: input },
+  );
+  const event = keyboardEvent(input);
   manager.onKey(event);
   assert.deepEqual(calls, []);
   assert.equal(event.defaultPrevented, true);
@@ -685,6 +727,94 @@ test("native paste is cancelled when the field becomes readonly or disabled", as
     assert.equal(input.value, "hello", `${property} fields must not be changed`);
     assert.equal(input.events.length, 0, `${property} fields must not receive input`);
   }
+});
+
+test("supported input types receive text paste through the native input route", async () => {
+  for (const type of ["text", "search", "password", "tel", "url"]) {
+    const input = new HTMLInputElement(type);
+    const { manager, calls } = fixture(
+      { action: "paste", in_editor: true },
+      { activeElement: input },
+      "Meta+v",
+    );
+    const event = keyboardEvent(input, { key: "v" });
+
+    manager.onKey(event);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(input.value, "hello world", `${type} input receives the text`);
+    assert.equal(input.events.length, 1, `${type} input receives one input event`);
+    assert.deepEqual(calls, [], `${type} paste does not reach the editor`);
+    assert.equal(event.defaultPrevented, true);
+  }
+});
+
+test("unsupported input types and select keep native paste behavior", async () => {
+  for (const target of [
+    new HTMLInputElement("email"),
+    new HTMLInputElement("number"),
+    new HTMLSelectElement(),
+  ]) {
+    let clipboardReads = 0;
+    const { manager, calls } = fixture(
+      { action: "paste", in_editor: true },
+      {
+        activeElement: target,
+        clipboardReadText: () => {
+          clipboardReads += 1;
+          return Promise.resolve(" pasted");
+        },
+      },
+      "Meta+v",
+    );
+    const event = keyboardEvent(target, { key: "v" });
+
+    manager.onKey(event);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(clipboardReads, 0);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(event.propagationStopped, false);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("native editing actions use the focused supported field", () => {
+  const input = new HTMLInputElement("search");
+  const execCommandCalls = [];
+  const { manager } = fixture(
+    { action: "copy", in_editor: true },
+    { activeElement: input, execCommandCalls },
+  );
+
+  for (const action of ["copy", "cut", "undo", "redo"]) {
+    assert.equal(manager.executeNativeInputAction(action, input), true, action);
+  }
+  assert.equal(manager.executeNativeInputAction("select_all", input), true);
+
+  assert.deepEqual(
+    execCommandCalls,
+    [["copy"], ["cut"], ["undo"], ["redo"]],
+  );
+  assert.equal(input.selectCalls, 1);
+});
+
+test("readonly fields allow copy and select all but leave editing actions native", () => {
+  const input = new HTMLInputElement("text");
+  input.readOnly = true;
+  const execCommandCalls = [];
+  const { manager } = fixture(
+    { action: "copy", in_editor: true },
+    { activeElement: input, execCommandCalls },
+  );
+
+  assert.equal(manager.executeNativeInputAction("copy", input), true);
+  assert.equal(manager.executeNativeInputAction("select_all", input), true);
+  for (const action of ["cut", "paste", "undo", "redo"]) {
+    assert.equal(manager.executeNativeInputAction(action, input), false, action);
+  }
+  assert.deepEqual(execCommandCalls, [["copy"]]);
+  assert.equal(input.selectCalls, 1);
 });
 
 test("concurrent native pastes apply in request order when clipboard reads resolve out of order", async () => {

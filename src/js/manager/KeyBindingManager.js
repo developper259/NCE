@@ -175,6 +175,35 @@ class KeyBindingManager {
     return typeof key === "string" && Array.from(key).length === 1;
   }
 
+  isNativeTextInput(element) {
+    if (element instanceof HTMLTextAreaElement) return true;
+    if (!(element instanceof HTMLInputElement)) return false;
+    return ["text", "search", "password", "tel", "url"].includes(
+      String(element.type || "text").toLowerCase(),
+    );
+  }
+
+  isNativeContentEditable(element) {
+    return element instanceof HTMLElement && element.isContentEditable === true;
+  }
+
+  isNativeActionTargetFocused(element) {
+    if (document.activeElement === element) return true;
+    return (
+      this.isNativeContentEditable(element) &&
+      this.isFocusedWithin(element, document.activeElement)
+    );
+  }
+
+  canEditNativeInput(element) {
+    return (
+      (this.isNativeTextInput(element) ||
+        this.isNativeContentEditable(element)) &&
+      element.disabled !== true &&
+      element.readOnly !== true
+    );
+  }
+
   isFunctionShortcut(shortcutKey) {
     const key = String(shortcutKey || "").split("+").pop()?.toLowerCase();
     return /^f(?:[1-9]|1\d|2[0-4])$/.test(key || "");
@@ -237,8 +266,7 @@ class KeyBindingManager {
     let selectionEnd = null;
     let editableSelection = null;
     if (
-      element instanceof HTMLInputElement ||
-      element instanceof HTMLTextAreaElement
+      this.isNativeTextInput(element)
     ) {
       try {
         selectionStart = element.selectionStart;
@@ -421,10 +449,7 @@ class KeyBindingManager {
     const { text } = clipboard;
 
     const { element } = job.expectedContext;
-    if (
-      element instanceof HTMLInputElement ||
-      element instanceof HTMLTextAreaElement
-    ) {
+    if (this.isNativeTextInput(element)) {
       const { selectionStart, selectionEnd } = job.expectedContext;
       const start = selectionStart ?? element.value.length;
       const end = selectionEnd ?? start;
@@ -459,27 +484,42 @@ class KeyBindingManager {
         : null;
     if (!element) return false;
 
+    const isTextInput = this.isNativeTextInput(element);
+    const isContentEditable = this.isNativeContentEditable(element);
     if (["copy", "cut", "undo", "redo"].includes(action)) {
+      if ((!isTextInput && !isContentEditable) || element.disabled === true) {
+        return false;
+      }
+      if (action !== "copy" && element.readOnly === true) return false;
+      if (!this.isNativeActionTargetFocused(element)) return false;
+      if (
+        isContentEditable &&
+        !this.captureEditableSelection(element)?.belongsToElement
+      ) return false;
       return document.execCommand(action) === true;
     }
 
     if (action === "select_all") {
-      if (
-        element instanceof HTMLInputElement ||
-        element instanceof HTMLTextAreaElement
-      ) {
+      if (element.disabled === true) return false;
+      if (isTextInput && typeof element.select === "function") {
         element.select();
-      } else {
+      } else if (
+        isContentEditable &&
+        this.isNativeActionTargetFocused(element)
+      ) {
         const selection = window.getSelection();
         const range = document.createRange();
         range.selectNodeContents(element);
         selection.removeAllRanges();
         selection.addRange(range);
+      } else {
+        return false;
       }
       return true;
     }
 
     if (action !== "paste") return false;
+    if (!this.canEditNativeInput(element)) return false;
     return this.scheduleNativeInputPaste(element);
   }
 
