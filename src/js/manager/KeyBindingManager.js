@@ -2,6 +2,7 @@ class KeyBindingManager {
   constructor(e) {
     this.editor = e;
     this.isComposing = false;
+    this.nativePasteQueues = new WeakMap();
     this.terminalTabActions = new Set([
       "new_file",
       "new_terminal",
@@ -231,6 +232,155 @@ class KeyBindingManager {
     return true;
   }
 
+  captureNativeInputContext(element) {
+    let selectionStart = null;
+    let selectionEnd = null;
+    let editableSelection = null;
+    try {
+      selectionStart = element.selectionStart;
+      selectionEnd = element.selectionEnd;
+    } catch (error) {
+      // Some input types do not expose text selection. They are filtered
+      // before paste is scheduled; keep context capture safe in the meantime.
+    }
+    if (
+      !(element instanceof HTMLInputElement) &&
+      !(element instanceof HTMLTextAreaElement)
+    ) {
+      const selection = window.getSelection?.();
+      if (selection) {
+        editableSelection = {
+          anchorNode: selection.anchorNode,
+          anchorOffset: selection.anchorOffset,
+          focusNode: selection.focusNode,
+          focusOffset: selection.focusOffset,
+        };
+      }
+    }
+
+    return {
+      element,
+      activeElement: document.activeElement,
+      isConnected: element.isConnected !== false,
+      value: typeof element.value === "string" ? element.value : null,
+      selectionStart,
+      selectionEnd,
+      editableSelection,
+      disabled: element.disabled === true,
+      readOnly: element.readOnly === true,
+      isContentEditable: element.isContentEditable === true,
+    };
+  }
+
+  nativeInputContextsEqual(left, right) {
+    return Boolean(
+      left &&
+        right &&
+        left.element === right.element &&
+        left.activeElement === right.activeElement &&
+        left.value === right.value &&
+        left.selectionStart === right.selectionStart &&
+        left.selectionEnd === right.selectionEnd &&
+        left.editableSelection?.anchorNode === right.editableSelection?.anchorNode &&
+        left.editableSelection?.anchorOffset === right.editableSelection?.anchorOffset &&
+        left.editableSelection?.focusNode === right.editableSelection?.focusNode &&
+        left.editableSelection?.focusOffset === right.editableSelection?.focusOffset &&
+        left.disabled === right.disabled &&
+        left.readOnly === right.readOnly &&
+        left.isContentEditable === right.isContentEditable,
+    );
+  }
+
+  isNativeInputContextCurrent(context) {
+    if (!context?.element || context.element.isConnected === false) return false;
+    const element = context.element;
+    if (element.disabled === true || element.readOnly === true) return false;
+    return this.nativeInputContextsEqual(
+      context,
+      this.captureNativeInputContext(element),
+    );
+  }
+
+  async readNativeClipboardText() {
+    try {
+      return await navigator.clipboard.readText();
+    } catch (browserError) {
+      if (typeof window.api?.readClipboardText === "function") {
+        return window.api.readClipboardText();
+      }
+      throw browserError;
+    }
+  }
+
+  scheduleNativeInputPaste(element) {
+    const context = this.captureNativeInputContext(element);
+    let queue = this.nativePasteQueues.get(element);
+    if (!queue) {
+      queue = { tail: Promise.resolve(), pending: [] };
+      this.nativePasteQueues.set(element, queue);
+    }
+
+    const job = {
+      expectedContext: context,
+      clipboardResult: this.readNativeClipboardText().then(
+        (text) => ({ ok: true, text }),
+        (error) => ({ ok: false, error }),
+      ),
+    };
+    queue.pending.push(job);
+
+    const operation = queue.tail.then(() =>
+      this.applyNativeInputPaste(queue, job),
+    );
+    queue.tail = operation
+      .catch((error) => {
+        console.error("Native input paste error:", error);
+      })
+      .then(() => {
+        const index = queue.pending.indexOf(job);
+        if (index !== -1) queue.pending.splice(index, 1);
+        if (queue.pending.length === 0) this.nativePasteQueues.delete(element);
+      });
+    return true;
+  }
+
+  async applyNativeInputPaste(queue, job) {
+    if (!this.isNativeInputContextCurrent(job.expectedContext)) return;
+    const clipboard = await job.clipboardResult;
+    if (!clipboard.ok) throw clipboard.error;
+    if (!this.isNativeInputContextCurrent(job.expectedContext)) return;
+    const { text } = clipboard;
+
+    const { element } = job.expectedContext;
+    if (
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement
+    ) {
+      const { selectionStart, selectionEnd } = job.expectedContext;
+      const start = selectionStart ?? element.value.length;
+      const end = selectionEnd ?? start;
+      element.setRangeText(text, start, end, "end");
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    } else {
+      if (document.execCommand("insertText", false, text) !== true) {
+        throw new Error("Unable to paste into the focused contenteditable");
+      }
+    }
+
+    const updatedContext = this.captureNativeInputContext(element);
+    for (const pendingJob of queue.pending) {
+      if (
+        pendingJob !== job &&
+        this.nativeInputContextsEqual(
+          pendingJob.expectedContext,
+          job.expectedContext,
+        )
+      ) {
+        pendingJob.expectedContext = updatedContext;
+      }
+    }
+  }
+
   executeNativeInputAction(action, target) {
     const element =
       target instanceof Element
@@ -261,72 +411,7 @@ class KeyBindingManager {
     }
 
     if (action !== "paste") return false;
-    const activeElement = document.activeElement;
-    const inputSelection =
-      element instanceof HTMLInputElement ||
-      element instanceof HTMLTextAreaElement
-        ? {
-            start: element.selectionStart,
-            end: element.selectionEnd,
-          }
-        : null;
-    const selection = inputSelection ? null : window.getSelection?.();
-    const editableSelection = selection
-      ? {
-          anchorNode: selection.anchorNode,
-          anchorOffset: selection.anchorOffset,
-          focusNode: selection.focusNode,
-          focusOffset: selection.focusOffset,
-        }
-      : null;
-    const readClipboard = async () => {
-      try {
-        return await navigator.clipboard.readText();
-      } catch (browserError) {
-        if (typeof window.api?.readClipboardText === "function") {
-          return window.api.readClipboardText();
-        }
-        throw browserError;
-      }
-    };
-    void readClipboard()
-      .then((text) => {
-        // Clipboard reads are asynchronous. Do not paste into a field after
-        // focus or its selection has moved somewhere else in the meantime.
-        if (
-          document.activeElement !== activeElement ||
-          element.isConnected === false
-        ) return;
-
-        if (
-          element instanceof HTMLInputElement ||
-          element instanceof HTMLTextAreaElement
-        ) {
-          if (
-            element.selectionStart !== inputSelection.start ||
-            element.selectionEnd !== inputSelection.end
-          ) return;
-          const start = inputSelection.start ?? element.value.length;
-          const end = inputSelection.end ?? start;
-          element.setRangeText(text, start, end, "end");
-          element.dispatchEvent(new Event("input", { bubbles: true }));
-        } else {
-          if (editableSelection) {
-            const currentSelection = window.getSelection?.();
-            if (
-              currentSelection?.anchorNode !== editableSelection.anchorNode ||
-              currentSelection?.anchorOffset !== editableSelection.anchorOffset ||
-              currentSelection?.focusNode !== editableSelection.focusNode ||
-              currentSelection?.focusOffset !== editableSelection.focusOffset
-            ) return;
-          }
-          if (document.execCommand("insertText", false, text) !== true) {
-            throw new Error("Unable to paste into the focused contenteditable");
-          }
-        }
-      })
-      .catch((error) => console.error("Native input paste error:", error));
-    return true;
+    return this.scheduleNativeInputPaste(element);
   }
 
   executeAction(action, modifiers = {}) {

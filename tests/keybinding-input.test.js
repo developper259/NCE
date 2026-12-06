@@ -28,6 +28,9 @@ class HTMLInputElement extends HTMLElement {}
 class HTMLTextAreaElement extends HTMLElement {
   constructor() {
     super();
+    this.type = "text";
+    this.disabled = false;
+    this.readOnly = false;
     this.value = "hello";
     this.selectionStart = 5;
     this.selectionEnd = 5;
@@ -119,6 +122,16 @@ function keyboardEvent(target = new HTMLInputElement(), overrides = {}) {
     stopPropagation() { this.propagationStopped = true; },
     ...overrides,
   };
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
 }
 
 function terminalTarget() {
@@ -558,6 +571,105 @@ test("native paste does not modify a field after focus changes during clipboard 
   assert.equal(input.value, "hello");
   assert.equal(otherInput.value, "hello");
   assert.equal(input.events.length, 0);
+});
+
+test("native paste does not replace a selection changed during clipboard read", async () => {
+  const clipboard = deferred();
+  const input = new HTMLTextAreaElement();
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    { activeElement: input, clipboardReadText: () => clipboard.promise },
+  );
+
+  manager.executeNativeInputAction("paste", input);
+  input.selectionStart = 1;
+  input.selectionEnd = 3;
+  clipboard.resolve(" pasted");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "hello");
+  assert.equal(input.selectionStart, 1);
+  assert.equal(input.selectionEnd, 3);
+  assert.equal(input.events.length, 0);
+});
+
+test("native paste does not overwrite content changed during clipboard read", async () => {
+  const clipboard = deferred();
+  const input = new HTMLTextAreaElement();
+  const { manager, document } = fixture(
+    { action: "paste", in_editor: true },
+    { activeElement: input, clipboardReadText: () => clipboard.promise },
+  );
+
+  manager.executeNativeInputAction("paste", input);
+  input.value = "new content";
+  clipboard.resolve(" pasted");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "new content");
+  assert.equal(input.events.length, 0);
+  assert.equal(document.activeElement, input);
+});
+
+test("native paste does not insert after the field is removed", async () => {
+  const clipboard = deferred();
+  const input = new HTMLTextAreaElement();
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    { activeElement: input, clipboardReadText: () => clipboard.promise },
+  );
+
+  manager.executeNativeInputAction("paste", input);
+  input.isConnected = false;
+  clipboard.resolve(" pasted");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "hello");
+  assert.equal(input.events.length, 0);
+});
+
+test("native paste is cancelled when the field becomes readonly or disabled", async () => {
+  for (const property of ["readOnly", "disabled"]) {
+    const clipboard = deferred();
+    const input = new HTMLTextAreaElement();
+    const { manager } = fixture(
+      { action: "paste", in_editor: true },
+      { activeElement: input, clipboardReadText: () => clipboard.promise },
+    );
+
+    manager.executeNativeInputAction("paste", input);
+    input[property] = true;
+    clipboard.resolve(" pasted");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(input.value, "hello", `${property} fields must not be changed`);
+    assert.equal(input.events.length, 0, `${property} fields must not receive input`);
+  }
+});
+
+test("concurrent native pastes apply in request order when clipboard reads resolve out of order", async () => {
+  const firstClipboard = deferred();
+  const secondClipboard = deferred();
+  const input = new HTMLTextAreaElement();
+  let reads = 0;
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: input,
+      clipboardReadText: () => [firstClipboard, secondClipboard][reads++].promise,
+    },
+  );
+
+  manager.executeNativeInputAction("paste", input);
+  manager.executeNativeInputAction("paste", input);
+  secondClipboard.resolve(" second");
+  await new Promise((resolve) => setImmediate(resolve));
+  firstClipboard.resolve(" first");
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "hello first second");
+  assert.equal(input.events.length, 2);
 });
 
 test("contenteditable paste uses one insertText command in the focused selection", async () => {
