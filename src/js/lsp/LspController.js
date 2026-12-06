@@ -282,6 +282,7 @@ class LspController {
   handleChange(payload) {
     const file = this.editor.tabManager?.activeFile;
     if (!file) return;
+    const isHistoryReplay = payload?.action === "history";
     // A reply requested for the previous document version must not reopen the
     // list after this edit. The current visible list can still filter locally.
     this.requestToken += 1;
@@ -289,7 +290,12 @@ class LspController {
     // Inlay hints describe the whole text, so any edit (including deletion or
     // a batched replacement) invalidates the displayed decorations at once.
     this.scheduleInlayHints(file);
-    if (this.completionWidget.isVisible) this.updateCompletionPrefix(file);
+    if (isHistoryReplay) {
+      this.invalidateCompletion();
+      this.hideSignatureHelp();
+    } else if (this.completionWidget.isVisible) {
+      this.updateCompletionPrefix(file);
+    }
     // Text edits invalidate the old symbol context immediately, including
     // deletions and batched edits whose inserted text is empty.
     this.scheduleDocumentHighlight(file);
@@ -305,13 +311,13 @@ class LspController {
     const typedCharacter = payload?.batch ? "" : afterText.slice(-1);
     const signatureTrigger = typedCharacter &&
       this.getTriggerCharacters("signature").includes(typedCharacter);
-    if (typedCharacter) {
+    if (typedCharacter && !isHistoryReplay) {
       if (this.shouldRequestCompletion(typedCharacter, file)) {
         this.scheduleAutoCompletion(file, typedCharacter);
       }
     }
-    if (this.signaturePopover.isVisible || this.signatureContext?.file === file ||
-        this.signatureTimer != null || signatureTrigger)
+    if (!isHistoryReplay && (this.signaturePopover.isVisible ||
+        this.signatureContext?.file === file || this.signatureTimer != null || signatureTrigger))
       this.scheduleSignatureHelp(file);
     this.hideHover();
   }

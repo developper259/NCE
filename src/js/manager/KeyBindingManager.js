@@ -424,6 +424,19 @@ class KeyBindingManager {
     ) return;
 
     if (this.isNativeInputTarget(e.target) && eventKey !== "Escape") {
+      const isEditorInput = this.isEditorInputTarget(e.target);
+      const ownsEditorInputCommand =
+        (binding?.in_editor === true || (isEditorInput && isEditorNavigation)) &&
+        (e.ctrlKey || e.metaKey || e.altKey || !this.isPrintableKey(e.key));
+
+      // The hidden textarea only receives browser-produced text. Route editor
+      // commands through the document model instead of its empty native undo
+      // stack or its own caret navigation.
+      if (isEditorInput && ownsEditorInputCommand) {
+        if (this.editor.selected) this.bindEditor(shortcutKey, e);
+        return;
+      }
+
       if (this.bindNativeInput(shortcutKey, e)) return;
 
       // The editor's own input surface stands in for the editor. A configured

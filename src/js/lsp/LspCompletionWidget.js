@@ -473,6 +473,15 @@ class LspCompletionWidget {
       this.hide();
       return true;
     }
+    // Enter commits the current suggestion, including in passive mode. If it
+    // falls through, the editor inserts a newline and dismisses the list.
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey &&
+        !event.metaKey && !event.altKey && this.visibleItems.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.acceptSelected();
+      return true;
+    }
     if (this.session?.interactionMode !== "explicit") {
       // Automatic suggestions are passive. Let the editor keep its normal
       // keyboard behavior, and dismiss the list before navigation can move the
