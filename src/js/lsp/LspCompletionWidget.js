@@ -6,6 +6,13 @@ const LSP_COMPLETION_NAVIGATION_KEYS = new Set([
   "Home", "End", "PageDown", "PageUp", "Enter", "Tab",
 ]);
 
+function copyCompletionAnchor(rect) {
+  if (!rect) return null;
+  const { left, right, top, bottom } = rect;
+  if (![left, right, top, bottom].every(Number.isFinite)) return null;
+  return { left, right, top, bottom };
+}
+
 class LspCompletionWidget {
   constructor(editor) {
     this.editor = editor;
@@ -58,7 +65,7 @@ class LspCompletionWidget {
     this.onAccept = onAccept || null;
     this.onChange = onChange || null;
     this.onDismiss = onDismiss || null;
-    this.anchorRect = anchorRect ? { ...anchorRect } : null;
+    this.anchorRect = copyCompletionAnchor(anchorRect);
     this.selectedIndex = 0;
     this.selectionWasExplicit = Boolean(previousIdentity);
     this.element.hidden = false;
@@ -79,7 +86,7 @@ class LspCompletionWidget {
   }
 
   position(anchorRect) {
-    if (anchorRect) this.anchorRect = { ...anchorRect };
+    if (anchorRect) this.anchorRect = copyCompletionAnchor(anchorRect);
     if (!this.anchorRect) return;
     LspPopover.positionElement(this.element, this.editor, this.anchorRect, {
       minWidth: 220,
