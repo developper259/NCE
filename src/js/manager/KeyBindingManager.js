@@ -236,26 +236,18 @@ class KeyBindingManager {
     let selectionStart = null;
     let selectionEnd = null;
     let editableSelection = null;
-    try {
-      selectionStart = element.selectionStart;
-      selectionEnd = element.selectionEnd;
-    } catch (error) {
-      // Some input types do not expose text selection. They are filtered
-      // before paste is scheduled; keep context capture safe in the meantime.
-    }
     if (
-      !(element instanceof HTMLInputElement) &&
-      !(element instanceof HTMLTextAreaElement)
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement
     ) {
-      const selection = window.getSelection?.();
-      if (selection) {
-        editableSelection = {
-          anchorNode: selection.anchorNode,
-          anchorOffset: selection.anchorOffset,
-          focusNode: selection.focusNode,
-          focusOffset: selection.focusOffset,
-        };
+      try {
+        selectionStart = element.selectionStart;
+        selectionEnd = element.selectionEnd;
+      } catch (error) {
+        // Unsupported input types are filtered before paste is scheduled.
       }
+    } else {
+      editableSelection = this.captureEditableSelection(element);
     }
 
     return {
@@ -272,6 +264,73 @@ class KeyBindingManager {
     };
   }
 
+  captureEditableSelection(element) {
+    const selection = window.getSelection?.();
+    if (!selection) return null;
+
+    const contains = (node) =>
+      Boolean(node && (node === element || element.contains?.(node)));
+    const ranges = [];
+    let belongsToElement =
+      selection.rangeCount > 0 &&
+      contains(selection.anchorNode) &&
+      contains(selection.focusNode);
+
+    for (let index = 0; index < selection.rangeCount; index += 1) {
+      const range = selection.getRangeAt(index);
+      const capturedRange = {
+        startContainer: range.startContainer,
+        startOffset: range.startOffset,
+        endContainer: range.endContainer,
+        endOffset: range.endOffset,
+      };
+      ranges.push(capturedRange);
+      if (
+        !contains(capturedRange.startContainer) ||
+        !contains(capturedRange.endContainer)
+      ) {
+        belongsToElement = false;
+      }
+    }
+
+    return {
+      anchorNode: selection.anchorNode,
+      anchorOffset: selection.anchorOffset,
+      focusNode: selection.focusNode,
+      focusOffset: selection.focusOffset,
+      ranges,
+      belongsToElement,
+    };
+  }
+
+  editableSelectionsEqual(left, right) {
+    if (!left || !right) return left === right;
+    return (
+      left.anchorNode === right.anchorNode &&
+      left.anchorOffset === right.anchorOffset &&
+      left.focusNode === right.focusNode &&
+      left.focusOffset === right.focusOffset &&
+      left.belongsToElement === right.belongsToElement &&
+      left.ranges.length === right.ranges.length &&
+      left.ranges.every((range, index) => {
+        const other = right.ranges[index];
+        return (
+          range.startContainer === other.startContainer &&
+          range.startOffset === other.startOffset &&
+          range.endContainer === other.endContainer &&
+          range.endOffset === other.endOffset
+        );
+      })
+    );
+  }
+
+  isFocusedWithin(element, activeElement) {
+    return Boolean(
+      activeElement &&
+        (activeElement === element || element.contains?.(activeElement)),
+    );
+  }
+
   nativeInputContextsEqual(left, right) {
     return Boolean(
       left &&
@@ -281,10 +340,10 @@ class KeyBindingManager {
         left.value === right.value &&
         left.selectionStart === right.selectionStart &&
         left.selectionEnd === right.selectionEnd &&
-        left.editableSelection?.anchorNode === right.editableSelection?.anchorNode &&
-        left.editableSelection?.anchorOffset === right.editableSelection?.anchorOffset &&
-        left.editableSelection?.focusNode === right.editableSelection?.focusNode &&
-        left.editableSelection?.focusOffset === right.editableSelection?.focusOffset &&
+        this.editableSelectionsEqual(
+          left.editableSelection,
+          right.editableSelection,
+        ) &&
         left.disabled === right.disabled &&
         left.readOnly === right.readOnly &&
         left.isContentEditable === right.isContentEditable,
@@ -295,6 +354,11 @@ class KeyBindingManager {
     if (!context?.element || context.element.isConnected === false) return false;
     const element = context.element;
     if (element.disabled === true || element.readOnly === true) return false;
+    if (
+      context.isContentEditable &&
+      (!context.editableSelection?.belongsToElement ||
+        !this.isFocusedWithin(element, document.activeElement))
+    ) return false;
     return this.nativeInputContextsEqual(
       context,
       this.captureNativeInputContext(element),
@@ -314,6 +378,11 @@ class KeyBindingManager {
 
   scheduleNativeInputPaste(element) {
     const context = this.captureNativeInputContext(element);
+    if (
+      context.isContentEditable &&
+      (!context.editableSelection?.belongsToElement ||
+        !this.isFocusedWithin(element, context.activeElement))
+    ) return false;
     let queue = this.nativePasteQueues.get(element);
     if (!queue) {
       queue = { tail: Promise.resolve(), pending: [] };

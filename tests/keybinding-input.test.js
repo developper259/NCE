@@ -3,17 +3,40 @@ const assert = require("node:assert/strict");
 const { loadGlobal } = require("./helpers/runtime");
 
 class Element {
+  constructor() {
+    this.parentElement = null;
+    this.children = [];
+    this.className = "";
+    this.isConnected = true;
+  }
+
+  appendChild(child) {
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+
+  contains(node) {
+    for (let current = node; current; current = current.parentElement) {
+      if (current === this) return true;
+    }
+    return false;
+  }
+
   closest(selector) {
-    for (const candidate of String(selector).split(",").map((part) => part.trim())) {
-      if (candidate === "input" && this instanceof HTMLInputElement) return this;
-      if (candidate === "textarea" && this instanceof HTMLTextAreaElement) return this;
-      if (candidate === "select" && this instanceof HTMLSelectElement) return this;
-      const contentEditableSelector = candidate === "[contenteditable='true']" ||
-        candidate === "[contenteditable='']";
-      if (contentEditableSelector && this.isContentEditable) return this;
-      const classMatches = candidate.startsWith(".") &&
-        String(this.className || "").split(/\s+/).includes(candidate.slice(1));
-      if (classMatches) return this;
+    const candidates = String(selector).split(",").map((part) => part.trim());
+    for (let current = this; current; current = current.parentElement) {
+      for (const candidate of candidates) {
+        if (candidate === "input" && current instanceof HTMLInputElement) return current;
+        if (candidate === "textarea" && current instanceof HTMLTextAreaElement) return current;
+        if (candidate === "select" && current instanceof HTMLSelectElement) return current;
+        const contentEditableSelector = candidate === "[contenteditable='true']" ||
+          candidate === "[contenteditable='']";
+        if (contentEditableSelector && current.isContentEditable) return current;
+        const classMatches = candidate.startsWith(".") &&
+          String(current.className || "").split(/\s+/).includes(candidate.slice(1));
+        if (classMatches) return current;
+      }
     }
     return null;
   }
@@ -73,6 +96,7 @@ function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
       HTMLInputElement,
       HTMLTextAreaElement,
       HTMLSelectElement,
+      console: options.console || console,
       addEvent() {},
       document,
       navigator: { clipboard: { readText: async () => {
@@ -132,6 +156,22 @@ function deferred() {
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
+}
+
+function selectionRange(initial) {
+  const selection = {
+    ...initial,
+    rangeCount: 1,
+    getRangeAt() {
+      return {
+        startContainer: selection.anchorNode,
+        startOffset: selection.anchorOffset,
+        endContainer: selection.focusNode,
+        endOffset: selection.focusOffset,
+      };
+    },
+  };
+  return selection;
 }
 
 function terminalTarget() {
@@ -676,12 +716,12 @@ test("contenteditable paste uses one insertText command in the focused selection
   const editable = new HTMLElement();
   editable.isContentEditable = true;
   const execCommandCalls = [];
-  const selection = {
+  const selection = selectionRange({
     anchorNode: editable,
     anchorOffset: 2,
     focusNode: editable,
     focusOffset: 5,
-  };
+  });
   const { manager } = fixture(
     { action: "paste", in_editor: true },
     {
@@ -695,6 +735,174 @@ test("contenteditable paste uses one insertText command in the focused selection
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(execCommandCalls, [["insertText", false, " world"]]);
+});
+
+test("contenteditable paste accepts a nested target and a range across child nodes", async () => {
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const firstText = editable.appendChild(new Element());
+  const secondText = editable.appendChild(new Element());
+  const execCommandCalls = [];
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      selection: selectionRange({
+        anchorNode: firstText,
+        anchorOffset: 1,
+        focusNode: secondText,
+        focusOffset: 2,
+      }),
+    },
+  );
+
+  assert.equal(manager.executeNativeInputAction("paste", secondText), true);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(execCommandCalls, [["insertText", false, " world"]]);
+});
+
+test("contenteditable paste does not use a selection outside the target component", async () => {
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const elsewhere = new HTMLElement();
+  const execCommandCalls = [];
+  let clipboardReads = 0;
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      clipboardReadText: () => {
+        clipboardReads += 1;
+        return Promise.resolve(" pasted");
+      },
+      selection: selectionRange({
+        anchorNode: elsewhere,
+        anchorOffset: 0,
+        focusNode: elsewhere,
+        focusOffset: 0,
+      }),
+    },
+  );
+
+  assert.equal(manager.executeNativeInputAction("paste", editable), false);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(clipboardReads, 0);
+  assert.deepEqual(execCommandCalls, []);
+});
+
+test("contenteditable paste aborts if its selected range changes while reading", async () => {
+  const clipboard = deferred();
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const execCommandCalls = [];
+  const selection = selectionRange({
+    anchorNode: editable,
+    anchorOffset: 1,
+    focusNode: editable,
+    focusOffset: 3,
+  });
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      clipboardReadText: () => clipboard.promise,
+      selection,
+    },
+  );
+
+  manager.executeNativeInputAction("paste", editable);
+  selection.focusOffset = 4;
+  clipboard.resolve(" pasted");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(execCommandCalls, []);
+});
+
+test("contenteditable paste aborts if its selected component is removed", async () => {
+  const clipboard = deferred();
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const execCommandCalls = [];
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      clipboardReadText: () => clipboard.promise,
+      selection: selectionRange({
+        anchorNode: editable,
+        anchorOffset: 1,
+        focusNode: editable,
+        focusOffset: 1,
+      }),
+    },
+  );
+
+  manager.executeNativeInputAction("paste", editable);
+  editable.isConnected = false;
+  clipboard.resolve(" pasted");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(execCommandCalls, []);
+});
+
+test("contenteditable paste sends HTML-looking text to insertText as plain text", async () => {
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const htmlText = "<img src=x onerror=alert(1)> & plain text";
+  const execCommandCalls = [];
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      selection: selectionRange({
+        anchorNode: editable,
+        anchorOffset: 0,
+        focusNode: editable,
+        focusOffset: 0,
+      }),
+    },
+  );
+  manager.readNativeClipboardText = async () => htmlText;
+
+  manager.executeNativeInputAction("paste", editable);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(execCommandCalls, [["insertText", false, htmlText]]);
+});
+
+test("contenteditable paste treats a failed insertText command as a failure", async () => {
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const execCommandCalls = [];
+  const errors = [];
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      execCommandResult: false,
+      console: { ...console, error: (...args) => errors.push(args) },
+      selection: selectionRange({
+        anchorNode: editable,
+        anchorOffset: 0,
+        focusNode: editable,
+        focusOffset: 0,
+      }),
+    },
+  );
+
+  manager.executeNativeInputAction("paste", editable);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(execCommandCalls, [["insertText", false, " world"]]);
+  assert.equal(errors.length, 1);
 });
 
 test("terminal edit shortcuts dispatch to xterm and ordinary keys stay terminal input", () => {
