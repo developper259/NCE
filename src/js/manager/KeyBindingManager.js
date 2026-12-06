@@ -261,6 +261,24 @@ class KeyBindingManager {
     }
 
     if (action !== "paste") return false;
+    const activeElement = document.activeElement;
+    const inputSelection =
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement
+        ? {
+            start: element.selectionStart,
+            end: element.selectionEnd,
+          }
+        : null;
+    const selection = inputSelection ? null : window.getSelection?.();
+    const editableSelection = selection
+      ? {
+          anchorNode: selection.anchorNode,
+          anchorOffset: selection.anchorOffset,
+          focusNode: selection.focusNode,
+          focusOffset: selection.focusOffset,
+        }
+      : null;
     const readClipboard = async () => {
       try {
         return await navigator.clipboard.readText();
@@ -273,17 +291,38 @@ class KeyBindingManager {
     };
     void readClipboard()
       .then((text) => {
+        // Clipboard reads are asynchronous. Do not paste into a field after
+        // focus or its selection has moved somewhere else in the meantime.
+        if (
+          document.activeElement !== activeElement ||
+          element.isConnected === false
+        ) return;
+
         if (
           element instanceof HTMLInputElement ||
           element instanceof HTMLTextAreaElement
         ) {
-          const start = element.selectionStart ?? element.value.length;
-          const end = element.selectionEnd ?? start;
+          if (
+            element.selectionStart !== inputSelection.start ||
+            element.selectionEnd !== inputSelection.end
+          ) return;
+          const start = inputSelection.start ?? element.value.length;
+          const end = inputSelection.end ?? start;
           element.setRangeText(text, start, end, "end");
           element.dispatchEvent(new Event("input", { bubbles: true }));
         } else {
-          element.focus();
-          document.execCommand("insertText", false, text);
+          if (editableSelection) {
+            const currentSelection = window.getSelection?.();
+            if (
+              currentSelection?.anchorNode !== editableSelection.anchorNode ||
+              currentSelection?.anchorOffset !== editableSelection.anchorOffset ||
+              currentSelection?.focusNode !== editableSelection.focusNode ||
+              currentSelection?.focusOffset !== editableSelection.focusOffset
+            ) return;
+          }
+          if (document.execCommand("insertText", false, text) !== true) {
+            throw new Error("Unable to paste into the focused contenteditable");
+          }
         }
       })
       .catch((error) => console.error("Native input paste error:", error));

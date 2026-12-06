@@ -31,12 +31,16 @@ class HTMLTextAreaElement extends HTMLElement {
     this.value = "hello";
     this.selectionStart = 5;
     this.selectionEnd = 5;
+    this.isConnected = true;
+    this.events = [];
   }
   setRangeText(text, start, end) {
     this.value = this.value.slice(0, start) + text + this.value.slice(end);
     this.selectionStart = this.selectionEnd = start + text.length;
   }
-  dispatchEvent() {}
+  dispatchEvent(event) {
+    this.events.push(event);
+  }
 }
 class HTMLSelectElement extends HTMLElement {}
 
@@ -48,6 +52,15 @@ function editorTextInput() {
 
 function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
   const calls = [];
+  const document = {
+    hasFocus: () => true,
+    activeElement: options.activeElement || null,
+    querySelector: () => null,
+    execCommand: (...args) => {
+      options.execCommandCalls?.push(args);
+      return options.execCommandResult !== false;
+    },
+  };
   const KeyBindingManager = loadGlobal(
     "src/js/manager/KeyBindingManager.js",
     "KeyBindingManager",
@@ -58,18 +71,22 @@ function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
       HTMLTextAreaElement,
       HTMLSelectElement,
       addEvent() {},
-      document: {
-        hasFocus: () => true,
-        activeElement: options.activeElement || null,
-        querySelector: () => null,
-        execCommand: () => options.execCommandResult !== false,
-      },
+      document,
       navigator: { clipboard: { readText: async () => {
         if (options.clipboardFailure) throw new Error("denied");
+        if (options.clipboardReadText) return options.clipboardReadText();
         return " world";
       } } },
-      window: { api: { readClipboardText: options.readClipboardText } },
-      Event: class {},
+      window: {
+        api: { readClipboardText: options.readClipboardText },
+        getSelection: () => options.selection || null,
+      },
+      Event: class {
+        constructor(type, init) {
+          this.type = type;
+          Object.assign(this, init);
+        }
+      },
       CONFIG_KEYBINDING_EVENT_KEY: (event) => event.key,
       CONFIG_KEYBINDING_CONTAINSKEY: (key) => key === mappedShortcut,
       CONFIG_KEYBINDING_GET_KEY: () => binding,
@@ -82,7 +99,7 @@ function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
     terminalPanel: options.terminalPanel || null,
     keyBinding: { exec(item) { calls.push(item.action); } },
   };
-  return { manager: new KeyBindingManager(editor), calls };
+  return { manager: new KeyBindingManager(editor), calls, document };
 }
 
 function keyboardEvent(target = new HTMLInputElement(), overrides = {}) {
@@ -222,6 +239,7 @@ test("failed execCommand is not swallowed and clipboard IPC is the paste fallbac
     { clipboardFailure: true, readClipboardText: async () => " fallback" },
   );
   const input = new HTMLTextAreaElement();
+  paste.document.activeElement = input;
   paste.manager.onKey(keyboardEvent(input));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(input.value, "hello fallback");
@@ -486,8 +504,11 @@ test("Ctrl+Alt letter shortcuts still dispatch when AltGraph is not reported", (
 });
 
 test("Meta+V pastes into the focused native input through KeyBindingManager", async () => {
-  const { manager, calls } = fixture({ action: "paste", in_editor: true });
   const input = new HTMLTextAreaElement();
+  const { manager, calls } = fixture(
+    { action: "paste", in_editor: true },
+    { activeElement: input },
+  );
   const event = keyboardEvent(input);
 
   manager.onKey(event);
@@ -496,6 +517,72 @@ test("Meta+V pastes into the focused native input through KeyBindingManager", as
   assert.equal(input.value, "hello world");
   assert.deepEqual(calls, []);
   assert.equal(event.defaultPrevented, true);
+});
+
+test("native paste replaces only the selected text and dispatches one input event", async () => {
+  const input = new HTMLTextAreaElement();
+  input.selectionStart = 1;
+  input.selectionEnd = 4;
+  const { manager, document } = fixture(
+    { action: "paste", in_editor: true },
+    { activeElement: input },
+  );
+
+  manager.onKey(keyboardEvent(input));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "h worldo");
+  assert.equal(input.selectionStart, 7);
+  assert.equal(input.selectionEnd, 7);
+  assert.equal(input.events.length, 1);
+  assert.equal(input.events[0].type, "input");
+  assert.equal(input.events[0].bubbles, true);
+  assert.equal(document.activeElement, input);
+});
+
+test("native paste does not modify a field after focus changes during clipboard read", async () => {
+  let resolveClipboard;
+  const clipboard = new Promise((resolve) => { resolveClipboard = resolve; });
+  const input = new HTMLTextAreaElement();
+  const otherInput = new HTMLTextAreaElement();
+  const { manager, document } = fixture(
+    { action: "paste", in_editor: true },
+    { activeElement: input, clipboardReadText: () => clipboard },
+  );
+
+  manager.onKey(keyboardEvent(input));
+  document.activeElement = otherInput;
+  resolveClipboard(" changed");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "hello");
+  assert.equal(otherInput.value, "hello");
+  assert.equal(input.events.length, 0);
+});
+
+test("contenteditable paste uses one insertText command in the focused selection", async () => {
+  const editable = new HTMLElement();
+  editable.isContentEditable = true;
+  const execCommandCalls = [];
+  const selection = {
+    anchorNode: editable,
+    anchorOffset: 2,
+    focusNode: editable,
+    focusOffset: 5,
+  };
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: editable,
+      execCommandCalls,
+      selection,
+    },
+  );
+  manager.isComposing = false;
+  manager.executeNativeInputAction("paste", editable);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(execCommandCalls, [["insertText", false, " world"]]);
 });
 
 test("terminal edit shortcuts dispatch to xterm and ordinary keys stay terminal input", () => {
