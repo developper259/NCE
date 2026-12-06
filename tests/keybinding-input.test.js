@@ -127,11 +127,13 @@ function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
       console: options.console || console,
       addEvent() {},
       document,
-      navigator: { clipboard: { readText: async () => {
-        if (options.clipboardFailure) throw new Error("denied");
-        if (options.clipboardReadText) return options.clipboardReadText();
-        return " world";
-      } } },
+      navigator: options.clipboardUnavailable
+        ? {}
+        : { clipboard: { readText: async () => {
+          if (options.clipboardFailure) throw new Error("denied");
+          if (options.clipboardReadText) return options.clipboardReadText();
+          return " world";
+        } } },
       window: {
         api: { readClipboardText: options.readClipboardText },
         getSelection: () => options.selection || null,
@@ -153,6 +155,7 @@ function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
     tabManager: { activeFile: null, tabs: options.tabs },
     terminalPanel: options.terminalPanel || null,
     keyBinding: { exec(item) { calls.push(item.action); } },
+    notificationManager: options.notificationManager,
   };
   return { manager: new KeyBindingManager(editor), calls, document };
 }
@@ -334,6 +337,56 @@ test("failed execCommand is not swallowed and clipboard IPC is the paste fallbac
   paste.manager.onKey(keyboardEvent(input));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(input.value, "hello fallback");
+});
+
+test("native paste falls back to IPC when the browser clipboard API is unavailable", async () => {
+  const input = new HTMLTextAreaElement();
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: input,
+      clipboardUnavailable: true,
+      readClipboardText: async () => " fallback",
+    },
+  );
+
+  manager.executeNativeInputAction("paste", input);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "hello fallback");
+  assert.equal(input.events.length, 1);
+});
+
+test("native paste reports a clipboard failure once without exposing clipboard text", async () => {
+  const input = new HTMLTextAreaElement();
+  const notifications = [];
+  const logs = [];
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: input,
+      clipboardFailure: true,
+      readClipboardText: async () => {
+        throw new Error("ipc denied");
+      },
+      notificationManager: {
+        error(...args) { notifications.push(args); },
+      },
+      console: { ...console, error(...args) { logs.push(args); } },
+    },
+  );
+
+  manager.executeNativeInputAction("paste", input);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "hello");
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0][0], "Échec du collage");
+  assert.match(notifications[0][1], /presse-papiers/);
+  assert.equal(notifications[0][2].source, "native-input-clipboard");
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][0], "Native input paste failed:");
+  assert.equal(logs[0][1].stage, "clipboard-read");
 });
 
 test("native menu actions execute through KeyBindingManager", () => {
@@ -710,6 +763,31 @@ test("native paste does not insert after the field is removed", async () => {
   assert.equal(input.events.length, 0);
 });
 
+test("native paste does not report a clipboard failure after its context becomes stale", async () => {
+  const clipboard = deferred();
+  const input = new HTMLTextAreaElement();
+  const notifications = [];
+  const logs = [];
+  const { manager } = fixture(
+    { action: "paste", in_editor: true },
+    {
+      activeElement: input,
+      clipboardReadText: () => clipboard.promise,
+      notificationManager: { error(...args) { notifications.push(args); } },
+      console: { ...console, error(...args) { logs.push(args); } },
+    },
+  );
+
+  manager.executeNativeInputAction("paste", input);
+  input.value = "changed elsewhere";
+  clipboard.reject(new Error("clipboard denied"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(input.value, "changed elsewhere");
+  assert.deepEqual(notifications, []);
+  assert.deepEqual(logs, []);
+});
+
 test("native paste is cancelled when the field becomes readonly or disabled", async () => {
   for (const property of ["readOnly", "disabled"]) {
     const clipboard = deferred();
@@ -1012,6 +1090,7 @@ test("contenteditable paste treats a failed insertText command as a failure", as
   editable.isContentEditable = true;
   const execCommandCalls = [];
   const errors = [];
+  const notifications = [];
   const { manager } = fixture(
     { action: "paste", in_editor: true },
     {
@@ -1019,6 +1098,9 @@ test("contenteditable paste treats a failed insertText command as a failure", as
       execCommandCalls,
       execCommandResult: false,
       console: { ...console, error: (...args) => errors.push(args) },
+      notificationManager: {
+        error(...args) { notifications.push(args); },
+      },
       selection: selectionRange({
         anchorNode: editable,
         anchorOffset: 0,
@@ -1033,6 +1115,10 @@ test("contenteditable paste treats a failed insertText command as a failure", as
 
   assert.deepEqual(execCommandCalls, [["insertText", false, " world"]]);
   assert.equal(errors.length, 1);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0][0], "Échec du collage");
+  assert.match(notifications[0][1], /insérer/);
+  assert.equal(errors[0][1].stage, "insert");
 });
 
 test("terminal edit shortcuts dispatch to xterm and ordinary keys stay terminal input", () => {

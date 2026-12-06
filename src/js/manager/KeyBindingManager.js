@@ -394,14 +394,49 @@ class KeyBindingManager {
   }
 
   async readNativeClipboardText() {
+    let browserError;
     try {
-      return await navigator.clipboard.readText();
-    } catch (browserError) {
-      if (typeof window.api?.readClipboardText === "function") {
-        return window.api.readClipboardText();
+      if (typeof navigator?.clipboard?.readText !== "function") {
+        throw new Error("Clipboard text reading is unavailable");
       }
-      throw browserError;
+      return await navigator.clipboard.readText();
+    } catch (error) {
+      browserError = error;
     }
+
+    if (typeof window.api?.readClipboardText === "function") {
+      try {
+        return await window.api.readClipboardText();
+      } catch (ipcError) {
+        const error = this.createNativePasteError("clipboard-read", ipcError);
+        error.browserError = browserError;
+        throw error;
+      }
+    }
+
+    throw this.createNativePasteError("clipboard-read", browserError);
+  }
+
+  createNativePasteError(stage, cause) {
+    const error = new Error(
+      stage === "clipboard-read"
+        ? "Unable to read text from the clipboard"
+        : "Unable to insert clipboard text into the focused field",
+    );
+    error.stage = stage;
+    error.cause = cause;
+    return error;
+  }
+
+  reportNativePasteError(error) {
+    const readingClipboard = error?.stage === "clipboard-read";
+    const message = readingClipboard
+      ? "Impossible de lire le texte du presse-papiers."
+      : "Impossible d’insérer le texte dans le champ sélectionné.";
+    this.editor.notificationManager?.error?.("Échec du collage", message, {
+      source: "native-input-clipboard",
+    });
+    console.error("Native input paste failed:", error);
   }
 
   scheduleNativeInputPaste(element) {
@@ -431,7 +466,7 @@ class KeyBindingManager {
     );
     queue.tail = operation
       .catch((error) => {
-        console.error("Native input paste error:", error);
+        this.reportNativePasteError(error);
       })
       .then(() => {
         const index = queue.pending.indexOf(job);
@@ -444,21 +479,25 @@ class KeyBindingManager {
   async applyNativeInputPaste(queue, job) {
     if (!this.isNativeInputContextCurrent(job.expectedContext)) return;
     const clipboard = await job.clipboardResult;
-    if (!clipboard.ok) throw clipboard.error;
     if (!this.isNativeInputContextCurrent(job.expectedContext)) return;
+    if (!clipboard.ok) throw clipboard.error;
     const { text } = clipboard;
 
     const { element } = job.expectedContext;
-    if (this.isNativeTextInput(element)) {
-      const { selectionStart, selectionEnd } = job.expectedContext;
-      const start = selectionStart ?? element.value.length;
-      const end = selectionEnd ?? start;
-      element.setRangeText(text, start, end, "end");
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-    } else {
-      if (document.execCommand("insertText", false, text) !== true) {
-        throw new Error("Unable to paste into the focused contenteditable");
+    try {
+      if (this.isNativeTextInput(element)) {
+        const { selectionStart, selectionEnd } = job.expectedContext;
+        const start = selectionStart ?? element.value.length;
+        const end = selectionEnd ?? start;
+        element.setRangeText(text, start, end, "end");
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        if (document.execCommand("insertText", false, text) !== true) {
+          throw new Error("insertText command returned false");
+        }
       }
+    } catch (error) {
+      throw this.createNativePasteError("insert", error);
     }
 
     const updatedContext = this.captureNativeInputContext(element);
