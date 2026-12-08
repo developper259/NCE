@@ -3138,7 +3138,7 @@ class AgentSidebar extends Sidebar {
       : null;
     const pendingRow = pending?.row;
     const row = document.createElement("div");
-    row.className = "agent-work-log agent-sidebar-timeline-segment";
+    row.className = "agent-work-log";
     row.dataset.runId = String(group.runId);
     const includeHeader = options.includeHeader !== false;
     const header = includeHeader

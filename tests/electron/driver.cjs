@@ -1816,6 +1816,8 @@ app.whenReady().then(() => {
           sidebar.__smokeWorkHeaderFixture = { session, original };
           return {
             header: completedHeader,
+            tree: rect(tree),
+            treeBorderLeftWidth: getComputedStyle(tree).borderLeftWidth,
             action: rect(action),
             promptMeta: rect(promptMeta),
             workingHeader: rect(workingHeader),

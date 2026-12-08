@@ -642,36 +642,8 @@
   color: var(--text-primary);
 }
 
-.agent-sidebar-timeline-segment {
-  --agent-timeline-line-x: 7px;
-  position: relative;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  align-self: stretch;
-  padding-left: 24px;
-}
-
-.agent-sidebar-timeline-segment::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--agent-timeline-line-x);
-  border-left: 1px solid var(--border-primary);
-  pointer-events: none;
-}
-
-.agent-sidebar-messages
-  > .agent-sidebar-timeline-segment
-  + .agent-sidebar-timeline-segment {
+.agent-sidebar-messages > .agent-work-log + .agent-work-log {
   margin-top: -5px;
-}
-
-.agent-sidebar-messages
-  > .agent-sidebar-timeline-segment
-  + .agent-sidebar-timeline-segment::before {
-  top: -5px;
 }
 
 /* Place the work status beside the prompt's reserved metadata line. */

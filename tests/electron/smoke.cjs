@@ -126,6 +126,12 @@ test('real Electron: Agent session list, conversation navigation and draft resto
       `"Worked for…" must align with the prompt metadata row; geometry: ${JSON.stringify(workLayout)}`);
     assert.ok(runningOffset <= 2,
       `"Working…" must align with the prompt metadata row; geometry: ${JSON.stringify(workLayout)}`);
+    assert.ok(parseFloat(workLayout.treeBorderLeftWidth) > 0,
+      `the activity tree must retain its hierarchy line; geometry: ${JSON.stringify(workLayout)}`);
+    assert.ok(workLayout.tree.top >= workLayout.header.bottom,
+      `the hierarchy line must start below "Worked for…"; geometry: ${JSON.stringify(workLayout)}`);
+    assert.ok(workLayout.tree.top >= workLayout.workingHeader.bottom,
+      `the hierarchy line must start below "Working…"; geometry: ${JSON.stringify(workLayout)}`);
     assert.ok(workLayout.action.top > workLayout.workingHeader.bottom,
       `model actions must remain below the work status; geometry: ${JSON.stringify(workLayout)}`);
   } finally {
