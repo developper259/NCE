@@ -115,9 +115,19 @@ test('real Electron: Agent session list, conversation navigation and draft resto
         ? {
             NCE_AGENT_NAVIGATION_SCREENSHOT_PATH: process.env.NCE_AGENT_NAVIGATION_SCREENSHOT_PATH,
             NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH: process.env.NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH || '',
+            NCE_AGENT_WORK_LOG_SCREENSHOT_PATH: process.env.NCE_AGENT_WORK_LOG_SCREENSHOT_PATH || '',
           }
         : {},
     );
+    const workLayout = JSON.parse(await fs.readFile(path.join(directory, 'agent-work-layout.json'), 'utf8'));
+    const completedOffset = Math.abs(workLayout.header.top - workLayout.promptMeta.top);
+    const runningOffset = Math.abs(workLayout.workingHeader.top - workLayout.promptMeta.top);
+    assert.ok(completedOffset <= 2,
+      `"Worked for…" must align with the prompt metadata row; geometry: ${JSON.stringify(workLayout)}`);
+    assert.ok(runningOffset <= 2,
+      `"Working…" must align with the prompt metadata row; geometry: ${JSON.stringify(workLayout)}`);
+    assert.ok(workLayout.action.top > workLayout.workingHeader.bottom,
+      `model actions must remain below the work status; geometry: ${JSON.stringify(workLayout)}`);
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

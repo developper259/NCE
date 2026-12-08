@@ -1754,6 +1754,88 @@ app.whenReady().then(() => {
           };
         })()`), { agentHeaderHeight: 0, conversationHeaderHeight: 35 });
         const firstSessionId = await run(`editor.agentSidebar.activeSessionId`);
+        const workHeaderLayout = await run(`(async () => {
+          const sidebar = editor.agentSidebar;
+          const session = sidebar.getSession(sidebar.activeSessionId);
+          const original = {
+            messages: session.messages,
+            segments: session.segments,
+            workState: session.workState,
+            runId: session.runId,
+            isGenerating: session.isGenerating,
+          };
+          const startedAt = Date.now() - 4000;
+          const finishedAt = Date.now();
+          const group = {
+            id: "smoke-work-group",
+            role: "activity",
+            type: "activity",
+            sessionId: session.id,
+            runId: 9001,
+            status: "success",
+            startedAt,
+            finishedAt,
+            durationMs: finishedAt - startedAt,
+            items: [{
+              id: "smoke-model-action",
+              toolName: "model_status",
+              type: "model",
+              title: "Model request",
+              detail: "Completed",
+              status: "success",
+              startedAt,
+              finishedAt,
+            }],
+          };
+          session.messages = [{ role: "user", content: "Review these changes", timestamp: "10:00" }, group];
+          session.segments = [group];
+          session.workState = { runId: 9001, startedAt, finishedAt, status: "success" };
+          session.runId = null;
+          session.isGenerating = false;
+          sidebar.conversationMessageIndexes.delete(session);
+          sidebar.renderMessages(sidebar.messagesElement);
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const row = sidebar.messagesElement.querySelector(".agent-work-log");
+          const header = row?.querySelector(".agent-work-header");
+          const tree = row?.querySelector(".agent-work-tree");
+          const action = tree?.querySelector(".agent-work-node-row");
+          const prompt = sidebar.messagesElement.querySelector(".agent-sidebar-message-user");
+          const promptMeta = prompt?.querySelector(".agent-sidebar-message-meta");
+          const rect = (element) => {
+            const bounds = element.getBoundingClientRect();
+            return { top: bounds.top, bottom: bounds.bottom, left: bounds.left, height: bounds.height };
+          };
+          const completedHeader = rect(header);
+          session.isGenerating = true;
+          session.runId = group.runId;
+          session.workState = { runId: group.runId, startedAt, finishedAt: null, status: "running" };
+          group.status = "running";
+          sidebar.updateWorkHeader(session, group, Date.now());
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const workingHeader = row.querySelector(".agent-work-header");
+          sidebar.__smokeWorkHeaderFixture = { session, original };
+          return {
+            header: completedHeader,
+            action: rect(action),
+            promptMeta: rect(promptMeta),
+            workingHeader: rect(workingHeader),
+          };
+        })()`);
+        traceStep(`Agent work-header geometry ${JSON.stringify(workHeaderLayout)}`);
+        fs.writeFileSync(path.join(directory, "agent-work-layout.json"), JSON.stringify(workHeaderLayout));
+        const workLogScreenshotPath = process.env.NCE_AGENT_WORK_LOG_SCREENSHOT_PATH;
+        if (workLogScreenshotPath)
+          fs.writeFileSync(workLogScreenshotPath, (await win.capturePage()).toPNG());
+        await run(`(() => {
+          const sidebar = editor.agentSidebar;
+          const fixture = sidebar.__smokeWorkHeaderFixture;
+          if (!fixture) return false;
+          Object.assign(fixture.session, fixture.original);
+          delete sidebar.__smokeWorkHeaderFixture;
+          sidebar.conversationMessageIndexes.delete(fixture.session);
+          sidebar.renderMessages(sidebar.messagesElement);
+          return true;
+        })()`);
         await run(`(() => {
           const input = editor.agentSidebar.container.querySelector(".agent-sidebar-input");
           input.value = "Draft from the first session";
