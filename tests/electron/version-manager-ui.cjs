@@ -49,13 +49,21 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   const dialog = document.querySelector(".nce-vm-dialog");
   const hostStyle = getComputedStyle(host());
   const dialogStyle = getComputedStyle(dialog);
+  const scrimToken = getComputedStyle(document.documentElement)
+    .getPropertyValue("--overlay-scrim").trim();
+  const scrimProbe = document.createElement("div");
+  scrimProbe.style.backgroundColor = "var(--overlay-scrim)";
+  document.body.appendChild(scrimProbe);
+  const resolvedScrim = getComputedStyle(scrimProbe).backgroundColor;
+  scrimProbe.remove();
   const dialogRect = rectOf(dialog);
   const view = { width: innerWidth, height: innerHeight };
   check(dialog.getAttribute("role") === "dialog", "the popup is a dialog");
   check(dialog.getAttribute("aria-modal") === "true", "the dialog is modal");
   check(hostStyle.position === "fixed", "the backdrop covers the viewport");
   check(Number(hostStyle.zIndex) === 55, "the popup stacks above editor panels");
-  check(hostStyle.backgroundColor === "rgba(0, 0, 0, 0.56)", "the backdrop uses the shared Midnight scrim token");
+  check(Boolean(scrimToken) && hostStyle.backgroundColor === resolvedScrim,
+    `the backdrop uses the active theme's shared scrim token (rendered ${hostStyle.backgroundColor}; resolved ${resolvedScrim})`);
   check(hostStyle.backdropFilter === "none", "the backdrop keeps the editor crisp");
   check(dialogStyle.backdropFilter === "none", "the popup itself is never blurred");
   // The dialog is sized by CSS to min(900px, 100vw - 88px) by
@@ -349,7 +357,7 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   const expectPanelFocus = (label) =>
     check(
       document.activeElement === editor.quickPanel.input,
-      `${label} keeps focus after the popup finishes closing`,
+      `${label} keeps focus after the popup finishes closing (active ${document.activeElement?.tagName}.${document.activeElement?.className}; panel open ${editor.quickPanel.isOpen()})`,
     );
 
   await reopen();

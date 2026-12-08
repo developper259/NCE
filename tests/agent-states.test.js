@@ -443,6 +443,39 @@ test("Conversation load failure is explicit, retryable, and keeps the active id"
   assert.equal(sidebar.conversationLoadError.reason, "INSECURE_STORAGE_BACKEND");
 });
 
+test("conversation restore keeps a session created while stored summaries are loading", async () => {
+  const { sidebar } = createSidebarHarness();
+  sidebar.sessions = [];
+  sidebar.sessionSummaries = [];
+  sidebar.activeSessionId = null;
+  sidebar.navigationRequestId = 0;
+  sidebar.generateSessionId = () => "created-during-load";
+
+  let resolveList;
+  sidebar.editor.api.listAgentConversations = () => new Promise((resolve) => {
+    resolveList = resolve;
+  });
+  const loading = sidebar.loadConversationStore();
+  const created = sidebar.createSession();
+  resolveList({
+    status: { available: true },
+    summaries: [{
+      id: "stored-session",
+      title: "Existing conversation",
+      createdAt: 1,
+      lastActivityAt: 2,
+      persisted: true,
+    }],
+    sessions: [],
+    sessionIds: [],
+    activeSessionId: "stored-session",
+  });
+
+  assert.equal(await loading, true);
+  assert.ok(sidebar.sessionSummaries.some((summary) => summary.id === created.id));
+  assert.equal(sidebar.activeSessionId, created.id);
+});
+
 test("Agent states use the shared design tokens and reduced motion", () => {
   const variables = fs.readFileSync(path.join(root, "src/css/var.css"), "utf8");
   const agentCss = fs.readFileSync(path.join(root, "src/css/sidebar/agent.css"), "utf8");

@@ -389,6 +389,13 @@ class AgentSidebar extends Sidebar {
             hasError: entry.hasError === true,
             persisted: true,
           }));
+        const loadedIds = new Set(this.sessionSummaries.map((entry) => entry.id));
+        for (const session of this.sessions) {
+          if (!session?.id || session.deleted || session.deleting || loadedIds.has(session.id))
+            continue;
+          this.upsertSessionSummary(session);
+          loadedIds.add(session.id);
+        }
       }
       if (Array.isArray(loaded.sessions) && loaded.sessions.length) {
         const restored = loaded.sessions
@@ -423,12 +430,15 @@ class AgentSidebar extends Sidebar {
       }
       const requestedId = typeof loaded.activeSessionId === "string"
         ? loaded.activeSessionId : null;
-      this.activeSessionId = previousActiveId &&
-        (availableIds.has(previousActiveId) || this.getSession(previousActiveId))
-        ? previousActiveId
-        : requestedId && availableIds.has(requestedId)
-          ? requestedId
-          : null;
+      const currentActiveId = this.activeSessionId;
+      const isAvailableSession = (id) => {
+        if (!id) return false;
+        if (availableIds.has(id)) return true;
+        const session = this.getSession(id);
+        return Boolean(session && !session.deleted && !session.deleting);
+      };
+      this.activeSessionId = [currentActiveId, previousActiveId, requestedId]
+        .find(isAvailableSession) || null;
       this.sessionListLoading = false;
       this.refresh();
       return true;
