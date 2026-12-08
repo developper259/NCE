@@ -21,6 +21,10 @@ export class PathAccess {
   private readonly roots = new Set<string>();
   private readonly files = new Set<string>();
   private readonly targets = new Set<string>();
+  // Restoring a workspace authorizes one entry per open tab and per expanded
+  // folder. Every one of those checks realpath'd the workspace root again; the
+  // answer only changes when the root changes, so it is remembered per root.
+  private workspaceRealCache: { root: string; real: string } | null = null;
 
   constructor(
     private readonly getWorkspaceRoot: () => string | null | undefined,
@@ -123,11 +127,16 @@ export class PathAccess {
   private async workspaceRootReal(): Promise<string | null> {
     const root = this.getWorkspaceRoot();
     if (typeof root !== "string" || !root.trim() || root.includes("\0")) return null;
+    const cached = this.workspaceRealCache;
+    if (cached && cached.root === root) return cached.real;
+    let real: string;
     try {
-      return comparable(await fs.realpath(root), this.platform);
+      real = comparable(await fs.realpath(root), this.platform);
     } catch {
-      return comparable(root, this.platform);
+      real = comparable(root, this.platform);
     }
+    this.workspaceRealCache = { root, real };
+    return real;
   }
 
   private async canonical(value: unknown, allowMissing: boolean): Promise<string | null> {

@@ -387,6 +387,11 @@ export class FileManager {
   private workspaceStateSaveQueues: Map<string, Promise<boolean>> = new Map();
   private recoveryStores: Map<string, DirtyBufferRecoveryStore> = new Map();
   private recoveryStoreLoads: Map<string, Promise<DirtyBufferRecoveryStore | null>> = new Map();
+  // Restoring a workspace validates one path per open tab and per expanded
+  // folder. The workspace realpath is the same for all of them and never
+  // changes while it is being restored, so it is resolved once instead of
+  // once per entry.
+  private workspaceRealRootCache: Map<string, string> = new Map();
   private unsavedChangePrompts: Map<string, Promise<UnsavedCloseChoice>> = new Map();
   private unsavedChangeDialogQueue: Promise<void> = Promise.resolve();
   private deletionQueue: Promise<void> = Promise.resolve();
@@ -2112,6 +2117,15 @@ export class FileManager {
     return new NceWorkspaceStorage(workspaceRoot).readWorkspaceState<object>();
   }
 
+  private async realWorkspaceRoot(workspaceRoot: string): Promise<string> {
+    const cached = this.workspaceRealRootCache.get(workspaceRoot);
+    if (cached) return cached;
+    const real = await fs.realpath(workspaceRoot);
+    if (this.workspaceRealRootCache.size > 8) this.workspaceRealRootCache.clear();
+    this.workspaceRealRootCache.set(workspaceRoot, real);
+    return real;
+  }
+
   async resolveWorkspaceStatePath(
     workspaceRoot: string,
     relativePath: string,
@@ -2127,7 +2141,7 @@ export class FileManager {
     if (!(await this.canAccessPath(workspaceRoot, { requireDirectory: true })))
       return null;
     try {
-      const root = await fs.realpath(workspaceRoot);
+      const root = await this.realWorkspaceRoot(workspaceRoot);
       const candidate = path.resolve(
         root,
         relativePath.replace(/[\\/]/g, path.sep),

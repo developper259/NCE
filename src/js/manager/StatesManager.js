@@ -738,24 +738,34 @@ class StatesManager {
     metrics?.increment("workspace.restore.requests");
     const generation = ++this.restoreGeneration;
     try {
-      let state = null;
-      try { state = await this.editor.api.loadWorkspaceState?.(root); }
-      catch (error) { console.warn("[NCE Workspace State] load failed", error); }
-      if (generation !== this.restoreGeneration) return false;
-      let workspaceScope = null;
-      try { workspaceScope = await this.editor.api.getTerminalWorkspaceScope?.(); }
-      catch (error) { console.warn("[Terminal] Workspace scope lookup failed", error); }
+      // Reading the saved state and looking up the terminal workspace scope are
+      // independent round trips. Awaiting them one after the other made the
+      // restore pay both latencies in full, so they run together.
+      const [loadedState, workspaceScope] = await Promise.all([
+        this.editor.api.loadWorkspaceState?.(root).catch((error) => {
+          console.warn("[NCE Workspace State] load failed", error);
+          return null;
+        }),
+        Promise.resolve()
+          .then(() => this.editor.api.getTerminalWorkspaceScope?.())
+          .catch((error) => {
+            console.warn("[Terminal] Workspace scope lookup failed", error);
+            return null;
+          }),
+      ]);
       if (generation !== this.restoreGeneration) return false;
       const workspaceKey = workspaceScope?.workspacePath &&
         NCEPath.equals(workspaceScope.workspacePath, root) &&
         typeof workspaceScope.workspaceKey === "string"
         ? workspaceScope.workspaceKey : NCEPath.comparisonKey(root);
       this.workspaceRoots.set(workspaceKey, root);
-      if (!state || ![1, this.workspaceVersion].includes(state.version)) {
-        if (state?.version)
-          console.warn("[NCE Workspace State] Unsupported version", state.version);
-        state = { version: this.workspaceVersion };
+      if (!loadedState || ![1, this.workspaceVersion].includes(loadedState.version)) {
+        if (loadedState?.version)
+          console.warn("[NCE Workspace State] Unsupported version", loadedState.version);
       }
+      const state = !loadedState || ![1, this.workspaceVersion].includes(loadedState.version)
+        ? { version: this.workspaceVersion }
+        : loadedState;
       const needsUpgrade = state.version !== this.workspaceVersion;
       const safeState = this.sanitizeWorkspaceState(state) || {
         version: this.workspaceVersion,
@@ -853,21 +863,39 @@ class StatesManager {
     let active = null;
     const savedTabs = tabState?.tabs || tabState?.files || [];
     const savedActive = tabState?.activeTab || tabState?.activeFile;
-    for (const data of savedTabs) {
+
+    // Each tab used to be validated with its own awaited IPC round trip, so the
+    // whole list cost one round trip per tab before the first one appeared.
+    // The checks are independent: they run together and are applied in order.
+    const canResolve = typeof this.editor.api?.resolveWorkspaceStatePath === "function";
+    const validations = await Promise.all(savedTabs.map((data) => {
+      if (!data || !root || !canResolve) return Promise.resolve(null);
+      if (data.type !== TAB_TYPES.PICTURE && data.type !== TAB_TYPES.MARKDOWN &&
+          data.type !== TAB_TYPES.FILE && data.type !== undefined)
+        return Promise.resolve(null);
+      const filePath = this.resolveWorkspacePath(data.path, root);
+      if (!filePath) return Promise.resolve(null);
+      return this.editor.api.resolveWorkspaceStatePath(root, data.path)
+        .catch(() => null);
+    }));
+
+    for (const [index, data] of savedTabs.entries()) {
       if (!data) continue;
       try {
         let tab;
         const runtimeId = manager.getNextID?.() || manager.idCounter + 1;
         manager.idCounter = Math.max(manager.idCounter, runtimeId);
+        const canonical = validations[index];
+        const canonicalRejects = root && canResolve &&
+          (!canonical || canonical.isDirectory || canonical.readable !== true);
         if (data.type === TAB_TYPES.SETTINGS) tab = new SettingsTab(runtimeId);
         else if (data.type === TAB_TYPES.PICTURE) {
           const filePath = root === undefined ? data.path
             : root ? this.resolveWorkspacePath(data.path, root) : data.path || null;
           if (!filePath || !PictureView.isSupportedPath(filePath)) continue;
           const fileOperations = this.editor.fileExplorer?.fileOperations;
-          if (root && typeof this.editor.api?.resolveWorkspaceStatePath === "function") {
-            const canonical = await this.editor.api.resolveWorkspaceStatePath(root, data.path);
-            if (!canonical || canonical.isDirectory || canonical.readable !== true) continue;
+          if (root && canResolve) {
+            if (canonicalRejects) continue;
           } else if (fileOperations?.pathStatus) {
             const status = await fileOperations.pathStatus(filePath);
             if (!status?.exists || status.isDirectory || status.readable === false) continue;
@@ -879,9 +907,8 @@ class StatesManager {
             : root ? this.resolveWorkspacePath(data.path, root) : data.path || null;
           if (!filePath || !/\.md$/i.test(filePath)) continue;
           const fileOperations = this.editor.fileExplorer?.fileOperations;
-          if (root && typeof this.editor.api?.resolveWorkspaceStatePath === "function") {
-            const canonical = await this.editor.api.resolveWorkspaceStatePath(root, data.path);
-            if (!canonical || canonical.isDirectory || canonical.readable !== true) continue;
+          if (root && canResolve) {
+            if (canonicalRejects) continue;
           } else if (fileOperations?.pathStatus) {
             const status = await fileOperations.pathStatus(filePath);
             if (!status?.exists || status.isDirectory || status.readable === false) continue;
@@ -897,15 +924,8 @@ class StatesManager {
           if (root && !filePath) continue;
           const fileOperations = this.editor.fileExplorer?.fileOperations;
           if (filePath) {
-            if (
-              root &&
-              typeof this.editor.api?.resolveWorkspaceStatePath === "function"
-            ) {
-              const canonical = await this.editor.api.resolveWorkspaceStatePath(
-                root,
-                data.path,
-              );
-              if (!canonical || canonical.isDirectory || canonical.readable !== true) continue;
+            if (root && canResolve) {
+              if (canonicalRejects) continue;
             } else if (fileOperations?.pathStatus) {
               const status = await fileOperations.pathStatus(filePath);
               if (!status?.exists || status.isDirectory || status.readable === false) continue;
@@ -1125,25 +1145,44 @@ class StatesManager {
     if (!explorer || !root || !state) return;
     explorer.projectExpanded = state.projectExpanded !== false;
     explorer.activeFilePath = null;
+    const canResolve = typeof this.editor.api?.resolveWorkspaceStatePath === "function";
     const activeAbsolute = this.resolveWorkspacePath(state.activeFilePath, root);
+    const expandedPaths = state.expandedPaths || [];
+
+    // Every restore check is an IPC round trip that realpaths, stats and probes
+    // readability. Awaiting them one by one made a workspace with many open
+    // tabs and expanded folders take tens of seconds to restore, because each
+    // round trip waited for the previous one. They are independent, so they run
+    // together and the results are applied in the original order.
+    const [activeCanonical, ...canonicalFolders] = await Promise.all([
+      activeAbsolute && canResolve
+        ? this.editor.api.resolveWorkspaceStatePath(root, state.activeFilePath)
+        : Promise.resolve(null),
+      ...expandedPaths.map((relative) => {
+        if (!canResolve) return Promise.resolve(null);
+        if (!this.resolveWorkspacePath(relative, root)) return Promise.resolve(null);
+        return this.editor.api.resolveWorkspaceStatePath(root, relative);
+      }),
+    ]);
+
     if (activeAbsolute) {
-      const canonical = await this.editor.api?.resolveWorkspaceStatePath?.(
-        root, state.activeFilePath,
-      );
-      if (typeof this.editor.api?.resolveWorkspaceStatePath === "function") {
-        if (canonical && !canonical.isDirectory && canonical.readable === true)
+      if (canResolve) {
+        if (activeCanonical && !activeCanonical.isDirectory &&
+            activeCanonical.readable === true)
           explorer.activeFilePath = activeAbsolute;
       } else explorer.activeFilePath = activeAbsolute;
     }
+
     const expanded = new Set();
-    for (const relative of state.expandedPaths || []) {
+    expandedPaths.forEach((relative, index) => {
       const absolute = this.resolveWorkspacePath(relative, root);
-      if (!absolute) continue;
-      const canonical = await this.editor.api?.resolveWorkspaceStatePath?.(root, relative);
-      if (typeof this.editor.api?.resolveWorkspaceStatePath === "function") {
+      if (!absolute) return;
+      const canonical = canonicalFolders[index];
+      if (canResolve) {
         if (canonical?.isDirectory && canonical.readable === true) expanded.add(absolute);
       } else expanded.add(absolute);
-    }
+    });
+
     await explorer.restoreExpandedFolders?.(explorer.files, expanded);
     explorer.restoreScrollState?.(state, { deferRefresh: true });
   }

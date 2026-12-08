@@ -1149,15 +1149,22 @@ class FileExplorer extends Sidebar {
 
   async restoreExpandedFolders(files, expandedSet) {
     if (!expandedSet || !files || expandedSet.size === 0) return;
-    for (const file of files) {
-      if (file.type === "folder" && expandedSet.has(file.path)) {
-        file.expanded = true;
-        file.children = await this.loadFolderContent(file.path);
-        if (file.children && file.children.length > 0) {
-          await this.restoreExpandedFolders(file.children, expandedSet);
-        }
-      }
-    }
+    // Siblings are independent, so their folder listings are requested at the
+    // same time. Awaiting each one before starting the next turned a workspace
+    // with a deep expanded tree into a chain of round trips.
+    const expandedFolders = files.filter(
+      (file) => file.type === "folder" && expandedSet.has(file.path),
+    );
+    if (expandedFolders.length === 0) return;
+    await Promise.all(expandedFolders.map(async (file) => {
+      file.expanded = true;
+      file.children = await this.loadFolderContent(file.path);
+    }));
+    await Promise.all(expandedFolders.map((file) =>
+      file.children && file.children.length > 0
+        ? this.restoreExpandedFolders(file.children, expandedSet)
+        : undefined,
+    ));
   }
 
   getExpandedPaths(files, pathsSet = new Set()) {
