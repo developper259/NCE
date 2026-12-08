@@ -125,13 +125,16 @@ app.whenReady().then(() => {
         },
       );
       traceStep("renderer initialized");
-      if (phase !== "write" && phase !== "multiwindow" && phase !== "benchmark" && phase !== "notifications" && phase !== "source-control" && phase !== "explorer-highlight" && phase !== "search" && phase !== "version-manager" && phase !== "run" && phase !== "typing") {
+      if (phase !== "write" && phase !== "multiwindow" && phase !== "benchmark" && phase !== "notifications" && phase !== "source-control" && phase !== "explorer-highlight" && phase !== "search" && phase !== "version-manager" && phase !== "run" && phase !== "typing" && phase !== "agent-navigation") {
         await waitForCondition(
           async () => (await run(`typeof AgentSidebar !== "undefined" &&
             editor.agentSidebar instanceof AgentSidebar &&
             editor.agentSidebar.isOpen &&
             editor.sidebarManager.rightActiveMenu === editor.agentSidebar &&
-            editor.agentSidebar.messagesScroller?.vScroller?._destroyed === false`)) === true,
+            editor.agentSidebar.sessionListView?.root?.isConnected &&
+            (editor.agentSidebar.navigationView === "list"
+              ? editor.agentSidebar.messagesScroller === null
+              : editor.agentSidebar.messagesScroller?.vScroller?._destroyed === false)`)) === true,
           {
             timeout: 10000,
             description: "restored Agent sidebar to finish lazy initialization",
@@ -1044,6 +1047,7 @@ app.whenReady().then(() => {
             editor.sidebarManager.openMenu("agent");
             await editor.ensureAgentSidebar();
             const sidebar = editor.agentSidebar;
+            if (sidebar.navigationView === "list") sidebar.startNewConversation();
             const scroller = sidebar.messagesScroller;
             const listenerCount = sidebar.globalListeners.size;
             const sessions = sidebar.sessions;
@@ -1678,6 +1682,138 @@ app.whenReady().then(() => {
           );
         }
         traceStep("editor UI and Save As checks passed");
+      } else if (phase === "agent-navigation") {
+        traceStep("Agent session navigation checks started");
+        if (win.isFullScreen()) win.setFullScreen(false);
+        if (win.isMaximized()) win.unmaximize();
+        win.webContents.setBackgroundThrottling?.(false);
+        win.show();
+        win.focus();
+        win.setBounds({ width: 1100, height: 760 });
+        await run(`(async () => {
+          editor.sidebarManager.openMenu("agent");
+          await editor.ensureAgentSidebar();
+          const sidebar = editor.agentSidebar;
+          if (!sidebar.isOpen) editor.sidebarManager.openMenu("agent");
+          return true;
+        })()`);
+        await waitForCondition(
+          async () => (await run(`Boolean(editor.agentSidebar?.sessionListView?.root?.isConnected &&
+            !editor.agentSidebar.sessionListView.root.hidden)`)) === true,
+          { timeout: 10000, description: "Agent session list to render on first open" },
+        );
+        assert.deepEqual(await run(`(() => {
+          const sidebar = editor.agentSidebar;
+          return {
+            navigationView: sidebar.navigationView,
+            agentHeaderVisible: getComputedStyle(sidebar.container.querySelector(".agent-sidebar-header")).display !== "none",
+            listVisible: !sidebar.sessionListView.root.hidden,
+            conversationHidden: sidebar.conversationViewElement.hidden,
+            newSession: Boolean(sidebar.container.querySelector(".agent-session-new-button")),
+            search: sidebar.sessionListView.searchInput?.placeholder,
+            oldTabs: Boolean(sidebar.container.querySelector(".agent-sidebar-tabs")),
+          };
+        })()`), {
+          navigationView: "list",
+          agentHeaderVisible: true,
+          listVisible: true,
+          conversationHidden: true,
+          newSession: true,
+          search: "Search sessions...",
+          oldTabs: false,
+        });
+        assert.deepEqual(await run(`(() => {
+          const input = editor.agentSidebar.sessionListView.searchInput;
+          input.focus();
+          const inputStyle = getComputedStyle(input);
+          const wrapperStyle = getComputedStyle(input.parentElement);
+          const result = {
+            inputOutline: inputStyle.outlineStyle,
+            inputBorderWidth: inputStyle.borderTopWidth,
+            wrapperBorderWidth: wrapperStyle.borderTopWidth,
+          };
+          input.blur();
+          return result;
+        })()`), {
+          inputOutline: "none",
+          inputBorderWidth: "0px",
+          wrapperBorderWidth: "1px",
+        });
+        await run(`(() => editor.agentSidebar.container.querySelector(".agent-session-new-button").click())()`);
+        await waitForCondition(
+          async () => (await run(`editor.agentSidebar.navigationView === "conversation" &&
+            editor.agentSidebar.sessionListView.root.hidden &&
+            !editor.agentSidebar.conversationViewElement.hidden`)) === true,
+          { description: "New session to open the conversation view" },
+        );
+        assert.deepEqual(await run(`(() => {
+          const sidebar = editor.agentSidebar;
+          return {
+            agentHeaderHeight: sidebar.container.querySelector(".agent-sidebar-header").getBoundingClientRect().height,
+            conversationHeaderHeight: sidebar.container.querySelector(".agent-conversation-header").getBoundingClientRect().height,
+          };
+        })()`), { agentHeaderHeight: 0, conversationHeaderHeight: 35 });
+        const firstSessionId = await run(`editor.agentSidebar.activeSessionId`);
+        await run(`(() => {
+          const input = editor.agentSidebar.container.querySelector(".agent-sidebar-input");
+          input.value = "Draft from the first session";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          editor.agentSidebar.container.querySelector(".agent-conversation-back").click();
+        })()`);
+        await waitForCondition(
+          async () => (await run(`editor.agentSidebar.navigationView === "list" &&
+            !editor.agentSidebar.sessionListView.root.hidden`)) === true,
+          { description: "Back to sessions to return to the list" },
+        );
+        assert.equal(await run(`getComputedStyle(editor.agentSidebar.container.querySelector(".agent-sidebar-header")).display !== "none"`), true);
+        await run(`(() => editor.agentSidebar.container.querySelector(".agent-session-new-button").click())()`);
+        const secondSessionId = await run(`editor.agentSidebar.activeSessionId`);
+        assert.notEqual(secondSessionId, firstSessionId);
+        await run(`(() => {
+          const input = editor.agentSidebar.container.querySelector(".agent-sidebar-input");
+          input.value = "Draft from the second session";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        })()`);
+        await run(`(() => editor.agentSidebar.container.querySelector(".agent-conversation-back").click())()`);
+        await waitForCondition(
+          async () => (await run(`editor.agentSidebar.navigationView === "list"`)) === true,
+          { description: "second conversation to return to the session list" },
+        );
+        const listScreenshotPath = process.env.NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH;
+        if (listScreenshotPath)
+          fs.writeFileSync(listScreenshotPath, (await win.capturePage()).toPNG());
+        await run(`(() => [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
+          .find(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)})?.click())()`);
+        await waitForCondition(
+          async () => (await run(`editor.agentSidebar.activeSessionId === ${JSON.stringify(firstSessionId)} &&
+            editor.agentSidebar.navigationView === "conversation"`)) === true,
+          { description: "reopening the first session" },
+        );
+        assert.equal(await run(`editor.agentSidebar.inputElement.value`), "Draft from the first session");
+        assert.equal(await run(`editor.agentSidebar.getSession(${JSON.stringify(secondSessionId)}).draft`), "Draft from the second session");
+        assert.equal(await run(`Object.keys(editor.contextMenuManager.registeredMenus.get("agent-conversation") || {}).join(",")`), "rename,delete");
+        assert.equal(await run(`Object.keys(editor.contextMenuManager.registeredMenus.get("agent-session") || {}).join(",")`), "open,rename,delete");
+        assert.equal(await run(`(() => {
+          const menu = editor.contextMenuManager.registeredMenus.get("agent-conversation");
+          const summary = editor.agentSidebar.summaryForSession(editor.agentSidebar.getActiveSession());
+          return menu.rename.callback(summary);
+        })()`), true);
+        assert.equal(await run(`document.activeElement?.className`), "agent-conversation-rename-input");
+        await run(`(() => {
+          const input = editor.agentSidebar.container.querySelector(".agent-conversation-rename-input");
+          input.value = "Renamed from conversation";
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        })()`);
+        await waitForCondition(
+          async () => (await run(`editor.agentSidebar.getSession(${JSON.stringify(firstSessionId)})?.title`)) === "Renamed from conversation",
+          { description: "conversation title rename to complete without leaving the conversation" },
+        );
+        assert.equal(await run(`editor.agentSidebar.navigationView`), "conversation");
+        assert.equal(await run(`editor.agentSidebar.sessions.length`), 2);
+        const screenshotPath = process.env.NCE_AGENT_NAVIGATION_SCREENSHOT_PATH;
+        if (screenshotPath)
+          fs.writeFileSync(screenshotPath, (await win.capturePage()).toPNG());
+        traceStep("list, conversation, draft restoration and screenshot checks passed");
       } else if (phase === "notifications") {
         traceStep("notification visual regression checks started");
         if (win.isFullScreen()) win.setFullScreen(false);
@@ -5096,7 +5232,10 @@ app.whenReady().then(() => {
             editor.agentSidebar instanceof AgentSidebar &&
             editor.agentSidebar.isOpen &&
             editor.sidebarManager.rightActiveMenu === editor.agentSidebar &&
-            editor.agentSidebar.messagesScroller?.vScroller?._destroyed === false`)) === true,
+            editor.agentSidebar.sessionListView?.root?.isConnected &&
+            !editor.agentSidebar.sessionListView.root.hidden &&
+            editor.agentSidebar.navigationView === "list" &&
+            editor.agentSidebar.messagesScroller === null`)) === true,
           {
             timeout: 10000,
             description: "restored Agent sidebar to finish lazy initialization",

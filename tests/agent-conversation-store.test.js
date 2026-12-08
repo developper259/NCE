@@ -245,10 +245,80 @@ test("AgentConversationStore does not rewrite the index for each conversation ch
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
-    await store.save(snapshot("checkpoint-session", "first", 2));
-    await store.save(snapshot("checkpoint-session", "second", 3));
-    await store.save(snapshot("checkpoint-session", "third", 4));
+    const checkpoint = (response, updatedAt) => {
+      const value = snapshot("checkpoint-session", "stable user prompt", updatedAt);
+      value.messages[1].content = response;
+      return value;
+    };
+    await store.save(checkpoint("first streamed response", 2));
+    await store.save(checkpoint("longer streamed response", 3));
+    await store.save(checkpoint("final streamed response", 4));
     assert.equal(indexWrites, 1);
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("AgentConversationStore lists encrypted lightweight summaries and loads one selected history", async () => {
+  const { root, store } = await createStore();
+  try {
+    const conversation = snapshot("summary-session", "Find this private prompt", 10);
+    conversation.lastActivityAt = 1234;
+    await store.save(conversation);
+    let historyReads = 0;
+    const base = fsp;
+    store.filesystem = new Proxy(base, {
+      get(target, property) {
+        if (property === "readFile") return async (file, ...args) => {
+          if (String(file).endsWith("summary-session.enc")) historyReads++;
+          return base.readFile(file, ...args);
+        };
+        const value = target[property];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const listed = await store.listSummaries();
+    assert.deepEqual(listed.sessionIds, ["summary-session"]);
+    assert.equal(listed.summaries[0].title, "PRIVATE_CONVERSATION_TITLE");
+    assert.equal(listed.summaries[0].lastActivityAt, 1234);
+    assert.equal(listed.summaries[0].preview, "Find this private prompt");
+    assert.equal(historyReads, 0, "the list must not hydrate conversation histories");
+
+    const loaded = await store.loadSession("summary-session");
+    assert.equal(loaded.messages[0].content, "Find this private prompt");
+    assert.equal(historyReads, 1, "opening a session reads only that history");
+    assert.equal(await store.rename("summary-session", "Renamed conversation"), true);
+    assert.equal((await store.listSummaries()).summaries[0].title, "Renamed conversation");
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("AgentConversationStore migrates a version one index to summaries without changing histories", async () => {
+  const { root, store } = await createStore();
+  try {
+    await store.save(snapshot("migration-session", "preserved history", 10));
+    const historyPath = path.join(store.sessionsRoot, "migration-session.enc");
+    const historyBefore = await fsp.readFile(historyPath, "utf8");
+    const legacyIndex = store.encrypt(JSON.stringify({
+      version: 1,
+      activeSessionId: "migration-session",
+      sessionIds: ["migration-session"],
+    }), store.aad("index"));
+    await fsp.writeFile(path.join(store.root, "index.enc"), legacyIndex);
+
+    const restored = new AgentConversationStore(root, fakeSafeStorage());
+    await restored.initialize();
+    const listed = await restored.listSummaries();
+    assert.deepEqual(listed.sessionIds, ["migration-session"]);
+    assert.equal(listed.summaries[0].preview, "preserved history");
+    assert.equal((await restored.loadSession("migration-session")).messages[0].content, "preserved history");
+    assert.equal(await fsp.readFile(historyPath, "utf8"), historyBefore);
+    const indexText = restored.decrypt(
+      await fsp.readFile(path.join(restored.root, "index.enc"), "utf8"),
+      restored.aad("index"),
+    );
+    assert.equal(JSON.parse(indexText).version, 2);
   } finally {
     await fsp.rm(root, { recursive: true, force: true });
   }
@@ -334,4 +404,229 @@ test("AgentSidebar persists safe sent context labels but not context contents or
   assert.equal(text.includes("DISPLAY_ONLY_FILE"), true);
   assert.equal(text.includes("SECRET_CONTEXT_CONTENT"), false);
   assert.equal(text.includes("/private/file.js"), false);
+});
+
+test("AgentSidebar navigation returns to the list without stopping a running session", () => {
+  const session = {
+    id: "running-session",
+    persisted: true,
+    messages: [{ role: "user", content: "keep working" }],
+    draft: "unfinished text",
+    isGenerating: true,
+    runId: 7,
+    manualContext: [],
+    queue: [],
+  };
+  let stopCalls = 0;
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    navigationView: "conversation",
+    navigationRequestId: 0,
+    activeSessionId: session.id,
+    sessions: [session],
+    sessionSummaries: [{ id: session.id, persisted: true }],
+    stopAgentWorkTicker() {},
+    stopGeneration() { stopCalls++; },
+    refresh() {},
+    scheduleSidebarAnimationFrame(callback) { callback(); },
+    sessionListView: {
+      setOpeningSession() {},
+      focusSession() {},
+      focusSearch() {},
+    },
+  });
+
+  assert.equal(sidebar.backToSessions(), true);
+  assert.equal(sidebar.navigationView, "list");
+  assert.equal(sidebar.activeSessionId, session.id);
+  assert.equal(session.isGenerating, true);
+  assert.equal(session.draft, "unfinished text");
+  assert.equal(stopCalls, 0);
+});
+
+test("AgentSidebar reuses an empty draft session when New session is clicked repeatedly", () => {
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [],
+    sessionSummaries: [],
+    navigationRequestId: 0,
+    navigationView: "list",
+    activeSessionId: null,
+    refresh() {},
+    updateSessionInfoPopover() {},
+    focusInput() {},
+    generateSessionId: (() => {
+      let next = 0;
+      return () => `new-session-${++next}`;
+    })(),
+  });
+
+  const first = sidebar.createSession();
+  const second = sidebar.createSession();
+  assert.equal(sidebar.sessions.length, 1);
+  assert.equal(sidebar.sessions[0], second);
+  assert.notEqual(first.id, second.id);
+
+  second.draft = "keep this draft";
+  const third = sidebar.createSession();
+  assert.equal(sidebar.sessions.length, 2);
+  assert.equal(sidebar.getSession(second.id).draft, "keep this draft");
+  assert.equal(sidebar.getActiveSession(), third);
+});
+
+test("AgentSidebar leaves another session draft intact when the single Agent runner is busy", async () => {
+  const session = { id: "waiting-session", messages: [], draft: "pending prompt" };
+  const notifications = [];
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    activeSessionId: session.id,
+    agent: { isRunning: true, currentSessionId: "running-session" },
+    ensureInitialized() { throw new Error("must reject before initialization"); },
+    getSession: () => session,
+    notifyUser: (notice) => notifications.push(notice),
+  });
+
+  await sidebar.sendMessage("pending prompt", session.id);
+  assert.deepEqual(session.messages, []);
+  assert.equal(session.draft, "pending prompt");
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].title, "Agent is busy");
+});
+
+test("AgentSidebar confirms and stops a running session before deleting its persisted history", async () => {
+  const session = {
+    id: "delete-running-session",
+    title: "Delete me",
+    persisted: true,
+    messages: [],
+    changes: [],
+    runId: 4,
+    isGenerating: true,
+    queue: [],
+  };
+  const agent = { isRunning: true, currentSessionId: session.id, runId: 4 };
+  let stoppedBeforeStorageDelete = false;
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [session],
+    sessionSummaries: [{ id: session.id, title: session.title, persisted: true }],
+    activeSessionId: session.id,
+    navigationView: "conversation",
+    conversationSaveTimers: new Map(),
+    conversationSaveQueues: new Map(),
+    messageWindowStates: new Map(),
+    activityItems: new Map(),
+    activityItemElements: new Map(),
+    pendingActivityItems: new Map(),
+    agent,
+    editor: { api: {
+      confirmDeleteAgentConversation: async (_id, _title, running) => running === true,
+      deleteAgentConversation: async () => {
+        stoppedBeforeStorageDelete = !agent.isRunning;
+        return true;
+      },
+    } },
+    stopGeneration(id) {
+      assert.equal(id, session.id);
+      assert.equal(session.deleting, true);
+      agent.isRunning = false;
+      session.isGenerating = false;
+    },
+    refresh() {},
+    getSession: AgentSidebar.prototype.getSession,
+    scheduleSidebarAnimationFrame() {},
+  });
+
+  assert.equal(await sidebar.deleteSession(session.id), true);
+  assert.equal(stoppedBeforeStorageDelete, true);
+  assert.deepEqual(sidebar.sessions, []);
+  assert.deepEqual(sidebar.sessionSummaries, []);
+  assert.equal(sidebar.navigationView, "list");
+});
+
+test("AgentSidebar reloads only the opened compacted history and retains per-session drafts", async () => {
+  const shell = {
+    id: "compacted-session",
+    title: "A conversation",
+    createdAt: 1,
+    updatedAt: 2,
+    lastActivityAt: 2,
+    messages: [],
+    segments: [],
+    draft: "unfinished draft",
+    manualContext: [{ id: "context-a", label: "src/app.js" }],
+    manualContextSnapshot: null,
+    usage: { runs: 1, requestKeys: new Set() },
+    persisted: true,
+    historyLoaded: false,
+    isGenerating: false,
+    changes: [],
+    queue: [],
+  };
+  const loadCalls = [];
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [shell],
+    sessionSummaries: [{ id: shell.id, title: shell.title, persisted: true }],
+    activeSessionId: null,
+    navigationView: "list",
+    navigationRequestId: 0,
+    conversationSaveQueues: new Map(),
+    conversationSaveTimers: new Map(),
+    maxCachedConversationHistories: 8,
+    editor: { api: {
+      async loadAgentConversation(id) {
+        loadCalls.push(id);
+        return {
+          version: 1,
+          id,
+          title: "A conversation",
+          createdAt: 1,
+          updatedAt: 2,
+          lastActivityAt: 2,
+          messages: [{ role: "user", content: "previous message" }],
+          usage: { runs: 1 },
+        };
+      },
+      async setActiveAgentConversation() {},
+    } },
+    sessionListView: { setOpeningSession() {} },
+    refresh() {},
+    updateSessionInfoPopover() {},
+    focusInput() {},
+  });
+
+  assert.equal(await sidebar.openSession(shell.id), true);
+  assert.deepEqual(loadCalls, [shell.id]);
+  assert.equal(shell.historyLoaded, true);
+  assert.equal(shell.messages[0].content, "previous message");
+  assert.equal(shell.draft, "unfinished draft");
+  assert.equal(shell.manualContext[0].label, "src/app.js");
+  assert.equal(sidebar.navigationView, "conversation");
+});
+
+test("AgentSidebar bounds inactive persisted conversation histories in memory", async () => {
+  const makeSession = (id, lastViewedAt) => ({
+    id,
+    messages: [{ role: "user", content: `history for ${id}` }],
+    segments: [],
+    lastViewedAt,
+    persisted: true,
+    historyLoaded: true,
+    isGenerating: false,
+    changes: [],
+    deleting: false,
+    deleted: false,
+  });
+  const oldest = makeSession("oldest", 1);
+  const recent = makeSession("recent", 2);
+  const active = makeSession("active", 3);
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [oldest, recent, active],
+    activeSessionId: "active",
+    maxCachedConversationHistories: 1,
+    conversationSaveQueues: new Map(),
+    conversationSaveTimers: new Map(),
+  });
+
+  await sidebar.compactInactiveSessions(active.id);
+  assert.equal(oldest.historyLoaded, false);
+  assert.equal(oldest.messages.length, 0);
+  assert.equal(recent.historyLoaded, true);
+  assert.equal(active.historyLoaded, true);
 });

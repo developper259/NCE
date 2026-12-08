@@ -67,17 +67,13 @@ test("Lazy Agent sidebar renders a structural ghost shell while loading", () => 
   assert.equal(shell.getAttribute("aria-live"), "polite");
   assert.equal(shell.getAttribute("aria-label"), "Chargement de l'Agent");
   assert.equal(byClass(shell, "agent-sidebar-header")[0].textContent, "AGENT");
-  assert.equal(byClass(shell, "agent-lazy-line-tab").length, 1);
-  assert.equal(byClass(shell, "agent-lazy-add").length, 1);
-  const bubbles = byClass(shell, "agent-lazy-bubble");
-  assert.equal(bubbles.length, 3);
-  assert.equal(byClass(shell, "agent-lazy-bubble-agent").length, 2);
-  assert.equal(byClass(shell, "agent-lazy-bubble-user").length, 1);
+  assert.equal(byClass(shell, "agent-session-list").length, 1);
+  assert.equal(byClass(shell, "agent-lazy-new-session").length, 1);
+  assert.equal(byClass(shell, "agent-lazy-search").length, 1);
+  assert.equal(byClass(shell, "agent-lazy-row").length, 6);
   assert.ok(byClass(shell, "agent-lazy-line").length >= 8);
-  const composer = byClass(shell, "agent-lazy-composer")[0];
-  assert.equal(composer.getAttribute("aria-hidden"), "true");
-  assert.equal(byClass(composer, "agent-sidebar-input-wrapper").length, 1);
-  assert.equal(byClass(composer, "agent-lazy-send").length, 1);
+  assert.equal(byClass(shell, "agent-lazy-bubble").length, 0);
+  assert.equal(byClass(shell, "agent-lazy-composer").length, 0);
   assert.equal(byClass(shell, "agent-sidebar-input").length, 0, "the shell must not create a fake textarea");
   assert.doesNotMatch(shell.textContent, /Loading Agent|Chargement de l'Agent/);
 });
@@ -93,7 +89,7 @@ test("Lazy Agent sidebar shows a native state card when loading fails", () => {
   assert.match(card.textContent, /L'Agent n'a pas pu être chargé/);
   assert.match(card.textContent, /Fermez puis rouvrez le panneau pour réessayer/);
   assert.equal(byClass(view, "agent-state-button").length, 0, "no fake retry button");
-  assert.equal(byClass(view, "agent-lazy-bubble").length, 0);
+  assert.equal(byClass(view, "agent-session-list").length, 0);
 });
 
 test("Opening the lazy sidebar clears the previous failure and re-attempts the load", async () => {
@@ -115,6 +111,7 @@ test("Lazy shell placeholders use theme tokens without decorative motion", () =>
   const lazy = fs.readFileSync(path.join(root, "src/js/main/LazyAgentSidebar.js"), "utf8");
   assert.match(css, /\.agent-lazy-line\s*\{[\s\S]*?background:\s*var\(--bg-hover\)/);
   assert.doesNotMatch(css, /agent-lazy-shimmer|linear-gradient\(/);
-  assert.match(css, /\.agent-lazy-bubble-user\s*\{[\s\S]*?var\(--bg-tertiary\)/);
+  assert.match(css, /\.agent-lazy-row\s*\{[^}]*pointer-events:\s*none/);
   assert.doesNotMatch(lazy, /AgentStatePresenter/, "the core shell cannot depend on the lazy agent bundle");
+  assert.doesNotMatch(lazy, /agent-sidebar-tabs|agent-sidebar-tab/);
 });

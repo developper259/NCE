@@ -38,63 +38,35 @@ class LazyAgentSidebar extends Sidebar {
     header.appendChild(title);
     container.appendChild(header);
 
-    const tabs = document.createElement("div");
-    tabs.className = "agent-sidebar-tabs agent-lazy-tabs";
-    tabs.setAttribute("aria-hidden", "true");
-    const tab = document.createElement("div");
-    tab.className = "agent-sidebar-tab agent-sidebar-tab-active agent-lazy-tab";
-    const tabLine = document.createElement("span");
-    tabLine.className = "agent-lazy-line agent-lazy-line-tab";
-    tab.appendChild(tabLine);
-    const addButton = document.createElement("span");
-    addButton.className = "agent-lazy-add";
-    tabs.append(tab, addButton);
-    container.appendChild(tabs);
-
-    const messages = document.createElement("div");
-    messages.className = "agent-sidebar-messages-viewport agent-lazy-messages";
-    messages.setAttribute("aria-hidden", "true");
-    messages.append(
-      this.createLazyBubble("agent", ["agent-lazy-line-long", "agent-lazy-line-medium"]),
-      this.createLazyBubble("user", ["agent-lazy-line-medium", "agent-lazy-line-short"]),
-      this.createLazyBubble("agent", ["agent-lazy-line-short", "agent-lazy-line-long", "agent-lazy-line-medium"]),
-    );
-    container.appendChild(messages);
-
-    const composer = document.createElement("div");
-    composer.className = "agent-sidebar-input-area agent-lazy-composer";
-    composer.setAttribute("aria-hidden", "true");
-    const input = document.createElement("div");
-    input.className = "agent-sidebar-input-wrapper agent-lazy-input";
-    const lines = document.createElement("div");
-    lines.className = "agent-lazy-input-lines";
-    lines.append(
-      this.createLazyLine("agent-lazy-line-medium"),
-      this.createLazyLine("agent-lazy-line-short"),
-    );
-    const toolbar = document.createElement("div");
-    toolbar.className = "agent-sidebar-input-toolbar agent-lazy-toolbar";
-    for (let index = 0; index < 2; index += 1) {
-      const chip = document.createElement("span");
-      chip.className = "agent-lazy-chip";
-      toolbar.appendChild(chip);
+    const sessions = document.createElement("div");
+    sessions.className = "agent-session-list agent-lazy-sessions";
+    sessions.setAttribute("aria-hidden", "true");
+    const action = document.createElement("div");
+    action.className = "agent-lazy-new-session";
+    const actionLine = this.createLazyLine("agent-lazy-line-action");
+    action.appendChild(actionLine);
+    const search = document.createElement("div");
+    search.className = "agent-session-search-wrap agent-lazy-search";
+    search.appendChild(this.createLazyLine("agent-lazy-line-search"));
+    const list = document.createElement("div");
+    list.className = "agent-session-list-scroll agent-lazy-session-scroll";
+    for (const [headingText, count] of [["", 3], ["", 3]]) {
+      const heading = document.createElement("div");
+      heading.className = "agent-session-group-heading agent-lazy-group";
+      heading.textContent = headingText;
+      list.appendChild(heading);
+      for (let index = 0; index < count; index += 1) {
+        const row = document.createElement("div");
+        row.className = "agent-session-row agent-lazy-row";
+        const line = this.createLazyLine("agent-lazy-line-session");
+        row.appendChild(line);
+        list.appendChild(row);
+      }
     }
-    const send = document.createElement("span");
-    send.className = "agent-lazy-send";
-    toolbar.appendChild(send);
-    input.append(lines, toolbar);
-    composer.appendChild(input);
-    container.appendChild(composer);
+    sessions.append(action, search, list);
+    container.appendChild(sessions);
 
     return container;
-  }
-
-  createLazyBubble(role, lineClasses) {
-    const bubble = document.createElement("div");
-    bubble.className = `agent-lazy-bubble agent-lazy-bubble-${role}`;
-    for (const lineClass of lineClasses)
-      bubble.appendChild(this.createLazyLine(lineClass));
-    return bubble;
   }
 
   createLazyLine(className) {

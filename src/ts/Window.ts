@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   shell,
   type IpcMainInvokeEvent,
   type WebContents,
@@ -592,10 +593,34 @@ export class Window {
       this.app.agentConversations?.getStatus() || { available: false, reason: "STORE_ERROR" });
     this.ipc.handle("AgentConversations:load", async () =>
       this.app.agentConversations?.load() || { status: { available: false, reason: "STORE_ERROR" }, activeSessionId: null, sessionIds: [], sessions: [] });
+    this.ipc.handle("AgentConversations:list", async () =>
+      this.app.agentConversations?.listSummaries() || { status: { available: false, reason: "STORE_ERROR" }, activeSessionId: null, sessionIds: [], summaries: [] });
+    this.ipc.handle("AgentConversations:loadOne", async (_event, sessionId) =>
+      this.app.agentConversations?.loadSession(sessionId) || null);
     this.ipc.handle("AgentConversations:save", async (_event, snapshot) =>
       this.app.agentConversations?.save(snapshot) || false);
+    this.ipc.handle("AgentConversations:rename", async (_event, sessionId, title) =>
+      this.app.agentConversations?.rename(sessionId, title) || false);
     this.ipc.handle("AgentConversations:delete", async (_event, sessionId, activeId) =>
       this.app.agentConversations?.delete(sessionId, activeId) || false);
+    this.ipc.handle("AgentConversations:confirmDelete", async (_event, sessionId, title, running) => {
+      if (typeof sessionId !== "string" || sessionId.length > 128 || !this.window || this.window.isDestroyed()) return false;
+      const sessionTitle = typeof title === "string" && title.trim()
+        ? title.trim().slice(0, 120)
+        : "New session";
+      const { response } = await dialog.showMessageBox(this.window, {
+        type: "warning",
+        buttons: ["Cancel", "Delete conversation"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        message: `Delete “${sessionTitle}”?`,
+        detail: running === true
+          ? "This session is currently running. Deleting it will stop that request and permanently remove its conversation history."
+          : "This will permanently remove the conversation history from this device.",
+      });
+      return response === 1;
+    });
     this.ipc.handle("AgentConversations:setActive", async (_event, sessionId) =>
       this.app.agentConversations?.setActive(sessionId) || false);
     this.ipc.handle("AgentConversations:flush", async () =>

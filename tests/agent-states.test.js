@@ -107,6 +107,7 @@ function createSidebarHarness({ execute } = {}) {
       sidebarManager: { rightScroller: null },
     },
     sessions: [session],
+    sessionSummaries: [],
     activeSessionId: session.id,
     currentProviderId: "modalQwen",
     currentModel: "qwen",

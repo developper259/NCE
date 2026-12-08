@@ -5,7 +5,7 @@ import { safeStorage } from "electron";
 
 export const AGENT_CONVERSATION_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_LOAD_BYTES = 64 * 1024 * 1024;
-const MAX_INDEX_BYTES = 64 * 1024;
+const MAX_INDEX_BYTES = 512 * 1024;
 const MAX_SESSIONS = 256;
 const MAX_MESSAGES = 10_000;
 const MAX_ITEMS = 2_000;
@@ -37,8 +37,19 @@ export interface AgentConversationSnapshot {
   title: string;
   createdAt: number;
   updatedAt: number;
+  lastActivityAt?: number;
   messages: Record<string, any>[];
   usage: Record<string, number>;
+}
+
+export interface AgentConversationSummary {
+  id: string;
+  title: string;
+  createdAt: number;
+  lastActivityAt: number;
+  messageCount: number;
+  preview: string;
+  hasError: boolean;
 }
 
 type SafeStorageLike = Pick<typeof safeStorage,
@@ -163,8 +174,42 @@ export function sanitizeAgentConversation(value: unknown): AgentConversationSnap
     title: boundedText(value.title, 512) || "New chat",
     createdAt: safeTimestamp(value.createdAt) ?? Date.now(),
     updatedAt: safeTimestamp(value.updatedAt) ?? Date.now(),
+    lastActivityAt: safeTimestamp(value.lastActivityAt) ?? safeTimestamp(value.updatedAt) ?? Date.now(),
     messages,
     usage,
+  };
+}
+
+function summarizeConversation(snapshot: AgentConversationSnapshot): AgentConversationSummary {
+  const relevant = [...snapshot.messages].reverse().find((message) =>
+    message?.role === "user" || message?.role === "agent",
+  );
+  const latestUser = [...snapshot.messages].reverse().find((message) => message?.role === "user");
+  const preview = typeof latestUser?.content === "string"
+    ? latestUser.content.replace(/\s+/g, " ").trim().slice(0, 180)
+    : "";
+  return {
+    id: snapshot.id,
+    title: boundedText(snapshot.title, 512) || "New chat",
+    createdAt: snapshot.createdAt,
+    lastActivityAt: snapshot.lastActivityAt ?? snapshot.updatedAt,
+    messageCount: snapshot.messages.length,
+    preview,
+    hasError: relevant?.role === "agent" &&
+      (relevant.hasErrors === true || relevant.status === "error"),
+  };
+}
+
+function sanitizeSummary(value: unknown): AgentConversationSummary | null {
+  if (!isRecord(value) || !validSessionId(value.id)) return null;
+  return {
+    id: value.id,
+    title: boundedText(value.title, 512) || "New chat",
+    createdAt: safeTimestamp(value.createdAt) ?? Date.now(),
+    lastActivityAt: safeTimestamp(value.lastActivityAt) ?? safeTimestamp(value.createdAt) ?? Date.now(),
+    messageCount: safeNumber(value.messageCount) ?? 0,
+    preview: boundedText(value.preview, 180) || "",
+    hasError: value.hasError === true,
   };
 }
 
@@ -177,8 +222,8 @@ export class AgentConversationStore {
   private filesystem: typeof fs;
   private key: Buffer | null = null;
   private status: ConversationStoreStatus = { available: false, reason: "ENCRYPTION_UNAVAILABLE" };
-  private index: { version: 1; activeSessionId: string | null; sessionIds: string[] } = {
-    version: 1, activeSessionId: null, sessionIds: [],
+  private index: { version: 2; activeSessionId: string | null; sessionIds: string[]; summaries: AgentConversationSummary[] } = {
+    version: 2, activeSessionId: null, sessionIds: [], summaries: [],
   };
   private operationQueue: Promise<unknown> = Promise.resolve();
 
@@ -297,15 +342,36 @@ export class AgentConversationStore {
     try {
       const text = await this.readEnvelope(file, MAX_INDEX_BYTES, this.aad("index"));
       const parsed = JSON.parse(text);
-      if (parsed?.version !== 1 || !Array.isArray(parsed.sessionIds)) throw new Error("INVALID_INDEX");
+      if (![1, 2].includes(parsed?.version) || !Array.isArray(parsed.sessionIds)) throw new Error("INVALID_INDEX");
       const ids = (parsed.sessionIds as unknown[])
         .filter((id): id is string => validSessionId(id))
         .slice(0, MAX_SESSIONS);
-      this.index = { version: 1, sessionIds: [...new Set(ids)], activeSessionId: typeof parsed.activeSessionId === "string" && ids.includes(parsed.activeSessionId) ? parsed.activeSessionId : null };
+      const sessionIds = [...new Set(ids)];
+      const summaries: AgentConversationSummary[] = parsed.version === 2 && Array.isArray(parsed.summaries)
+        ? (parsed.summaries as unknown[])
+          .map((value) => sanitizeSummary(value))
+          .filter((entry): entry is AgentConversationSummary => Boolean(entry && sessionIds.includes(entry.id)))
+        : [];
+      const byId = new Map<string, AgentConversationSummary>();
+      for (const summary of summaries) byId.set(summary.id, summary);
+      const orderedSummaries = sessionIds
+        .map((id) => byId.get(id))
+        .filter((entry): entry is AgentConversationSummary => Boolean(entry));
+      this.index = {
+        version: 2,
+        sessionIds,
+        activeSessionId: typeof parsed.activeSessionId === "string" && sessionIds.includes(parsed.activeSessionId) ? parsed.activeSessionId : null,
+        summaries: orderedSummaries,
+      };
+      if (orderedSummaries.length !== sessionIds.length) {
+        await this.migrateSummaries(sessionIds);
+      }
     } catch (error: any) {
       if (error?.code !== "ENOENT") console.warn("[NCE Agent Conversations] Index could not be loaded", { code: error?.code || "INDEX_INVALID" });
       this.index = await this.recoverIndex();
-      if (this.index.sessionIds.length) await this.saveIndex().catch(() => undefined);
+      if (this.index.sessionIds.length) {
+        await this.migrateSummaries(this.index.sessionIds);
+      }
     }
   }
 
@@ -317,7 +383,32 @@ export class AgentConversationStore {
         if (validSessionId(id)) ids.push(id);
       }
     }
-    return { version: 1 as const, sessionIds: ids.slice(0, MAX_SESSIONS), activeSessionId: null };
+    return { version: 2 as const, sessionIds: ids.slice(0, MAX_SESSIONS), activeSessionId: null, summaries: [] };
+  }
+
+  private async migrateSummaries(sessionIds: string[]) {
+    const summaries: AgentConversationSummary[] = [];
+    for (const id of sessionIds) {
+      try {
+        const text = await this.readEnvelope(
+          path.join(this.sessionsRoot, `${id}.enc`),
+          AGENT_CONVERSATION_MAX_BYTES,
+          this.aad("session", id),
+        );
+        const snapshot = sanitizeAgentConversation(JSON.parse(text));
+        if (snapshot?.id === id) summaries.push(summarizeConversation(snapshot));
+      } catch (error: any) {
+        console.warn("[NCE Agent Conversations] Session summary migration skipped", {
+          sessionId: id,
+          code: error?.code || "AUTH_OR_PARSE_FAILURE",
+        });
+      }
+    }
+    this.index.summaries = summaries;
+    this.index.sessionIds = summaries.map((summary) => summary.id);
+    if (!this.index.sessionIds.includes(this.index.activeSessionId || ""))
+      this.index.activeSessionId = this.index.sessionIds[0] || null;
+    await this.saveIndex().catch(() => undefined);
   }
 
   async load(): Promise<{ status: ConversationStoreStatus; activeSessionId: string | null; sessionIds: string[]; sessions: AgentConversationSnapshot[] }> {
@@ -348,10 +439,69 @@ export class AgentConversationStore {
     const activeSessionId = validIds.includes(this.index.activeSessionId || "") ? this.index.activeSessionId : validIds[0] || null;
     if (!budgetReached && (validIds.length !== this.index.sessionIds.length || validIds.some((id, index) => id !== this.index.sessionIds[index]))) {
       this.index.sessionIds = validIds;
+      this.index.summaries = this.index.summaries.filter((summary) => validIds.includes(summary.id));
       this.index.activeSessionId = activeSessionId;
       await this.saveIndex().catch(() => undefined);
     }
     return { status: this.getStatus(), activeSessionId, sessionIds: validIds, sessions };
+  }
+
+  async listSummaries(): Promise<{ status: ConversationStoreStatus; activeSessionId: string | null; sessionIds: string[]; summaries: AgentConversationSummary[] }> {
+    await this.operationQueue.catch(() => undefined);
+    if (!this.status.available) return { status: this.getStatus(), activeSessionId: null, sessionIds: [], summaries: [] };
+    return {
+      status: this.getStatus(),
+      activeSessionId: this.index.activeSessionId,
+      sessionIds: [...this.index.sessionIds],
+      summaries: this.index.summaries.map((summary) => ({ ...summary })),
+    };
+  }
+
+  async loadSession(sessionId: unknown): Promise<AgentConversationSnapshot | null> {
+    await this.operationQueue.catch(() => undefined);
+    if (!this.status.available || !validSessionId(sessionId) || !this.index.sessionIds.includes(sessionId)) return null;
+    try {
+      const text = await this.readEnvelope(
+        path.join(this.sessionsRoot, `${sessionId}.enc`),
+        AGENT_CONVERSATION_MAX_BYTES,
+        this.aad("session", sessionId),
+      );
+      const snapshot = sanitizeAgentConversation(JSON.parse(text));
+      return snapshot?.id === sessionId ? snapshot : null;
+    } catch (error: any) {
+      console.warn("[NCE Agent Conversations] Session rejected", {
+        sessionId,
+        code: error?.code || "AUTH_OR_PARSE_FAILURE",
+      });
+      return null;
+    }
+  }
+
+  rename(sessionId: unknown, titleInput: unknown): Promise<boolean> {
+    return this.enqueue(async () => {
+      if (!this.status.available || !validSessionId(sessionId) || !this.index.sessionIds.includes(sessionId) || typeof titleInput !== "string") return false;
+      const title = titleInput.trim().slice(0, 512);
+      if (!title) return false;
+      const file = path.join(this.sessionsRoot, `${sessionId}.enc`);
+      try {
+        const text = await this.readEnvelope(file, AGENT_CONVERSATION_MAX_BYTES, this.aad("session", sessionId));
+        const snapshot = sanitizeAgentConversation(JSON.parse(text));
+        if (!snapshot || snapshot.id !== sessionId) return false;
+        snapshot.title = title;
+        snapshot.updatedAt = Math.max(Date.now(), snapshot.updatedAt + 1);
+        const encrypted = this.encrypt(JSON.stringify(snapshot), this.aad("session", sessionId));
+        if (Buffer.byteLength(encrypted) > AGENT_CONVERSATION_MAX_BYTES) return false;
+        await this.atomicWrite(file, encrypted);
+        const summary = summarizeConversation(snapshot);
+        const index = this.index.summaries.findIndex((entry) => entry.id === sessionId);
+        if (index >= 0) this.index.summaries[index] = summary;
+        else this.index.summaries.push(summary);
+        await this.saveIndex();
+        return true;
+      } catch {
+        return false;
+      }
+    });
   }
 
   save(snapshotInput: unknown): Promise<boolean> {
@@ -368,6 +518,11 @@ export class AgentConversationStore {
       } catch (error) {
         if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return false;
       }
+      const hasActivityTimestamp = isRecord(snapshotInput) &&
+        safeTimestamp(snapshotInput.lastActivityAt) !== undefined;
+      if (existing && !hasActivityTimestamp) {
+        snapshot.lastActivityAt = existing.lastActivityAt ?? existing.updatedAt;
+      }
       if (existing) {
         if (snapshot.updatedAt < existing.updatedAt) return false;
         if (snapshot.updatedAt === existing.updatedAt &&
@@ -382,6 +537,14 @@ export class AgentConversationStore {
         indexChanged = true;
       }
       this.index.sessionIds = this.index.sessionIds.slice(0, MAX_SESSIONS);
+      const summary = summarizeConversation(snapshot);
+      const summaryIndex = this.index.summaries.findIndex((entry) => entry.id === snapshot.id);
+      const previousSummary = summaryIndex >= 0 ? this.index.summaries[summaryIndex] : null;
+      if (!previousSummary || JSON.stringify(previousSummary) !== JSON.stringify(summary)) {
+        if (summaryIndex >= 0) this.index.summaries[summaryIndex] = summary;
+        else this.index.summaries.push(summary);
+        indexChanged = true;
+      }
       if (!this.index.activeSessionId) {
         this.index.activeSessionId = snapshot.id;
         indexChanged = true;
@@ -411,6 +574,7 @@ export class AgentConversationStore {
       if (!this.status.available || !validSessionId(sessionId)) return false;
       await this.filesystem.rm(path.join(this.sessionsRoot, `${sessionId}.enc`), { force: true });
       this.index.sessionIds = this.index.sessionIds.filter((id) => id !== sessionId);
+      this.index.summaries = this.index.summaries.filter((summary) => summary.id !== sessionId);
       this.index.activeSessionId = validSessionId(nextActiveId) && this.index.sessionIds.includes(nextActiveId)
         ? nextActiveId : this.index.sessionIds[0] || null;
       await this.saveIndex();

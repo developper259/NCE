@@ -105,6 +105,24 @@ test('real Electron: notification visual states', { timeout: 120000 }, async () 
   }
 });
 
+test('real Electron: Agent session list, conversation navigation and draft restoration', { timeout: 120000 }, async () => {
+  if (process.env.NCE_ELECTRON_SMOKE_EXTERNAL_ONLY === '1') return;
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nce-electron-agent-navigation-'));
+  await fs.writeFile(path.join(directory, '.nce-smoke'), '');
+  try {
+    await launchElectron(directory, 'agent-navigation',
+      process.env.NCE_AGENT_NAVIGATION_SCREENSHOT_PATH
+        ? {
+            NCE_AGENT_NAVIGATION_SCREENSHOT_PATH: process.env.NCE_AGENT_NAVIGATION_SCREENSHOT_PATH,
+            NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH: process.env.NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH || '',
+          }
+        : {},
+    );
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('real Electron: Source Control visual states', { timeout: 120000 }, async () => {
   if (process.env.NCE_ELECTRON_SMOKE_EXTERNAL_ONLY === '1') return;
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nce-electron-source-control-'));

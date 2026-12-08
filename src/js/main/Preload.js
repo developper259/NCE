@@ -281,10 +281,17 @@ contextBridge.exposeInMainWorld("api", {
   getAgentConversationStorageStatus: () =>
     ipcRenderer.invoke("AgentConversations:status"),
   loadAgentConversations: () => ipcRenderer.invoke("AgentConversations:load"),
+  listAgentConversations: () => ipcRenderer.invoke("AgentConversations:list"),
+  loadAgentConversation: (sessionId) =>
+    ipcRenderer.invoke("AgentConversations:loadOne", sessionId),
   saveAgentConversation: (snapshot) =>
     ipcRenderer.invoke("AgentConversations:save", snapshot),
+  renameAgentConversation: (sessionId, title) =>
+    ipcRenderer.invoke("AgentConversations:rename", sessionId, title),
   deleteAgentConversation: (sessionId, nextActiveId) =>
     ipcRenderer.invoke("AgentConversations:delete", sessionId, nextActiveId),
+  confirmDeleteAgentConversation: (sessionId, title, running) =>
+    ipcRenderer.invoke("AgentConversations:confirmDelete", sessionId, title, running),
   setActiveAgentConversation: (sessionId) =>
     ipcRenderer.invoke("AgentConversations:setActive", sessionId),
   flushAgentConversations: () => ipcRenderer.invoke("AgentConversations:flush"),

@@ -206,11 +206,14 @@ function fixture(count = 500, id = "conversation-a") {
   const sidebar = Object.create(AgentSidebar.prototype);
   sidebar.sessions = [session];
   sidebar.activeSessionId = id;
+  sidebar.navigationView = "conversation";
+  sidebar.isOpen = true;
   sidebar.messageWindowStates = new Map();
   sidebar.conversationMessageIndexes = new WeakMap();
   sidebar.metricCounters = new Map();
   sidebar.editor = {
     contextMenuManager: { openContextMenu() {} },
+    sidebarManager: { rightActiveMenu: sidebar },
     performanceMetrics: {
       increment(name, amount = 1) {
         sidebar.metricCounters.set(
@@ -334,12 +337,12 @@ test("message windows survive session switches and restored conversations show t
   };
   sidebar.sessions.push(second);
   sidebar.activeSessionId = second.id;
-  sidebar.updateView({ renderTabs: false, renderChanges: false });
+  sidebar.updateView({ renderSessionList: false, renderChanges: false });
   assert.equal(messageRows(container).length, 10);
   assert.equal(container.scrollTop, container.scrollHeight);
 
   sidebar.activeSessionId = first.id;
-  sidebar.updateView({ renderTabs: false, renderChanges: false });
+  sidebar.updateView({ renderSessionList: false, renderChanges: false });
   assert.equal(messageRows(container).length, 120);
   assert.equal(messageRows(container)[0].dataset.agentMessageIndex, "380");
   assert.equal(container.scrollTop, firstScrollTop);
@@ -404,6 +407,33 @@ test("streaming updates stay visible at the latest window and remain available w
     row._agentConversationMessage === session.messages.at(-1),
   ));
   assert.equal(session.messages.length, 502);
+});
+
+test("streaming updates session data without rendering a hidden conversation", () => {
+  const { sidebar, session, container } = fixture(1, "hidden-stream");
+  session.isGenerating = true;
+  session.runId = 1;
+  sidebar.navigationView = "list";
+  const updatesBefore = markdownUpdates.length;
+
+  sidebar.handleAgentToken("while the list is open", {
+    sessionId: session.id,
+    runId: 1,
+    contentMode: "delta",
+  });
+
+  assert.equal(session.streamingMessage.content, "while the list is open");
+  assert.equal(markdownUpdates.length, updatesBefore);
+  assert.equal(sidebar.metricCounters.get("agent.messageWindow.streamingLookups") || 0, 0);
+
+  sidebar.navigationView = "conversation";
+  sidebar.handleAgentToken(" and visible again", {
+    sessionId: session.id,
+    runId: 1,
+    contentMode: "delta",
+  });
+  assert.equal(session.streamingMessage.content, "while the list is open and visible again");
+  assert.equal(messageRows(container).at(-1)._agentConversationMessage, session.streamingMessage);
 });
 
 test("50k-message streaming lookups inspect only newly appended messages", () => {

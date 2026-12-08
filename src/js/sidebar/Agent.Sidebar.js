@@ -17,7 +17,16 @@ class AgentSidebar extends Sidebar {
     super("agent", "Agent", "fi fi-rr-sparkles", "right", editor);
 
     this.container = null;
-    this.tabsElement = null;
+    this.sessionListView = null;
+    this.conversationViewElement = null;
+    this.conversationTitleElement = null;
+    this.conversationMenuButton = null;
+    this.navigationView = "list";
+    this.navigationRequestId = 0;
+    this.sessionListLoading = false;
+    this.sessionListError = null;
+    this.sessionSummaries = [];
+    this.maxCachedConversationHistories = 8;
     this.messagesViewport = null;
     this.messagesElement = null;
     this.messagesScroller = null;
@@ -195,7 +204,11 @@ class AgentSidebar extends Sidebar {
 
     this.agent = this.editor.ensureAgent();
     this.editor.contextMenuManager?.setMenu("agent-message", buildAgentMessageContextMenu(this));
-    this.editor.contextMenuManager?.setMenu("agent-conversation-tab", buildAgentConversationContextMenu(this));
+    this.editor.contextMenuManager?.setMenu("agent-session", buildAgentConversationContextMenu(this));
+    this.editor.contextMenuManager?.setMenu("agent-conversation", buildAgentConversationContextMenu(this, {
+      includeOpen: false,
+      conversation: true,
+    }));
     this.manualContextManager = new ManualContextManager(this);
     this.manualContextManager.handleWorkspaceChanged(
       this.editor.fileExplorer?.rootPath || null,
@@ -297,7 +310,6 @@ class AgentSidebar extends Sidebar {
     });
 
     this.applyAgentConfiguration();
-    this.createSession();
     this.conversationPersistencePromise = this.initializeConversationPersistence();
     this.apiKeyLoadPromise = this.loadStoredApiKeys().catch((error) => {
       console.error("Failed to restore Agent API keys:", error);
@@ -342,50 +354,90 @@ class AgentSidebar extends Sidebar {
   }
 
   async initializeConversationPersistence() {
+    this.sessionListLoading = true;
+    this.renderSessionList();
     await this.loadConversationStore();
     this.conversationPersistenceReady = true;
-    const session = this.getActiveSession();
-    if (session) {
-      this.scheduleConversationSave(session, true);
-      Promise.resolve(this.editor.api?.setActiveAgentConversation?.(session.id)).catch(() => {});
-    }
   }
 
   async loadConversationStore() {
     const previousActiveId = this.activeSessionId;
     try {
-      const loaded = await this.editor.api?.loadAgentConversations?.();
+      const loaded = typeof this.editor.api?.listAgentConversations === "function"
+        ? await this.editor.api.listAgentConversations()
+        : await this.editor.api?.loadAgentConversations?.();
       const status = loaded?.status || {};
       if (status.available !== true) {
         this.conversationPersistenceAvailable = false;
         this.conversationLoadError = { reason: status.reason || "STORE_ERROR" };
+        this.sessionListError = this.conversationLoadError;
         return false;
       }
       this.conversationPersistenceAvailable = true;
       this.conversationLoadError = null;
+      this.sessionListError = null;
+      if (Array.isArray(loaded.summaries)) {
+        this.sessionSummaries = loaded.summaries
+          .filter((entry) => entry && typeof entry.id === "string")
+          .map((entry) => ({
+            id: entry.id,
+            title: typeof entry.title === "string" && entry.title ? entry.title : "New session",
+            createdAt: Number(entry.createdAt) || Date.now(),
+            lastActivityAt: Number(entry.lastActivityAt) || Number(entry.createdAt) || Date.now(),
+            messageCount: Number(entry.messageCount) || 0,
+            preview: typeof entry.preview === "string" ? entry.preview : "",
+            hasError: entry.hasError === true,
+            persisted: true,
+          }));
+      }
       if (Array.isArray(loaded.sessions) && loaded.sessions.length) {
         const restored = loaded.sessions
           .map((snapshot) => this.rehydratePersistedSession(snapshot))
           .filter(Boolean);
         if (restored.length) {
-          const requestedId = typeof loaded.activeSessionId === "string"
-            ? loaded.activeSessionId : null;
-          this.sessions = restored;
-          this.activeSessionId = restored.some((session) => session.id === previousActiveId)
-            ? previousActiveId
-            : restored.some((session) => session.id === requestedId)
-              ? requestedId
-              : restored[0].id;
-          this.refresh();
-          this.scrollToBottomAfterRestore = true;
-          this.scheduleRestoredBottomScroll();
-          this.updateSessionInfoPopover();
+          const current = new Map(this.sessions.map((session) => [session.id, session]));
+          for (const session of restored) {
+            session.persisted = true;
+            current.set(session.id, current.get(session.id) || session);
+            this.upsertSessionSummary(session);
+          }
+          this.sessions = [...current.values()];
         }
       }
+      const availableIds = new Set(this.sessionSummaries.map((entry) => entry.id));
+      if (Array.isArray(loaded.sessionIds)) {
+        for (const id of loaded.sessionIds) {
+          if (typeof id !== "string" || availableIds.has(id)) continue;
+          this.sessionSummaries.push({
+            id,
+            title: "New session",
+            createdAt: Date.now(),
+            lastActivityAt: Date.now(),
+            messageCount: 0,
+            preview: "",
+            hasError: false,
+            persisted: true,
+          });
+          availableIds.add(id);
+        }
+      }
+      const requestedId = typeof loaded.activeSessionId === "string"
+        ? loaded.activeSessionId : null;
+      this.activeSessionId = previousActiveId &&
+        (availableIds.has(previousActiveId) || this.getSession(previousActiveId))
+        ? previousActiveId
+        : requestedId && availableIds.has(requestedId)
+          ? requestedId
+          : null;
+      this.sessionListLoading = false;
+      this.refresh();
       return true;
     } catch (_error) {
       this.conversationPersistenceAvailable = false;
       this.conversationLoadError = { reason: "STORE_ERROR" };
+      this.sessionListError = this.conversationLoadError;
+      this.sessionListLoading = false;
+      this.renderSessionList();
       console.warn("[NCE Agent Conversations] Restore failed", { code: "STORE_ERROR" });
       return false;
     }
@@ -396,9 +448,13 @@ class AgentSidebar extends Sidebar {
     this.conversationLoadRetrying = true;
     this.refresh();
     try {
+      this.sessionListLoading = true;
+      this.sessionListError = null;
+      this.renderSessionList();
       return await this.loadConversationStore();
     } finally {
       this.conversationLoadRetrying = false;
+      this.sessionListLoading = false;
       this.refresh();
     }
   }
@@ -413,6 +469,7 @@ class AgentSidebar extends Sidebar {
     if (!this.isOpen) return false;
     if (this.editor?.sidebarManager?.rightActiveMenu !== this) return false;
     if (this.editor?.windowActive === false) return false;
+    if (this.navigationView !== "conversation") return false;
     return !session || session.id === this.activeSessionId;
   }
 
@@ -473,6 +530,9 @@ class AgentSidebar extends Sidebar {
       title: typeof snapshot.title === "string" ? snapshot.title : "New chat",
       createdAt: Number.isFinite(snapshot.createdAt) ? snapshot.createdAt : Date.now(),
       updatedAt: Number.isFinite(snapshot.updatedAt) ? snapshot.updatedAt : Date.now(),
+      lastActivityAt: Number.isFinite(snapshot.lastActivityAt)
+        ? snapshot.lastActivityAt
+        : Number.isFinite(snapshot.updatedAt) ? snapshot.updatedAt : Date.now(),
       messages,
       draft: "",
       manualContext: [],
@@ -492,11 +552,15 @@ class AgentSidebar extends Sidebar {
         estimatedPromptTokens: 0, completedRuns: 0, cancelledRuns: 0,
         failedRuns: 0, ...(snapshot.usage || {}), requestKeys: new Set(),
       },
+      persisted: true,
+      deleted: false,
+      historyLoaded: true,
+      lastViewedAt: Date.now(),
     };
   }
 
   serializeSessionForPersistence(session) {
-    if (!session) return null;
+    if (!session || session.historyLoaded === false) return null;
     session.updatedAt = Math.max(Date.now(), (Number(session.updatedAt) || 0) + 1);
     return {
       version: 1,
@@ -504,6 +568,7 @@ class AgentSidebar extends Sidebar {
       title: session.title,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
+      lastActivityAt: Number(session.lastActivityAt) || Number(session.updatedAt) || Date.now(),
       messages: (session.messages || []).map((message) => {
         if (!message || typeof message !== "object") return null;
         const snapshot = {};
@@ -569,7 +634,7 @@ class AgentSidebar extends Sidebar {
   }
 
   scheduleConversationSave(session, immediate = false) {
-    if (!session || !this.conversationPersistenceReady) return;
+    if (!session || session.historyLoaded === false || session.deleted || session.deleting || !this.conversationPersistenceReady) return;
     const api = this.editor.api;
     if (!api?.saveAgentConversation) return;
     session.updatedAt = Date.now();
@@ -587,7 +652,18 @@ class AgentSidebar extends Sidebar {
         this.notifyConversationSaveFailure();
       };
       next.then((saved) => {
-        if (saved === false) reportFailure();
+        if (saved === false) {
+          reportFailure();
+          return;
+        }
+        if (session.deleted || session.deleting) return;
+        const wasPersisted = session.persisted === true;
+        session.persisted = true;
+        const summaryChanged = this.upsertSessionSummary(session);
+        if (summaryChanged) this.renderSessionList();
+        void this.compactInactiveSessions();
+        if (!wasPersisted && session.id === this.activeSessionId)
+          Promise.resolve(this.editor.api?.setActiveAgentConversation?.(session.id)).catch(() => {});
       }).catch(reportFailure);
     };
     if (immediate) persist();
@@ -604,7 +680,7 @@ class AgentSidebar extends Sidebar {
     this.conversationSaveTimers.clear();
     for (const id of ids) {
       const session = this.getSession(id);
-      if (session) {
+      if (session && !session.deleted && !session.deleting) {
         const snapshot = this.serializeSessionForPersistence(session);
         const previous = this.conversationSaveQueues.get(id) || Promise.resolve();
         const next = previous.catch(() => undefined).then(() => this.editor.api?.saveAgentConversation?.(snapshot));
@@ -613,6 +689,13 @@ class AgentSidebar extends Sidebar {
     }
     const results = await Promise.allSettled([...this.conversationSaveQueues.values()]);
     if (results.some((result) => result.status !== "fulfilled" || result.value === false)) return false;
+    for (const [id, result] of [...this.conversationSaveQueues]) {
+      const session = this.getSession(id);
+      if (session && result && !session.deleted) {
+        session.persisted = true;
+        this.upsertSessionSummary(session);
+      }
+    }
     try { return (await this.editor.api?.flushAgentConversations?.()) !== false; }
     catch { return false; }
   }
@@ -644,6 +727,8 @@ class AgentSidebar extends Sidebar {
     group.items.push(item);
     group.status = "running";
     session.streamingMessage = null;
+    session.lastActivityAt = Date.now();
+    if (this.navigationView === "list") this.renderSessionList();
     this.scheduleConversationSave(session);
     if (session.id === this.activeSessionId && this.messagesElement) {
       const refs = this.activityElements.get(group);
@@ -951,11 +1036,13 @@ class AgentSidebar extends Sidebar {
 
     container.appendChild(this.renderHeader());
 
-    const tabs = document.createElement("div");
-    tabs.className = "agent-sidebar-tabs";
-    this.tabsElement = tabs;
-    this.renderTabs(tabs);
-    container.appendChild(tabs);
+    this.sessionListView = new AgentSessionListView(this);
+    container.appendChild(this.sessionListView.create());
+
+    const conversation = document.createElement("div");
+    conversation.className = "agent-sidebar-conversation";
+    this.conversationViewElement = conversation;
+    conversation.appendChild(this.renderConversationHeader());
 
     const messagesViewport = document.createElement("div");
     messagesViewport.className = "agent-sidebar-messages-viewport";
@@ -970,36 +1057,190 @@ class AgentSidebar extends Sidebar {
     messages.scrollTop = this.pendingScrollTop;
     messagesViewport.appendChild(messages);
     this.renderReasoningControl(messagesViewport);
-    container.appendChild(messagesViewport);
+    conversation.appendChild(messagesViewport);
 
     const changes = document.createElement("div");
     changes.className = "agent-sidebar-changes";
     this.changesElement = changes;
     this.renderChangesPanel(changes);
-    container.appendChild(changes);
+    conversation.appendChild(changes);
 
-    container.appendChild(this.renderInputArea());
+    conversation.appendChild(this.renderInputArea());
+    container.appendChild(conversation);
+    this.updateNavigationView();
+    this.renderSessionList();
 
     return container;
   }
 
   afterRender() {
+    this.syncConversationScroller();
+    this.scheduleRestoredBottomScroll();
+  }
+
+  syncConversationScroller() {
+    const shouldScroll = this.navigationView === "conversation" &&
+      this.messagesViewport?.isConnected && !this.conversationViewElement?.hidden;
     const scrollerWasDestroyed = this.messagesScroller?.vScroller?._destroyed;
+    if (!shouldScroll) {
+      this.messagesScroller?.destroy();
+      if (this.messagesScroller &&
+          this.editor?.sidebarManager?.rightScroller === this.messagesScroller)
+        this.editor.sidebarManager.rightScroller = null;
+      this.messagesScroller = null;
+      return;
+    }
     if (scrollerWasDestroyed) {
       this.messagesScroller.destroy();
       this.messagesScroller = null;
     }
-    if (!this.messagesScroller && this.messagesViewport?.isConnected) {
+    if (!this.messagesScroller) {
       this.messagesScroller = new SidebarScroller(
         this.editor,
         this.messagesViewport,
         this.messagesElement,
       );
       this.messagesScroller.init();
-      this.messagesScroller.refresh();
       this.editor.sidebarManager.rightScroller = this.messagesScroller;
     }
-    this.scheduleRestoredBottomScroll();
+    this.messagesScroller.refresh();
+  }
+
+  updateNavigationView() {
+    if (!this.sessionListView?.root || !this.conversationViewElement) return;
+    const isConversation = this.navigationView === "conversation";
+    this.container?.classList.toggle("is-conversation-view", isConversation);
+    this.sessionListView.root.hidden = isConversation;
+    this.conversationViewElement.hidden = !isConversation;
+    const session = this.getActiveSession();
+    if (this.conversationTitleElement) {
+      const title = session?.title || "New session";
+      this.conversationTitleElement.textContent = title;
+      this.conversationTitleElement.title = title;
+    }
+    if (this.conversationMenuButton) {
+      this.conversationMenuButton.disabled = !session;
+      this.conversationMenuButton.setAttribute("aria-label", session
+        ? `Actions for ${session.title || "New session"}`
+        : "Session actions");
+    }
+    this.syncConversationScroller();
+  }
+
+  renderConversationHeader() {
+    const header = document.createElement("div");
+    header.className = "agent-conversation-header";
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "agent-conversation-back";
+    back.title = "Back to sessions";
+    back.setAttribute("aria-label", "Back to sessions");
+    back.innerHTML = '<i class="fi fi-rr-arrow-left" aria-hidden="true"></i>';
+    back.addEventListener("click", () => this.backToSessions());
+
+    const title = document.createElement("span");
+    title.className = "agent-conversation-title";
+    this.conversationTitleElement = title;
+
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "agent-conversation-more";
+    more.title = "Session actions";
+    more.setAttribute("aria-haspopup", "menu");
+    this.conversationMenuButton = more;
+    more.innerHTML = '<i class="fi fi-rr-menu-dots" aria-hidden="true"></i>';
+    more.addEventListener("click", (event) => {
+      const session = this.getActiveSession();
+      if (!session) return;
+      const rect = more.getBoundingClientRect();
+      this.editor.contextMenuManager?.openContextMenu("agent-conversation", this.summaryForSession(session), {
+        x: Math.round(rect.left),
+        y: Math.round(rect.bottom),
+      });
+      event.stopPropagation();
+    });
+    header.append(back, title, more);
+    return header;
+  }
+
+  renderSessionList() {
+    this.sessionListView?.render(this.sessionSummaries, {
+      loading: this.sessionListLoading,
+      error: this.sessionListError,
+      retrying: this.conversationLoadRetrying,
+    });
+  }
+
+  summaryForSession(session) {
+    return this.sessionSummaries.find((entry) => entry.id === session?.id) || {
+      id: session?.id,
+      title: session?.title || "New session",
+      createdAt: session?.createdAt || Date.now(),
+      lastActivityAt: session?.lastActivityAt || session?.createdAt || Date.now(),
+      messageCount: session?.messages?.length || 0,
+      preview: "",
+      hasError: false,
+    };
+  }
+
+  summaryForSessionObject(session) {
+    const relevant = [...(session.messages || [])].reverse().find((message) =>
+      message?.role === "user" || message?.role === "agent",
+    );
+    const latestUser = [...(session.messages || [])].reverse().find((message) => message?.role === "user");
+    return {
+      id: session.id,
+      title: session.title || "New session",
+      createdAt: Number(session.createdAt) || Date.now(),
+      lastActivityAt: Number(session.lastActivityAt) || Number(session.createdAt) || Date.now(),
+      messageCount: session.messages?.length || 0,
+      preview: typeof latestUser?.content === "string"
+        ? latestUser.content.replace(/\s+/g, " ").trim().slice(0, 180)
+        : "",
+      hasError: relevant?.role === "agent" &&
+        (relevant.hasErrors === true || relevant.status === "error"),
+      persisted: session.persisted === true,
+    };
+  }
+
+  upsertSessionSummary(sessionOrSummary) {
+    if (!sessionOrSummary?.id) return false;
+    const summary = Array.isArray(sessionOrSummary.messages)
+      ? this.summaryForSessionObject(sessionOrSummary)
+      : { ...sessionOrSummary };
+    const index = this.sessionSummaries.findIndex((entry) => entry.id === summary.id);
+    if (index >= 0) {
+      if (JSON.stringify(this.sessionSummaries[index]) === JSON.stringify(summary)) return false;
+      this.sessionSummaries[index] = summary;
+    } else this.sessionSummaries.push(summary);
+    return true;
+  }
+
+  getSessionListState(summary) {
+    const session = this.getSession(summary?.id);
+    if (this.isSessionExecutionActive(session)) {
+      return { state: "running", label: "Working" };
+    }
+    const messages = session?.messages || [];
+    const hasPendingApproval = messages.some((message) =>
+      (message?.role === "activity" || message?.type === "activity") &&
+      (message.items || []).some((item) => item?.type === "approval" && item.status === "pending"),
+    );
+    if (hasPendingApproval) return { state: "approval", label: "Needs approval" };
+    const relevant = [...messages].reverse().find((message) =>
+      message?.role === "user" || message?.role === "agent",
+    );
+    if (relevant?.role === "agent" &&
+        (relevant.hasErrors === true || relevant.status === "error"))
+      return { state: "error", label: "Last run failed" };
+    if (summary?.hasError) return { state: "error", label: "Last run failed" };
+    return { state: "idle", label: "" };
+  }
+
+  isSessionExecutionActive(session) {
+    return Boolean(session && this.agent?.isRunning &&
+      this.agent.currentSessionId === session.id &&
+      (!Number.isInteger(session.runId) || this.agent.runId === session.runId));
   }
 
   renderHeader() {
@@ -1018,80 +1259,6 @@ class AgentSidebar extends Sidebar {
     header.appendChild(titleWrap);
 
     return header;
-  }
-
-  renderTabs(container) {
-    container.innerHTML = "";
-
-    for (const session of this.sessions) {
-      container.appendChild(this.createTabElement(session));
-    }
-
-    const addButton = document.createElement("button");
-    addButton.type = "button";
-    addButton.className = "agent-sidebar-tab-add";
-    addButton.title = "New conversation";
-
-    const addIcon = document.createElement("i");
-    addIcon.className = "fi fi-rr-plus";
-    addButton.appendChild(addIcon);
-
-    addButton.addEventListener("click", () => {
-      this.startNewConversation();
-    });
-
-    container.appendChild(addButton);
-  }
-
-  createTabElement(session) {
-    const tab = document.createElement("div");
-    tab.className = "agent-sidebar-tab";
-    tab.classList.toggle(
-      "agent-sidebar-tab-active",
-      session.id === this.activeSessionId,
-    );
-    tab.dataset.sessionId = session.id;
-
-    if (session.isGenerating) {
-      const dot = document.createElement("span");
-      dot.className = "agent-sidebar-tab-generating-dot";
-      tab.appendChild(dot);
-    }
-
-    const title = document.createElement("span");
-    title.className = "agent-sidebar-tab-title";
-    title.textContent = session.title;
-    tab.appendChild(title);
-
-    const closeButton = document.createElement("button");
-    closeButton.type = "button";
-    closeButton.className = "agent-sidebar-tab-close";
-    closeButton.title = "Close conversation";
-
-    const closeIcon = document.createElement("i");
-    closeIcon.className = "fi fi-rr-cross-small";
-    closeButton.appendChild(closeIcon);
-
-    closeButton.addEventListener("click", (event) => {
-      event.stopPropagation();
-      this.closeSession(session.id);
-    });
-
-    tab.appendChild(closeButton);
-
-    tab.addEventListener("click", () => {
-      this.switchToSession(session.id);
-    });
-    tab.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.editor.contextMenuManager?.openContextMenu(
-        "agent-conversation-tab",
-        session,
-      );
-    });
-
-    return tab;
   }
 
   getActivityGroup(session, runId, create = false) {
@@ -1667,7 +1834,7 @@ class AgentSidebar extends Sidebar {
 
   syncAgentWorkTicker() {
     const session = this.getActiveSession();
-    if (!this.isOpen || this.editor?.windowActive === false || !session?.isGenerating || !session.workState || session.workState.finishedAt || session.workState.runId !== session.runId) {
+    if (this.navigationView !== "conversation" || !this.isOpen || this.editor?.windowActive === false || !session?.isGenerating || !session.workState || session.workState.finishedAt || session.workState.runId !== session.runId) {
       this.stopAgentWorkTicker();
       return;
     }
@@ -2012,7 +2179,7 @@ class AgentSidebar extends Sidebar {
       }
       this.autoResizeInput();
       this.updateView({
-        renderTabs: false,
+        renderSessionList: false,
         renderMessages: false,
         renderChanges: false,
       });
@@ -3954,7 +4121,11 @@ class AgentSidebar extends Sidebar {
     if (!session || !session.isGenerating || session.runId !== context.runId) {
       return;
     }
-    const shouldFollow = this.captureConversationFollow(session);
+    const conversationVisible = this.isAgentSidebarVisible(session) &&
+      Boolean(this.messagesElement);
+    const shouldFollow = conversationVisible
+      ? this.captureConversationFollow(session)
+      : false;
 
     const message = this.getRunSegment(
       session,
@@ -3971,8 +4142,12 @@ class AgentSidebar extends Sidebar {
     message.timestamp ||= this.formatTime();
     message.streaming = true;
     session.streamingMessage = message;
-    if ((message.content || "").trim()) this.removeThinkingState();
+    if (conversationVisible && (message.content || "").trim()) {
+      this.removeThinkingState();
+    }
     this.scheduleConversationSave(session);
+    if (!conversationVisible) return;
+
     const refs = this.messageElements.get(message);
     if (!refs?.row?.isConnected) {
       if (session.id === this.activeSessionId && this.messagesElement) {
@@ -4552,13 +4727,12 @@ class AgentSidebar extends Sidebar {
   }
 
   updateView(options = {}) {
-    const renderTabs = options.renderTabs !== false;
+    const renderSessions = options.renderSessionList !== false;
     const renderMessages = options.renderMessages !== false;
     const renderChanges = options.renderChanges !== false;
 
-    if (renderTabs && this.tabsElement) {
-      this.renderTabs(this.tabsElement);
-    }
+    this.updateNavigationView();
+    if (renderSessions) this.renderSessionList();
 
     if (renderMessages && this.messagesElement) {
       const previousSessionId = this.renderedMessageSessionId;
@@ -4606,6 +4780,9 @@ class AgentSidebar extends Sidebar {
       const icon = this.sendButton.querySelector("i");
       const isGenerating = !!session?.isGenerating;
       const draft = (session?.draft || "").trim();
+      const anotherSessionRunning = Boolean(
+        this.agent?.isRunning && this.agent.currentSessionId !== session?.id,
+      );
 
       if (icon) {
         if (isGenerating && draft === "") {
@@ -4624,6 +4801,7 @@ class AgentSidebar extends Sidebar {
         "agent-sidebar-send-queue",
         isGenerating,
       );
+      this.sendButton.disabled = anotherSessionRunning;
     }
 
     if (this.messagesElement) {
@@ -4644,7 +4822,12 @@ class AgentSidebar extends Sidebar {
 
     if (this.hintElement) {
       const queueLength = session?.queue?.length || 0;
-      if (queueLength > 0) {
+      const anotherSessionRunning = Boolean(
+        this.agent?.isRunning && this.agent.currentSessionId !== session?.id,
+      );
+      if (anotherSessionRunning) {
+        this.hintElement.textContent = "Another session is working. Your draft is safe; send it when that run finishes.";
+      } else if (queueLength > 0) {
         this.hintElement.textContent =
           queueLength === 1
             ? "1 message en file d'attente · sera envoyé après la réponse en cours"
@@ -4653,6 +4836,7 @@ class AgentSidebar extends Sidebar {
         this.hintElement.textContent = "";
       }
     }
+    this.updateNavigationView();
   }
 
   renderManualContext() {
@@ -4880,11 +5064,20 @@ class AgentSidebar extends Sidebar {
   }
 
   createSession() {
+    const previous = this.getActiveSession();
+    if (previous && !previous.persisted && !previous.messages.length &&
+        !previous.draft && !previous.manualContext?.length && !previous.queue?.length &&
+        !previous.isGenerating) {
+      this.sessions = this.sessions.filter((entry) => entry.id !== previous.id);
+      this.sessionSummaries = this.sessionSummaries.filter((entry) => entry.id !== previous.id);
+    }
+    const now = Date.now();
     const session = {
       id: this.generateSessionId(),
-      title: "New chat",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      title: "New session",
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
       messages: [],
       manualContext: [],
       manualContextSnapshot: null,
@@ -4899,6 +5092,10 @@ class AgentSidebar extends Sidebar {
       currentSegment: null,
       changes: [],
       changesExpanded: true,
+      persisted: false,
+      deleted: false,
+      historyLoaded: true,
+      lastViewedAt: now,
       usage: {
         runs: 0,
         userMessages: 0,
@@ -4914,15 +5111,14 @@ class AgentSidebar extends Sidebar {
 
     this.sessions.push(session);
     this.activeSessionId = session.id;
-
+    this.navigationRequestId += 1;
+    this.navigationView = "conversation";
+    this.sessionListView?.setOpeningSession?.(null);
+    this.upsertSessionSummary(session);
     this.refresh();
     this.updateSessionInfoPopover();
     this.focusInput();
-    this.scheduleConversationSave(session, true);
-    if (this.conversationPersistenceReady) {
-      Promise.resolve(this.editor.api?.setActiveAgentConversation?.(session.id)).catch(() => {});
-    }
-
+    void this.compactInactiveSessions(session.id);
     return session;
   }
 
@@ -4934,125 +5130,332 @@ class AgentSidebar extends Sidebar {
     return this.sessions.find((s) => s.id === sessionId) || null;
   }
 
-  switchToSession(sessionId) {
-    if (sessionId === this.activeSessionId) return;
-    if (!this.getSession(sessionId)) return;
+  async openSession(sessionId) {
+    const summary = this.sessionSummaries.find((entry) => entry.id === sessionId);
+    if (!summary) return false;
+    const requestId = ++this.navigationRequestId;
+    this.sessionListView?.setOpeningSession?.(sessionId);
+    let session = this.getSession(sessionId);
+    if (!session || session.historyLoaded === false) {
+      let snapshot = null;
+      try {
+        if (typeof this.editor.api?.loadAgentConversation === "function") {
+          snapshot = await this.editor.api.loadAgentConversation(sessionId);
+        } else {
+          const legacy = await this.editor.api?.loadAgentConversations?.();
+          snapshot = legacy?.sessions?.find((entry) => entry.id === sessionId) || null;
+        }
+      } catch (_error) {
+        snapshot = null;
+      }
+      if (requestId !== this.navigationRequestId) return false;
+      if (!snapshot) {
+        this.sessionSummaries = this.sessionSummaries.filter((entry) => entry.id !== sessionId);
+        if (session?.historyLoaded === false)
+          this.sessions = this.sessions.filter((entry) => entry.id !== sessionId);
+        this.sessionListView?.setOpeningSession?.(null);
+        this.notifyUser({
+          type: "error",
+          title: "Session unavailable",
+          message: "This conversation could not be loaded. It may have been deleted.",
+        });
+        this.renderSessionList();
+        return false;
+      }
+      const restored = this.rehydratePersistedSession(snapshot);
+      if (!restored) {
+        this.sessionListView?.setOpeningSession?.(null);
+        this.notifyUser({
+          type: "error",
+          title: "Session unavailable",
+          message: "The conversation data could not be read.",
+        });
+        this.renderSessionList();
+        return false;
+      }
+      if (session) {
+        session.messages = restored.messages;
+        session.segments = restored.segments;
+        session.currentSegment = null;
+        session.streamingMessage = null;
+        session.updatedAt = restored.updatedAt;
+        session.lastActivityAt = restored.lastActivityAt;
+        session.usage ||= restored.usage;
+        session.persisted = true;
+        session.historyLoaded = true;
+      } else {
+        session = restored;
+        session.persisted = true;
+        this.sessions.push(session);
+      }
+      this.upsertSessionSummary(session);
+    }
+    if (requestId !== this.navigationRequestId || session.deleted) return false;
 
-    this.activeSessionId = sessionId;
-    Promise.resolve(this.editor.api?.setActiveAgentConversation?.(sessionId)).catch(() => {});
-
+    session.lastViewedAt = Date.now();
+    this.activeSessionId = session.id;
+    this.navigationView = "conversation";
+    this.sessionListView?.setOpeningSession?.(null);
+    if (session.persisted)
+      Promise.resolve(this.editor.api?.setActiveAgentConversation?.(session.id)).catch(() => {});
     this.refresh();
     this.updateSessionInfoPopover();
     this.focusInput();
+    void this.compactInactiveSessions(session.id);
+    return true;
+  }
+
+  async compactInactiveSessions(keepSessionId = this.activeSessionId) {
+    const inactive = this.sessions
+      .filter((session) => session.id !== keepSessionId &&
+        session.persisted && session.historyLoaded !== false &&
+        !session.isGenerating && !this.isSessionExecutionActive(session) &&
+        !session.deleting && !session.deleted &&
+        !(session.queue || []).length &&
+        !(session.changes || []).length)
+      .sort((a, b) => (Number(b.lastViewedAt) || 0) - (Number(a.lastViewedAt) || 0));
+    const excess = inactive.slice(this.maxCachedConversationHistories);
+    await Promise.all(excess.map((session) =>
+      Promise.resolve(this.conversationSaveQueues.get(session.id)).catch(() => undefined),
+    ));
+    for (const session of excess) {
+      if (session.id === this.activeSessionId || session.isGenerating ||
+          this.isSessionExecutionActive(session) ||
+          session.deleting || session.deleted ||
+          (session.queue || []).length ||
+          this.conversationSaveTimers.has(session.id) ||
+          (session.changes || []).length) continue;
+      for (const message of session.messages || []) {
+        if (message?.role !== "activity") continue;
+        for (const item of message.items || []) {
+          this.activityItems?.delete?.(item.id);
+          this.activityItemElements?.delete?.(item.id);
+        }
+      }
+      const pendingPrefix = `${session.id}:`;
+      for (const key of this.pendingActivityItems?.keys?.() || []) {
+        if (key.startsWith(pendingPrefix)) this.pendingActivityItems.delete(key);
+      }
+      for (const key of this.deferredReadItems?.keys?.() || []) {
+        if (key.startsWith(pendingPrefix)) this.deferredReadItems.delete(key);
+      }
+      session.messages = [];
+      session.segments = [];
+      session.currentSegment = null;
+      session.streamingMessage = null;
+      session.historyLoaded = false;
+      this.conversationSaveQueues.delete(session.id);
+    }
+  }
+
+  backToSessions() {
+    if (this.navigationView !== "conversation") return false;
+    this.navigationRequestId += 1;
+    this.sessionListView?.setOpeningSession?.(null);
+    const session = this.getActiveSession();
+    if (session && !session.persisted && !session.messages.length &&
+        !session.draft && !session.manualContext?.length && !session.queue?.length) {
+      this.sessions = this.sessions.filter((entry) => entry.id !== session.id);
+      this.sessionSummaries = this.sessionSummaries.filter((entry) => entry.id !== session.id);
+      this.activeSessionId = null;
+    }
+    this.navigationView = "list";
+    this.stopAgentWorkTicker();
+    this.refresh();
+    const focusId = session && this.sessionSummaries.some((entry) => entry.id === session.id)
+      ? session.id
+      : null;
+    this.scheduleSidebarAnimationFrame(() => {
+      if (focusId) this.sessionListView?.focusSession(focusId);
+      else this.sessionListView?.focusSearch();
+    });
+    return true;
   }
 
   startRenameSession(sessionId) {
+    return this.sessionListView?.beginRename(sessionId) || false;
+  }
+
+  beginConversationRename(sessionId) {
     const session = this.getSession(sessionId);
-    if (!session || !this.tabsElement) return;
-    const tab = [...this.tabsElement.querySelectorAll(".agent-sidebar-tab")]
-      .find((element) => element.dataset.sessionId === sessionId);
-    const title = tab?.querySelector(".agent-sidebar-tab-title");
-    if (!tab || !title) return;
+    const title = this.conversationTitleElement;
+    if (
+      !session || sessionId !== this.activeSessionId ||
+      this.navigationView !== "conversation" || !title?.parentNode
+    ) return false;
 
     const input = document.createElement("input");
     input.type = "text";
-    input.className = "agent-sidebar-tab-rename-input";
-    input.value = session.title;
-    input.setAttribute("aria-label", "Rename conversation");
+    input.className = "agent-conversation-rename-input";
+    input.value = session.title || "New session";
+    input.setAttribute("aria-label", `Rename ${session.title || "session"}`);
     input.addEventListener("click", (event) => event.stopPropagation());
-    input.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-    });
     title.replaceWith(input);
 
     let finished = false;
-    const finish = (commit) => {
+    const finish = async (commit) => {
       if (finished) return;
       finished = true;
-      const nextTitle = input.value.trim();
-      if (commit && nextTitle) {
-        session.title = nextTitle;
-        this.scheduleConversationSave(session, true);
+      const value = input.value.trim();
+      if (commit && value && value !== session.title) {
+        await this.renameSession(sessionId, value);
       }
-      const next = document.createElement("span");
-      next.className = "agent-sidebar-tab-title";
-      next.textContent = session.title;
-      if (input.isConnected) input.replaceWith(next);
+      const current = this.getSession(sessionId);
+      title.textContent = current?.title || "New session";
+      title.title = title.textContent;
+      if (input.parentNode) input.replaceWith(title);
+      this.conversationTitleElement = title;
+      this.conversationMenuButton?.focus?.({ preventScroll: true });
     };
     input.addEventListener("keydown", (event) => {
       event.stopPropagation();
       if (event.key === "Enter") {
         event.preventDefault();
-        finish(true);
+        void finish(true);
       } else if (event.key === "Escape") {
         event.preventDefault();
-        finish(false);
+        void finish(false);
       }
     });
-    input.addEventListener("blur", () => finish(true));
+    input.addEventListener("blur", () => void finish(true));
     input.focus();
     input.select();
+    return true;
   }
 
-  closeSession(sessionId) {
-    const index = this.sessions.findIndex((s) => s.id === sessionId);
-    if (index === -1) return;
-    const pendingSave = this.conversationSaveTimers.get(sessionId);
-    if (pendingSave) clearTimeout(pendingSave);
+  async renameSession(sessionId, titleInput) {
+    const title = String(titleInput || "").trim().slice(0, 120);
+    if (!title) return false;
+    const session = this.getSession(sessionId);
+    if (session && session.historyLoaded !== false) {
+      session.title = title;
+      session.updatedAt = Date.now();
+      this.upsertSessionSummary(session);
+      if (session.persisted) this.scheduleConversationSave(session, true);
+      this.renderSessionList();
+      this.updateNavigationView();
+      return true;
+    }
+    try {
+      const renamed = await this.editor.api?.renameAgentConversation?.(sessionId, title);
+      if (renamed !== true) {
+        this.notifyUser({
+          type: "error",
+          title: "Session rename failed",
+          message: "The conversation title could not be saved.",
+        });
+        return false;
+      }
+      if (session) {
+        session.title = title;
+        session.updatedAt = Date.now();
+      }
+      const summary = this.sessionSummaries.find((entry) => entry.id === sessionId);
+      if (summary) summary.title = title;
+      this.renderSessionList();
+      this.updateNavigationView();
+      return true;
+    } catch (_error) {
+      this.notifyUser({
+        type: "error",
+        title: "Session rename failed",
+        message: "The conversation title could not be saved.",
+      });
+      return false;
+    }
+  }
+
+  async deleteSession(sessionId) {
+    const summary = this.sessionSummaries.find((entry) => entry.id === sessionId);
+    const session = this.getSession(sessionId);
+    if (!summary && !session) return false;
+    const isRunning = Boolean(this.agent?.isRunning &&
+      this.agent.currentSessionId === sessionId &&
+      (!session || this.agent.runId === session.runId));
+    let confirmed = false;
+    try {
+      confirmed = await this.editor.api?.confirmDeleteAgentConversation?.(
+        sessionId,
+        session?.title || summary?.title || "New session",
+        isRunning,
+      ) === true;
+    } catch (_error) {
+      confirmed = false;
+    }
+    if (!confirmed) return false;
+
+    const saveTimer = this.conversationSaveTimers.get(sessionId);
+    if (saveTimer) clearTimeout(saveTimer);
     this.conversationSaveTimers.delete(sessionId);
+    if (session) session.deleting = true;
+    if (session && isRunning) this.stopGeneration(sessionId);
+    const queuedSave = this.conversationSaveQueues.get(sessionId);
+    if (queuedSave) await queuedSave.catch(() => undefined);
 
-    const session = this.sessions[index];
-
-    for (const change of session.changes || []) {
-      if (change.snapshotKey) {
-        this.agent?.fileSnapshots?.delete(change.snapshotKey);
+    const nextSummary = this.sessionSummaries.find((entry) => entry.id !== sessionId && entry.persisted);
+    const nextActiveId = this.activeSessionId === sessionId
+      ? nextSummary?.id || null
+      : this.activeSessionId;
+    if (summary?.persisted || session?.persisted) {
+      let deleted = false;
+      try {
+        deleted = await this.editor.api?.deleteAgentConversation?.(sessionId, nextActiveId) === true;
+      } catch (_error) {
+        deleted = false;
       }
-    }
-
-    for (const message of session.messages) {
-      if (message?.role !== "activity") continue;
-      for (const item of message.items || []) {
-        if (item.type === "approval" && item.status === "pending") {
-          void this.editor.api?.cancelAgentApproval?.(item.approvalId);
-          item.status = "cancelled";
+      if (!deleted) {
+        if (session) {
+          session.deleting = false;
+          this.scheduleConversationSave(session, true);
         }
-        this.activityItems.delete(item.id);
-        this.activityItemElements.delete(item.id);
+        this.notifyUser({
+          type: "error",
+          title: "Session deletion failed",
+          message: "The conversation could not be removed from storage.",
+        });
+        return false;
       }
     }
-    const pendingPrefix = `${sessionId}:`;
-    for (const key of this.pendingActivityItems.keys()) {
-      if (key.startsWith(pendingPrefix)) this.pendingActivityItems.delete(key);
+
+    if (session) {
+      session.deleted = true;
+      for (const change of session.changes || []) {
+        if (change.snapshotKey) this.agent?.fileSnapshots?.delete(change.snapshotKey);
+      }
+      for (const message of session.messages || []) {
+        if (message?.role !== "activity") continue;
+        for (const item of message.items || []) {
+          if (item.type === "approval" && item.status === "pending") {
+            void this.editor.api?.cancelAgentApproval?.(item.approvalId);
+            item.status = "cancelled";
+          }
+          this.activityItems.delete(item.id);
+          this.activityItemElements.delete(item.id);
+        }
+      }
+      const pendingPrefix = `${sessionId}:`;
+      for (const key of this.pendingActivityItems.keys()) {
+        if (key.startsWith(pendingPrefix)) this.pendingActivityItems.delete(key);
+      }
+      if (session.pendingTimeout) clearTimeout(session.pendingTimeout);
     }
 
-    if (session.abortController) {
-      session.abortController.abort();
-    }
-    if (session.pendingTimeout) {
-      clearTimeout(session.pendingTimeout);
-    }
-
-    this.sessions.splice(index, 1);
+    this.sessions = this.sessions.filter((entry) => entry.id !== sessionId);
+    this.sessionSummaries = this.sessionSummaries.filter((entry) => entry.id !== sessionId);
     this.messageWindowStates?.delete?.(sessionId);
-
-    if (this.sessions.length === 0) {
-      this.createSession();
-      Promise.resolve(this.editor.api?.deleteAgentConversation?.(sessionId, this.activeSessionId)).catch(() => {});
-      return;
-    }
-
     if (this.activeSessionId === sessionId) {
-      const fallback = this.sessions[Math.max(0, index - 1)];
-      this.activeSessionId = fallback.id;
+      this.activeSessionId = nextActiveId;
+      this.navigationView = "list";
+      if (nextActiveId)
+        Promise.resolve(this.editor.api?.setActiveAgentConversation?.(nextActiveId)).catch(() => {});
     }
-
-    Promise.resolve(this.editor.api?.deleteAgentConversation?.(sessionId, this.activeSessionId)).catch((error) =>
-      console.warn("[NCE Agent Conversations] Delete failed", { sessionId, message: error?.message || "STORE_ERROR" }),
-    );
-    Promise.resolve(this.editor.api?.setActiveAgentConversation?.(this.activeSessionId)).catch(() => {});
-
     this.refresh();
+    const focusId = this.sessionSummaries[0]?.id || null;
+    this.scheduleSidebarAnimationFrame(() => {
+      if (focusId) this.sessionListView?.focusSession(focusId);
+      else this.sessionListView?.focusSearch();
+    });
+    return true;
   }
 
   startNewConversation() {
@@ -5060,9 +5463,10 @@ class AgentSidebar extends Sidebar {
   }
 
   renameSessionFromContent(session, content) {
-    if (session.title !== "New chat") return;
+    if (!session || !["New chat", "New session"].includes(session.title)) return;
     const trimmed = content.trim();
-    session.title = trimmed.length > 24 ? `${trimmed.slice(0, 24)}…` : trimmed;
+    const firstLine = trimmed.split(/\r?\n/, 1)[0].trim();
+    session.title = firstLine.length > 48 ? `${firstLine.slice(0, 48)}…` : firstLine;
   }
 
   handleSessionInfoUpdated(event = {}) {
@@ -5266,6 +5670,14 @@ class AgentSidebar extends Sidebar {
   }
 
   async sendMessage(content, sessionId = this.activeSessionId, options = {}) {
+    if (this.agent?.isRunning && this.agent.currentSessionId !== sessionId) {
+      this.notifyUser({
+        type: "info",
+        title: "Agent is busy",
+        message: "Another session is currently running. Your draft is still available.",
+      });
+      return;
+    }
     this.ensureInitialized();
     await Promise.all([
       this.conversationPersistencePromise,
@@ -5273,7 +5685,7 @@ class AgentSidebar extends Sidebar {
     ]);
     sessionId = sessionId || this.activeSessionId;
     const session = this.getSession(sessionId);
-    if (!session) return;
+    if (!session || session.deleted || session.deleting) return;
 
     const provider = AgentAI.getProvider(this.currentProviderId);
     if (provider?.requiresApiKey && !this.apiKeys.get(provider.id)) {
@@ -5282,6 +5694,18 @@ class AgentSidebar extends Sidebar {
       this.apiKeys.set(provider.id, true);
       this.agent.setProvider(this.providerWithApiKeyState(provider));
       await this.editor.api.setAgentApiKey?.(provider.id, apiKey);
+    }
+
+    if (session.deleted || session.deleting) return;
+    if (this.agent?.isRunning) {
+      if (this.agent.currentSessionId !== session.id) {
+        this.notifyUser({
+          type: "info",
+          title: "Agent is busy",
+          message: "Another session is currently running. Your draft is still available.",
+        });
+      }
+      return;
     }
 
     const messageHistory = session.messages
@@ -5308,7 +5732,9 @@ class AgentSidebar extends Sidebar {
         this.showLatestConversation(session, true);
       session.pendingManualContextMessage = userMessage;
       session.usage.userMessages += 1;
+      session.lastActivityAt = Date.now();
       this.renameSessionFromContent(session, content);
+      this.upsertSessionSummary(session);
     }
     session.usage.runs += 1;
     this.updateSessionInfoPopover();
@@ -5437,6 +5863,7 @@ class AgentSidebar extends Sidebar {
       if (session.currentSegment) {
         session.currentSegment.status = "complete";
       }
+      this.upsertSessionSummary(session);
       this.scheduleConversationSave(session, true);
 
       this.processQueue(session.id);
@@ -5490,7 +5917,7 @@ class AgentSidebar extends Sidebar {
 
   processQueue(sessionId) {
     const session = this.getSession(sessionId);
-    if (!session) return;
+    if (!session || session.deleted || session.deleting) return;
 
     if (session.queue && session.queue.length > 0) {
       const next = session.queue.shift();

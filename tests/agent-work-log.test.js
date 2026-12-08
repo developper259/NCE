@@ -68,6 +68,7 @@ function createSidebar(session) {
   sidebar.getSession = (id) => id === session.id ? session : null;
   sidebar.getActiveSession = () => session;
   sidebar.activeSessionId = session.id;
+  sidebar.navigationView = "conversation";
   sidebar.isOpen = true;
   sidebar.workLogElements = new WeakMap();
   sidebar.activityElements = new WeakMap();

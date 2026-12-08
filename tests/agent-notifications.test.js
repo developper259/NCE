@@ -83,6 +83,7 @@ test("Agent notifications stay silent while the active agent conversation is vis
   const { sidebar, notifications } = createSidebar();
   const { session, message } = sessionWithFailure();
   sidebar.isOpen = true;
+  sidebar.navigationView = "conversation";
   sidebar.editor.sidebarManager.rightActiveMenu = sidebar;
 
   assert.equal(sidebar.notifyRunFailure(session, message), null);
@@ -99,6 +100,18 @@ test("Agent notifications fire for a background session even when another agent 
   sidebar.notifyRunFailure(session, message);
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].type, "error");
+});
+
+test("Agent notifications remain visible while the session list is open", () => {
+  const { sidebar, notifications } = createSidebar();
+  const { session, message } = sessionWithFailure();
+  sidebar.isOpen = true;
+  sidebar.navigationView = "list";
+  sidebar.editor.sidebarManager.rightActiveMenu = sidebar;
+
+  sidebar.notifyRunFailure(session, message);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].title, "Agent run failed");
 });
 
 test("Agent notifications fire for an approval request while the app is unfocused", () => {
@@ -123,6 +136,7 @@ test("Agent notifications fire for an approval request while the app is unfocuse
 test("Agent notifications skip approval requests for the focused active conversation", () => {
   const { sidebar, notifications } = createSidebar();
   sidebar.isOpen = true;
+  sidebar.navigationView = "conversation";
   sidebar.editor.sidebarManager.rightActiveMenu = sidebar;
 
   assert.equal(
