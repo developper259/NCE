@@ -5,6 +5,8 @@ class VersionManager {
     this.dialog = null;
     this.headerControls = null;
     this.main = null;
+    this.catalogViewport = null;
+    this.detailViewport = null;
     this.footer = null;
     this.footerStatus = null;
     this.footerProgress = null;
@@ -19,6 +21,10 @@ class VersionManager {
     this.reloadSequence = 0;
     this.footerExtraActions = [];
     this.applyEvents = [];
+    this.catalogScroller = null;
+    this.detailScroller = null;
+    /** Which page subject is on screen, so a re-render is not a page change. */
+    this.pageSubject = null;
     this.onKeyDown = (event) => this.handleKeyDown(event);
   }
 
@@ -125,9 +131,20 @@ class VersionManager {
 
     const body = document.createElement("div");
     body.className = "nce-vm-body";
+    // Two pages, two scroll surfaces. The catalog and the detail page share
+    // this slot but never share a scroll position: each gets its own viewport
+    // and its own scroller, and the inactive one is suspended. `main` stays the
+    // slot itself so the page chrome and the tests that look it up are
+    // unchanged.
     const main = document.createElement("div");
     main.className = "nce-vm-main";
     main.setAttribute("aria-live", "polite");
+    const catalogViewport = document.createElement("div");
+    catalogViewport.className = "nce-vm-page nce-vm-page-catalog";
+    const detailViewport = document.createElement("div");
+    detailViewport.className = "nce-vm-page nce-vm-page-detail";
+    detailViewport.hidden = true;
+    main.append(catalogViewport, detailViewport);
     body.appendChild(main);
 
     const footer = document.createElement("footer");
@@ -165,6 +182,8 @@ class VersionManager {
     this.dialog = dialog;
     this.headerControls = headerControls;
     this.main = main;
+    this.catalogViewport = catalogViewport;
+    this.detailViewport = detailViewport;
     this.footer = footer;
     this.footerStatus = footerStatus;
     this.footerProgress = footerProgress;
@@ -197,10 +216,13 @@ class VersionManager {
     setTimeout(() => this.host?.classList.add("nce-vm-open"), 0);
     this.subscribe();
     this.reload(true);
+    // Both pages get their scroller up front, so switching pages never has to
+    // build one on the way in. Only the visible one is active.
+    this.ensureScroller("catalog");
+    this.ensureScroller("detail");
     this.closeButton?.focus();
     return true;
   }
-
   hide() {
     if (!this.host || this.host.hidden) return false;
     // A reload still in flight must not render (and reclaim focus) mid-close.
@@ -210,6 +232,9 @@ class VersionManager {
     this.unsubscribe = null;
     this.confirmation = null;
     this.state.clearSelection();
+    // A hidden dialog has no visible page, so neither bar should keep drawing.
+    this.catalogScroller?.suspend();
+    this.detailScroller?.suspend();
     const finish = () => {
       this.hideTimer = null;
       if (!this.host) return;
@@ -521,11 +546,11 @@ class VersionManager {
     if (this.headerControls)
       this.headerControls.hidden = Boolean(this.state.selectedPackageId);
     if (this.loading) {
-      this.main.replaceChildren(VersionManagerUI.emptyState("fi-rr-refresh", "Loading inventory…", ""));
+      this.renderPage("catalog", VersionManagerUI.emptyState("fi-rr-refresh", "Loading inventory…", ""));
       return;
     }
     if (this.loadError) {
-      this.main.replaceChildren(VersionManagerUI.emptyState(
+      this.renderPage("catalog", VersionManagerUI.emptyState(
         "fi-rr-cross-circle",
         "Version Manager unavailable",
         this.loadError,
@@ -533,7 +558,7 @@ class VersionManager {
       return;
     }
     if (!this.snapshot) {
-      this.main.replaceChildren(VersionManagerUI.emptyState(
+      this.renderPage("catalog", VersionManagerUI.emptyState(
         "fi-rr-info",
         "No inventory yet",
         "Open the manager to load the inventory.",
@@ -550,18 +575,140 @@ class VersionManager {
       if (languageId) {
         const languageDetail = VersionManagerLanguageDetail.render(this, languageId);
         if (languageDetail) {
-          this.main.replaceChildren(languageDetail);
+          this.renderPage("detail", languageDetail);
           return;
         }
       }
       const detail = VersionManagerPackageDetail.render(this);
       if (detail) {
-        this.main.replaceChildren(detail);
+        this.renderPage("detail", detail);
         return;
       }
       this.state.clearSelection();
     }
-    this.main.replaceChildren(VersionManagerCatalog.render(this));
+    this.renderPage("catalog", VersionManagerCatalog.render(this));
+  }
+
+  /**
+   * Draw one page into its own viewport and hand the scrollbar to it.
+   *
+   * The two pages never share a scroll position: the catalog keeps where the
+   * user was in the grid while a detail page is open, and a detail page starts
+   * at the top. Only the page on screen owns an active scroller; the other is
+   * suspended, so it draws nothing over the visible one.
+   *
+   * The scroll position is only reset when the page actually changes subject.
+   * A detail page re-renders while an install runs, and yanking the user back to
+   * the top on every progress event would make the page unreadable.
+   */
+  /**
+   * Keep the slot holding only its two pages.
+   *
+   * The slot used to be cleared wholesale on every render, which also threw
+   * away anything else that had been put in it. Now that it holds two
+   * viewports, a render only replaces the content of one of them, so a stray
+   * node would survive and keep focus on something the user cannot see. The
+   * slot belongs to the manager, so anything that is not one of its pages is
+   * stale by definition.
+   */
+  pruneSlot() {
+    if (!this.main) return false;
+    let pruned = false;
+    // `children` is a live, read-only HTMLCollection in the browser, so the
+    // nodes are removed through the DOM API and the list is copied first.
+    for (const child of [...(this.main.children || [])]) {
+      if (child === this.catalogViewport || child === this.detailViewport) continue;
+      // The scrollers append their own bar to this slot, so those are not
+      // strays: removing them would leave the pages with no bar at all.
+      if (child.classList?.contains("page-scroller")) continue;
+      if (typeof child.remove === "function") child.remove();
+      else {
+        const index = this.main.children.indexOf(child);
+        if (index >= 0) this.main.children.splice(index, 1);
+        child.parent = null;
+      }
+      pruned = true;
+    }
+    return pruned;
+  }
+
+  renderPage(page, content) {
+    const catalog = page === "catalog";
+    const viewport = catalog ? this.catalogViewport : this.detailViewport;
+    const other = catalog ? this.detailViewport : this.catalogViewport;
+    if (!viewport) return false;
+
+    const subject = catalog ? "catalog" : String(this.state.selectedPackageId || "");
+    const subjectChanged = this.pageSubject !== subject;
+    this.pageSubject = subject;
+
+    // Suspend the outgoing page before its content is replaced. Replacing the
+    // children resets the scroll position, and a `display: none` element
+    // reports 0, so the position has to be captured while the page is still
+    // intact and on screen, or returning to it would land somewhere else.
+    const outgoing = catalog ? this.detailScroller : this.catalogScroller;
+    outgoing?.suspend();
+
+    this.pruneSlot();
+    viewport.replaceChildren(content);
+    viewport.hidden = false;
+    if (other) {
+      // The page that leaves is emptied, not just hidden. Both pages use the
+      // same focus keys (`vm-install-<id>` and friends), and a hidden copy in
+      // the DOM would let focus restoration and the Tab order land on an
+      // element the user cannot see. Its scroll position is already captured
+      // above, and the page is re-rendered when it comes back.
+      other.replaceChildren();
+      other.hidden = true;
+    }
+
+    // A detail page is a new subject every time it opens, so it starts at the
+    // top. The catalog is a place the user returns to, so it keeps its place.
+    if (!catalog && subjectChanged) {
+      viewport.scrollTop = 0;
+      this.detailScroller?.resetScroll();
+    }
+
+    this.showScroller(page);
+    return true;
+  }
+
+  ensureScroller(page) {
+    const catalog = page === "catalog";
+    const key = catalog ? "catalogScroller" : "detailScroller";
+    if (this[key]?.ready) return this[key];
+    if (typeof VersionManagerScroller !== "function") return null;
+    const viewport = catalog ? this.catalogViewport : this.detailViewport;
+    if (!viewport) return null;
+    const scroller = new VersionManagerScroller(
+      this.editor,
+      viewport,
+      this.main,
+      viewport,
+    );
+    if (!scroller.ready) return null;
+    viewport.classList.add("nce-vm-page-custom-scroll");
+    this[key] = scroller;
+    return scroller;
+  }
+
+  /** Activate the scroller of the page on screen and suspend the other one. */
+  showScroller(page) {
+    const catalog = page === "catalog";
+    const active = this.ensureScroller(page);
+    const inactive = catalog ? this.detailScroller : this.catalogScroller;
+    inactive?.suspend();
+    if (!active) return false;
+    active.resume();
+    active.refresh({ invalidateMetrics: true });
+    return true;
+  }
+
+  destroyScrollers() {
+    this.catalogScroller?.destroy();
+    this.detailScroller?.destroy();
+    this.catalogScroller = null;
+    this.detailScroller = null;
   }
 
   renderFooter() {
@@ -662,6 +809,7 @@ class VersionManager {
   }
 
   destroy() {
+    this.destroyScrollers();
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.hideTimer) clearTimeout(this.hideTimer);
@@ -671,6 +819,8 @@ class VersionManager {
     this.dialog = null;
     this.headerControls = null;
     this.main = null;
+    this.catalogViewport = null;
+    this.detailViewport = null;
     this.footer = null;
     this.snapshot = null;
     this.state.clear();

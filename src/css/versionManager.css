@@ -72,26 +72,67 @@
 .nce-vm-header-controls[hidden] { display: none; }
 
 .nce-vm-body { display: flex; flex: 1; min-height: 0; }
+/*
+ * The slot holds both pages. It no longer scrolls itself: each page has its own
+ * viewport, so the catalog and the detail page keep separate scroll positions
+ * and each gets its own custom bar. `overflow: hidden` keeps the slot from
+ * adding a second scrollbar of its own.
+ */
 .nce-vm-main {
+  position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.nce-vm-page {
+  position: absolute;
+  inset: 0;
   box-sizing: border-box;
   overflow-y: auto;
   padding: 20px 22px 32px;
   scrollbar-width: thin;
   scrollbar-color: var(--scroller-bg) transparent;
 }
-.nce-vm-main::-webkit-scrollbar { width: 10px; }
-.nce-vm-main::-webkit-scrollbar-track { background: transparent; }
-.nce-vm-main::-webkit-scrollbar-thumb {
+.nce-vm-page[hidden] { display: none; }
+/*
+ * The two pages, named so each can be styled and inspected on its own. They
+ * share the scrolling rules above; these only mark which page is which.
+ */
+.nce-vm-page-catalog,
+.nce-vm-page-detail {
+  display: block;
+}
+.nce-vm-page[hidden] { display: none; }
+.nce-vm-page::-webkit-scrollbar { width: 10px; }
+.nce-vm-page::-webkit-scrollbar-track { background: transparent; }
+.nce-vm-page::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 5px;
   background: var(--scroller-bg);
   background-clip: content-box;
 }
-.nce-vm-main::-webkit-scrollbar-thumb:hover {
+.nce-vm-page::-webkit-scrollbar-thumb:hover {
   background: var(--scroller-bg-hover);
   background-clip: content-box;
+}
+
+/*
+ * The page keeps its overflow, because the browser still does the scrolling.
+ * Only the bar is hidden: VersionManager.Scroller draws the app's own
+ * `.scroller` over the slot instead. The gutter is reserved so content never
+ * runs under the custom bar.
+ */
+.nce-vm-page-custom-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-right: 32px;
+}
+.nce-vm-page-custom-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .nce-vm-footer {

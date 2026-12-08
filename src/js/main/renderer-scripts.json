@@ -65,6 +65,7 @@
   "js/scrollers/QuickPanel.Scroller.js",
   "js/scrollers/Settings.Scroller.js",
   "js/scrollers/RunPanel.Scroller.js",
+  "js/scrollers/VersionManager.Scroller.js",
   "js/sidebar/FileExplorer.Sidebar.js",
   "js/sidebar/Search.Sidebar.js",
   "js/sidebar/Git.Sidebar.js",
