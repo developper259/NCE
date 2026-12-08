@@ -189,7 +189,7 @@ test("panel visibility preserves the view and resizing stays within live layout 
   assert.equal(deactivations, 1);
 
   assert.equal(manager.resize(1000), true);
-  assert.equal(manager.height, 522);
+  assert.equal(manager.height, 315, "the panel stays within 45% of the available workbench height");
   assert.equal("maximize" in manager, false);
   assert.equal("restore" in manager, false);
   assert.equal(manager.closePanel(), true);
@@ -246,7 +246,7 @@ test("Bottom Panel removes the redundant title and only exposes multi-view navig
   assert.match(html, /class="nce-panel-resizer bottom-panel-resize-handle"/);
   assert.match(read("src/js/addon/SidebarResizer.js"), /className = "nce-panel-resizer sidebar-resizer/);
   const sharedResizerCss = read("src/css/sidebar.css");
-  assert.match(sharedResizerCss, /\.nce-panel-resizer\s*\{[^}]*transition:\s*background-color 0\.2s/s);
+  assert.match(sharedResizerCss, /\.nce-panel-resizer\s*\{[^}]*transition:\s*background-color var\(--transition-fast\)/s);
   assert.match(sharedResizerCss, /\.nce-panel-resizer:hover\s*\{[^}]*background-color:\s*var\(--border-accent\)/s);
   assert.match(sharedResizerCss, /\.sidebar-resizer\s*\{[^}]*width:\s*4px/s);
   assert.match(read("src/css/bottomPanel.css"), /\.bottom-panel-resize-handle\s*\{[^}]*height:\s*4px/s);

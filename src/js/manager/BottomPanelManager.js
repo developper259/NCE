@@ -395,15 +395,22 @@ class BottomPanelManager {
     const windowHeight = this.editor.domManager.getWindowHeight?.() ||
       window.innerHeight || 0;
     const available = Math.max(0, measuredHeight || windowHeight - 36);
-    const topTabs = BottomPanelManager.FILE_MANAGER_HEIGHT;
-    const bottomBar = BottomPanelManager.BOTTOM_BAR_HEIGHT;
+    const topTabs = this.editor.domManager.getRootPixelToken?.(
+      "--tab-bar-height",
+      BottomPanelManager.FILE_MANAGER_HEIGHT,
+    ) ?? BottomPanelManager.FILE_MANAGER_HEIGHT;
+    const bottomBar = this.editor.domManager.getRootPixelToken?.(
+      "--statusbar-height",
+      BottomPanelManager.BOTTOM_BAR_HEIGHT,
+    ) ?? BottomPanelManager.BOTTOM_BAR_HEIGHT;
     const minimumEditorHeight = Math.min(
       BottomPanelManager.MIN_EDITOR_HEIGHT,
       Math.max(0, available - topTabs - bottomBar),
     );
-    const max = Math.max(0, Math.floor(
+    const max = Math.max(0, Math.floor(Math.min(
+      available * 0.45,
       available - topTabs - bottomBar - minimumEditorHeight,
-    ));
+    )));
     return { min: Math.min(BottomPanelManager.MIN_HEIGHT, max), max };
   }
 
@@ -668,4 +675,4 @@ BottomPanelManager.DEFAULT_HEIGHT = 250;
 BottomPanelManager.MIN_HEIGHT = 120;
 BottomPanelManager.MIN_EDITOR_HEIGHT = 120;
 BottomPanelManager.FILE_MANAGER_HEIGHT = 38;
-BottomPanelManager.BOTTOM_BAR_HEIGHT = 20;
+BottomPanelManager.BOTTOM_BAR_HEIGHT = 24;

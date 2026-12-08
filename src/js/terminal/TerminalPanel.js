@@ -473,7 +473,7 @@ export class TerminalPanel {
     const terminal = new this.Terminal({
       cursorBlink: false,
       fontFamily: '"JetBrains Mono", "SFMono-Regular", Consolas, monospace',
-      fontSize: 12,
+      fontSize: 13,
       scrollback: 5000,
       allowProposedApi: false,
       theme: this.getXtermTheme(),

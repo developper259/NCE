@@ -1,21 +1,13 @@
 .file-explorer-container {
+  --file-explorer-row-height: var(--explorer-row-height);
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   width: 100%;
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--font-ui);
   user-select: none;
-}
-
-.sidebar-menu-header {
-  padding: 10px 20px 5px 20px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--text-secondary);
 }
 
 .file-tree {
@@ -30,14 +22,6 @@
   will-change: transform;
 }
 
-.sidebar-menu.file-explorer-mode {
-  overflow: hidden;
-}
-
-.file-explorer-container {
-  --file-explorer-row-height: 22px;
-}
-
 .file-item {
   display: flex;
   align-items: center;
@@ -48,7 +32,7 @@
   padding-bottom: 0;
   padding-right: 8px;
   font-size: 13px;
-  padding-left: calc(var(--depth) * 8px + 4px);
+  padding-left: calc(var(--depth) * 16px + 4px);
   margin: 0;
 }
 
@@ -84,7 +68,7 @@
 }
 
 .file-icon {
-  margin-right: 4px;
+  margin-right: 8px;
   font-size: 14px;
   width: 16px;
   display: flex;
@@ -133,35 +117,18 @@
   text-overflow: ellipsis;
 }
 
-.sidebar-main-title {
-  padding: 10px 20px 5px 20px;
-  font-size: 11px;
-  font-weight: 400;
-  text-transform: uppercase;
-  color: var(--text-primary);
-}
-
-.sidebar-menu-header {
-  padding: 5px 20px 10px 20px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
-  letter-spacing: 0.5px;
-}
-
 .sidebar-project-header {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  flex: 0 0 28px;
+  flex: 0 0 34px;
   width: 100%;
   min-width: 0;
-  height: 28px;
+  height: 34px;
   padding: 0 8px;
   gap: 3px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--font-size-secondary);
+  font-weight: 600;
   text-transform: uppercase;
   color: var(--text-secondary);
   letter-spacing: 0.5px;
@@ -205,27 +172,10 @@
 .file-explorer-delete-dialog {
   box-sizing: border-box;
   width: min(400px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 32px));
-  margin: auto;
-  padding: 0;
-  overflow: hidden auto;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-primary);
-  border-radius: 9px;
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.3);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-
-.file-explorer-delete-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.52);
 }
 
 .file-explorer-delete-dialog-content {
   display: grid;
-  gap: 13px;
-  padding: 18px;
-  font-size: 13px;
 }
 
 .file-explorer-delete-heading {
@@ -235,29 +185,8 @@
   min-width: 0;
 }
 
-.file-explorer-delete-trash-badge {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  place-items: center;
-  border: 1px solid rgba(190, 83, 94, 0.28);
-  border-radius: 8px;
-  background: rgba(190, 83, 94, 0.1);
-  color: #bb6670;
-  font-size: 16px;
-}
-
 .file-explorer-delete-title-group {
   min-width: 0;
-}
-
-.file-explorer-delete-dialog h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.25;
 }
 
 .file-explorer-delete-subtitle,
@@ -328,15 +257,7 @@
 }
 
 .file-explorer-delete-actions button {
-  min-height: 31px;
-  padding: 5px 13px;
-  border: 1px solid var(--border-primary);
-  border-radius: 5px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease,
-    color 120ms ease;
+  min-height: var(--control-height);
 }
 
 .file-explorer-delete-cancel {
@@ -349,30 +270,8 @@
   background: var(--bg-hover-alt);
 }
 
-.file-explorer-delete-confirm.danger {
-  border-color: #b64d58;
-  color: #fff;
-  background: #b64d58;
-}
-
-.file-explorer-delete-confirm:not(.danger) {
-  border-color: #b64d58;
-  color: #fff;
-  background: #b64d58;
-}
-
-.file-explorer-delete-confirm:not(.danger):hover {
-  border-color: #a23f49;
-  background: #a23f49;
-}
-
-.file-explorer-delete-confirm.danger:hover {
-  border-color: #a23f49;
-  background: #a23f49;
-}
-
 .file-explorer-delete-actions button:focus-visible {
-  outline: 2px solid var(--text-secondary);
+  outline: 1px solid var(--accent-focus);
   outline-offset: 2px;
 }
 
@@ -383,13 +282,6 @@
 .file-explorer-delete-actions button:disabled {
   opacity: 0.6;
   cursor: default;
-}
-
-@media (max-width: 460px) {
-  .file-explorer-delete-dialog-content {
-    gap: 11px;
-    padding: 15px;
-  }
 }
 
 .empty-state-message {
@@ -431,15 +323,15 @@
 /* A large accent fill reads darker than the thin selector bar, so shift the
    button one step lighter in light mode to match its perceived color. */
 :root[data-theme="light"] .open-folder-btn {
-  background-color: #66b0ff;
+  background-color: var(--accent-hover);
 }
 
 :root[data-theme="light"] .open-folder-btn:hover {
-  background-color: #5aa9ff;
+  background-color: var(--accent-primary);
 }
 
 :root[data-theme="light"] .open-folder-btn:active {
-  background-color: #4da3ff;
+  background-color: var(--accent-primary);
 }
 
 .clone-repo-btn {
@@ -496,5 +388,5 @@
 }
 
 .file-item .file-name-input.invalid {
-  border-color: var(--error-color, #e05252);
+  border-color: var(--state-error);
 }

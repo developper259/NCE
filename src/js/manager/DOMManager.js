@@ -87,7 +87,9 @@ class DOMManager {
       right: { width: 0 },
     };
     this.sidebarMetricsValid = { left: false, right: false };
-    this.sidebarResizer = { width: 48 };
+    this.sidebarResizer = {
+      width: this.getRootPixelToken("--activity-bar-width", 48),
+    };
   }
 
   // =========================================================
@@ -557,6 +559,18 @@ class DOMManager {
 
   getWindowHeight() {
     return this.window.height;
+  }
+
+  getRootPixelToken(name, fallback = 0) {
+    return this.getRootNumberToken(name, fallback);
+  }
+
+  getRootNumberToken(name, fallback = 0) {
+    const value = Number.parseFloat(
+      window.getComputedStyle?.(document.documentElement)
+        ?.getPropertyValue?.(name),
+    );
+    return Number.isFinite(value) ? value : fallback;
   }
 
   getEditorWidth() {

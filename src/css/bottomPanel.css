@@ -10,7 +10,7 @@
   overflow: hidden;
   z-index: 4;
   border-top: 1px solid var(--border-primary);
-  background: var(--bg-primary);
+  background: var(--bg-panel);
   color: var(--text-primary);
 }
 
@@ -31,13 +31,13 @@
 
 .bottom-panel-header {
   display: flex;
-  flex: 0 0 36px;
+  flex: 0 0 var(--panel-header-height);
   align-items: center;
   gap: 12px;
   min-width: 0;
   padding: 0 8px 0 13px;
   border-bottom: 1px solid var(--border-primary);
-  background: var(--bg-primary);
+  background: var(--bg-panel);
 }
 
 .bottom-panel-views,
@@ -61,16 +61,16 @@
 
 .bottom-panel-view-tab {
   flex: 0 0 auto;
-  height: 26px;
-  padding: 0 9px;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   background: transparent;
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+  transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .bottom-panel-view-tab:hover {
@@ -95,11 +95,11 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 27px;
-  height: 27px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   background: transparent;
   font: inherit;
@@ -128,12 +128,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 26px;
+  min-height: var(--control-height);
   padding: 0 9px;
   border: 1px solid var(--border-secondary);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
-  background: var(--bg-primary);
+  background: var(--bg-secondary);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -217,13 +217,10 @@
 
 .terminal-tabs-list {
   display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.terminal-tabs-list {
   flex: 1 1 auto;
+  align-items: center;
   gap: 5px;
+  min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -242,9 +239,9 @@
   max-width: 260px;
   padding: 2px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .terminal-tab.is-active {
@@ -262,15 +259,15 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  height: 26px;
+  height: 28px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   background: transparent;
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: color 140ms ease, background-color 140ms ease;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 
 .terminal-tab-select {
@@ -336,7 +333,7 @@
   margin: 0 5px;
   padding: 0 5px;
   border: 1px solid var(--border-secondary);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--text-primary);
   background: var(--bg-secondary);
   font: inherit;
@@ -359,10 +356,10 @@
   flex-direction: column;
   min-width: 150px;
   padding: 4px;
-  border: 1px solid var(--border-secondary);
-  border-radius: 5px;
+  border: 1px solid var(--menu-border);
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
-  box-shadow: 0 6px 16px var(--shadow-color, rgba(0, 0, 0, 0.24));
+  box-shadow: 0 6px 16px var(--shadow-color);
 }
 
 .terminal-actions-menu[hidden] {
@@ -370,13 +367,14 @@
 }
 
 .terminal-actions-menu button {
-  padding: 6px 9px;
+  min-height: 28px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--text-secondary);
   background: transparent;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
   text-align: left;
   cursor: pointer;
 }
@@ -418,7 +416,7 @@
 .terminal-instance .xterm {
   width: 100%;
   height: 100%;
-  padding: 7px 10px;
+  padding: 8px 12px;
   box-sizing: border-box;
   overflow: hidden;
   background: var(--terminal-surface);

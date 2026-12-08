@@ -32,8 +32,10 @@ class Editor {
 
     this.baseX = 50; // left margin
     this.baseY = 2; // top margin
-    this.posY = 23; // size of a line
-    this.letterSize = 10.8; // size of leter     (fs : 20 -> 12, fs : 18 -> 10.8)
+    // Keep the editor's visual metrics aligned with its JetBrains Mono 14px
+    // font so caret, selection, hit testing, and LSP decorations share one grid.
+    this.posY = 20;
+    this.letterSize = 8.4;
 
     this.api = window.api;
     this.windowActive = document.hasFocus();

@@ -14,8 +14,8 @@ test("active tabs cover the tab-bar divider with the editor surface", async () =
 
   assert.ok(tabBar, "tab bar shell should be present");
   assert.equal(tabBar[1].split(/\s+/).includes("box-bottom"), false);
-  assert.match(tabList, /box-shadow:\s*inset 0 -1px 0 var\(--border-primary\)/);
-  assert.match(tab, /border-bottom:\s*1px solid var\(--border-primary\)/);
+  assert.match(tabList, /box-shadow:\s*inset 0 -1px 0 var\(--border-secondary\)/);
+  assert.match(tab, /border-bottom:\s*1px solid var\(--border-secondary\)/);
   assert.match(activeTab, /background-color:\s*var\(--bg-secondary\)/);
   assert.match(activeTab, /border-bottom-color:\s*var\(--bg-secondary\)/);
   assert.match(activeTab, /z-index:\s*2/);
@@ -36,8 +36,8 @@ test("tab close glyph uses theme colors and stays legible in light theme", async
   );
   const dark = vars.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] || "";
   const light = vars.match(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/)?.[1] || "";
-  assert.match(dark, /--tab-close-icon-color:\s*#e3e3e3/);
-  assert.match(light, /--tab-close-icon-color:\s*#4f5965/);
+  assert.match(dark, /--tab-close-icon-color:\s*var\(--text-secondary\)/);
+  assert.match(light, /--tab-close-icon-color:\s*#586575/);
 });
 
 test("settings navigation keeps the active category visible in light theme", async () => {
@@ -50,6 +50,7 @@ test("settings navigation keeps the active category visible in light theme", asy
   assert.match(active, /background:\s*var\(--settings-nav-active-bg\)/);
   const dark = vars.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] || "";
   const light = vars.match(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/)?.[1] || "";
-  assert.match(dark, /--settings-nav-active-bg:\s*#262626/);
-  assert.match(light, /--settings-nav-active-bg:\s*#d5dbe2/);
+  assert.match(dark, /--settings-nav-active-bg:\s*var\(--bg-active\)/);
+  assert.match(dark, /--bg-active:\s*#25364b/);
+  assert.match(light, /--settings-nav-active-bg:\s*#dce8f7/);
 });

@@ -1,0 +1,15 @@
+/* NCE's palette adapter for NSH; token source remains var.css. */
+.nsh-theme-dark.nsh-highlighter {
+  color: var(--text-primary);
+}
+
+.nsh-theme-dark .nsh-keyword { color: var(--syntax-keyword); }
+.nsh-theme-dark .nsh-function { color: var(--syntax-function); }
+.nsh-theme-dark .nsh-string { color: var(--syntax-string); }
+.nsh-theme-dark .nsh-number { color: var(--syntax-number); }
+.nsh-theme-dark .nsh-variable,
+.nsh-theme-dark .nsh-property { color: var(--syntax-variable); }
+.nsh-theme-dark .nsh-type { color: var(--syntax-type); }
+.nsh-theme-dark .nsh-comment { color: var(--syntax-comment); }
+.nsh-theme-dark .nsh-operator,
+.nsh-theme-dark .nsh-bracket { color: var(--syntax-operator); }

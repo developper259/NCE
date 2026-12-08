@@ -26,14 +26,11 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   cursor: pointer;
-  transition:
-    background-color 110ms ease,
-    color 110ms ease,
-    opacity 110ms ease;
+  transition: background-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
 }
 
 /*
@@ -41,12 +38,12 @@
  * the full 28px tall, which is a comfortable target around a 13px glyph.
  */
 .execution-button-main {
-  width: 24px;
+  width: 28px;
   height: 28px;
 }
 
 .execution-button-toggle {
-  width: 18px;
+  width: 22px;
   height: 28px;
   color: var(--text-tertiary);
 }
@@ -64,7 +61,7 @@
 
 .execution-button-main:focus-visible,
 .execution-button-toggle:focus-visible {
-  outline: 2px solid var(--accent-primary);
+  outline: 1px solid var(--accent-focus);
   outline-offset: -2px;
 }
 
@@ -98,24 +95,12 @@
 
 /* Starting: the icon breathes instead of the layout moving. */
 .execution-button-busy {
-  animation: execution-button-pulse 900ms ease-in-out infinite;
-}
-
-@keyframes execution-button-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.45;
-  }
+  opacity: 0.7;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .execution-button-busy {
-    animation: none;
-    opacity: 0.6;
+    opacity: 0.7;
   }
 
   .execution-button-main,
@@ -132,36 +117,17 @@
   z-index: 60;
   display: flex;
   flex-direction: column;
-  min-width: 232px;
-  padding: 5px;
-  border: 1px solid var(--border-secondary);
-  border-radius: 8px;
+  min-width: 238px;
+  padding: 4px;
+  border: 1px solid var(--menu-border);
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 32%);
+  box-shadow: 0 8px 24px var(--shadow-color);
   font-family: var(--font-ui);
-  animation: execution-menu-in 110ms ease-out;
 }
 
 .execution-menu[hidden] {
   display: none;
-}
-
-@keyframes execution-menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .execution-menu {
-    animation: none;
-  }
 }
 
 .execution-menu-item {
@@ -169,13 +135,15 @@
   gap: 9px;
   align-items: center;
   width: 100%;
-  padding: 7px 9px;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--font-size-ui);
   line-height: 1.3;
   text-align: left;
   cursor: pointer;
@@ -232,7 +200,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgb(0 0 0 / 42%);
+  background: var(--overlay-scrim);
 }
 
 .execution-dialog-overlay[hidden] {
@@ -246,7 +214,7 @@
   border: 1px solid var(--border-secondary);
   border-radius: 10px;
   background: var(--bg-secondary);
-  box-shadow: 0 16px 48px rgb(0 0 0 / 42%);
+  box-shadow: 0 16px 48px var(--shadow-color);
   font-family: var(--font-ui);
 }
 

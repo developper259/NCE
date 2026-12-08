@@ -13,14 +13,14 @@
   inset: 0;
   pointer-events: none;
   overflow: hidden;
-  z-index: 3;
+  z-index: 2;
 }
 
 .lsp-highlight {
   position: absolute;
   pointer-events: none;
   border-radius: 2px;
-  background: var(--selection-bg, rgba(255, 255, 255, 0.1));
+  background: var(--selection-bg);
 }
 
 /* A write access is the one that changes something, so it is the one that
@@ -43,7 +43,7 @@
   position: absolute;
   pointer-events: none;
   color: var(--text-tertiary);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.2;
   white-space: nowrap;
@@ -91,10 +91,10 @@
   overflow: auto;
   padding: 8px 10px;
   border: 1px solid var(--border-primary);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
   color: var(--text-primary);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 12px 32px var(--shadow-color);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -204,9 +204,9 @@
   overflow: hidden;
   padding: 4px;
   border: 1px solid var(--border-primary);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 12px 32px var(--shadow-color);
   font-size: 12px;
 }
 
@@ -245,7 +245,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   color: var(--text-primary);
 }
 
@@ -271,10 +271,10 @@
   max-width: 420px;
   padding: 8px 12px;
   border: 1px solid var(--border-primary);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-secondary);
   color: var(--text-primary);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 10px 24px var(--shadow-color);
   font-size: 12px;
 }
 
@@ -438,7 +438,7 @@
   min-width: 14px;
   padding: 0 4px;
   border-radius: 7px;
-  background: var(--surface-raised, rgba(255, 255, 255, 0.06));
+  background: var(--bg-tertiary);
   font-size: 10px;
   font-weight: 500;
   text-align: center;

@@ -122,8 +122,8 @@ test("Diff focus styling dims context and accents changed lines with theme token
   const editorCss = fs.readFileSync(path.join(root, "src/css/editor.css"), "utf8");
   assert.match(variables, /--diff-focus-context-opacity:\s*0\.72/);
   assert.match(variables, /--diff-focus-context-opacity:\s*0\.68/);
-  assert.match(variables, /--diff-focus-added-bg:\s*rgba\(95, 191, 127/);
-  assert.match(variables, /--diff-focus-removed-bg:\s*rgba\(201, 60, 71/);
+  assert.match(variables, /--diff-focus-added-bg:\s*rgba\(112, 198, 160/);
+  assert.match(variables, /--diff-focus-removed-bg:\s*rgba\(232, 121, 133/);
   assert.match(editorCss, /\.editor-git-diff-active \.line-unchanged\s*\{\s*opacity:\s*var\(--diff-focus-context-opacity\)/);
   assert.match(editorCss, /\.editor-git-diff-active \.line-added\s*\{[\s\S]*?var\(--diff-focus-added-bg\)[\s\S]*?inset 2px 0 0 var\(--git-added\)/);
   assert.match(editorCss, /\.editor-git-diff-active \.line-removed\s*\{[\s\S]*?var\(--diff-focus-removed-bg\)[\s\S]*?inset 2px 0 0 var\(--git-deleted\)/);

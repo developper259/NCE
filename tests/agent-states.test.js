@@ -449,9 +449,9 @@ test("Agent states use the shared design tokens and reduced motion", () => {
     path.join(root, "src/js/main/renderer-agent-scripts.json"),
     "utf8",
   ));
-  assert.match(variables, /--state-info:\s*var\(--accent-primary\)/);
-  assert.match(variables, /--state-warning:\s*var\(--git-conflict\)/);
-  assert.match(variables, /--state-error:\s*var\(--git-deleted\)/);
+  assert.match(variables, /--state-info:\s*#71b8e8/);
+  assert.match(variables, /--state-warning:\s*#e6b86a/);
+  assert.match(variables, /--state-error:\s*#e87985/);
   assert.match(agentCss, /\.agent-state-card\s*\{/);
   assert.match(agentCss, /\.agent-state-unavailable/);
   assert.match(agentCss, /\.agent-state-loading \.agent-state-icon i\s*\{\s*animation:/);

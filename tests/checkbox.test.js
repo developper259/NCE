@@ -31,7 +31,7 @@ test("NCE checkbox styles hover, keyboard focus, disabled state, and reduced mot
   assert.match(settingsCss, /input\[type="checkbox"\]:focus-visible\s*\+\s*\.nce-checkbox-box/);
   assert.match(settingsCss, /\.nce-checkbox:has\(> input\[type="checkbox"\]:disabled\)/);
   assert.match(settingsCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  assert.match(settingsCss, /transition: [^;]*140ms/);
+  assert.match(settingsCss, /transition: [^;]*var\(--transition-fast\)/);
   assert.match(settingsCss, /\.nce-checkbox-box\s*\{[^}]*background:\s*var\(--bg-primary\)/s);
   assert.match(settingsCss, /input\[type="checkbox"\]:checked\s*\+\s*\.nce-checkbox-box\s*\{[^}]*background:\s*var\(--bg-active\)/s);
   assert.doesNotMatch(explorerCss, /accent-color:/);

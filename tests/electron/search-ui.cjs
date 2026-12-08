@@ -121,6 +121,20 @@ module.exports = async function exerciseSearchUI(term) {
   const gitPlacement = placementSignature(gitMenuButton, gitHeader);
   gitMenuButton.hidden = menuWasHidden;
   const searchPlacement = placementSignature(filterToggle, header);
+  const filterIcon = filterToggle.querySelector("i.fi-rr-filter");
+  const iconRect = filterIcon.getBoundingClientRect();
+  const titleRect = title.getBoundingClientRect();
+  const iconCenterY = (iconRect.top + iconRect.bottom) / 2;
+  const titleCenterY = (titleRect.top + titleRect.bottom) / 2;
+  check(
+    getComputedStyle(filterIcon).display === "grid" &&
+      iconRect.width === 16 && iconRect.height === 16,
+    `the filter glyph uses a centered 16px icon box (${iconRect.width}x${iconRect.height})`,
+  );
+  check(
+    Math.abs(iconCenterY - titleCenterY) <= 1,
+    `the filter glyph aligns optically with SEARCH (${iconCenterY} vs ${titleCenterY})`,
+  );
   check(
     gitPlacement === searchPlacement,
     `the header actions share the same centering and edge margin (${gitPlacement} vs ${searchPlacement})`,

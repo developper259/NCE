@@ -26,6 +26,7 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height };
   };
   const main = () => document.querySelector(".nce-vm-main");
+  const detailViewport = () => document.querySelector(".nce-vm-page-detail");
   const host = () => document.querySelector(".nce-vm-host");
   const state = () => window.api.versionManager.getState();
   const gitInfo = async () => (await state()).packages.find((entry) => entry.id === "git");
@@ -54,8 +55,8 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   check(dialog.getAttribute("aria-modal") === "true", "the dialog is modal");
   check(hostStyle.position === "fixed", "the backdrop covers the viewport");
   check(Number(hostStyle.zIndex) === 55, "the popup stacks above editor panels");
-  check(hostStyle.backgroundColor === "rgba(0, 0, 0, 0.55)", "the backdrop is semi-transparent black");
-  check(hostStyle.backdropFilter.includes("blur(6px)"), `the backdrop blurs the editor behind (got ${JSON.stringify(hostStyle.backdropFilter)})`);
+  check(hostStyle.backgroundColor === "rgba(0, 0, 0, 0.56)", "the backdrop uses the shared Midnight scrim token");
+  check(hostStyle.backdropFilter === "none", "the backdrop keeps the editor crisp");
   check(dialogStyle.backdropFilter === "none", "the popup itself is never blurred");
   // The dialog is sized by CSS to min(900px, 100vw - 88px) by
   // min(600px, 100vh - 88px). Compare against that real target instead of a
@@ -218,10 +219,10 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   check(detailSections().length === 2, "the single column keeps both sections on a small window");
   check(main().scrollWidth <= main().clientWidth, "no horizontal overflow on a small window");
   check(pathValue.scrollWidth <= pathValue.clientWidth, "paths stay readable on a small window");
-  check(main().scrollHeight > main().clientHeight, "the detail scrolls vertically when it is taller than the window");
-  main().scrollTop = 120;
-  check(main().scrollTop > 0, "the detail scroll container responds");
-  main().scrollTop = 0;
+  check(detailViewport().scrollHeight > detailViewport().clientHeight, "the detail scrolls vertically when it is taller than the window");
+  detailViewport().scrollTop = 120;
+  check(detailViewport().scrollTop > 0, "the detail scroll container responds");
+  detailViewport().scrollTop = 0;
   window.resizeTo(1100, 760);
   // macOS clamps windows to the display work area, so require a viewport
   // past the narrow layout instead of an exact pixel width.
@@ -291,7 +292,7 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     "the short Git detail view",
   );
   await nextFrame();
-  check(main().scrollHeight <= main().clientHeight + 1,
+  check(detailViewport().scrollHeight <= detailViewport().clientHeight + 1,
     "the short detail fits without scrolling");
   const shortHeaderRect = rectOf(document.querySelector(".nce-vm-detail-header"));
   const shortInstallationRect = rectOf(installationSection());

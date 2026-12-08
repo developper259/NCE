@@ -55,6 +55,7 @@
       "assets/logo/NCE/dark-logo.ico",
       "assets/logo/NCE/dark-logo-512.png",
       "licenses/NODE-LICENSE.txt",
+      "licenses/Inter-OFL.txt",
       "!node_modules/node-pty/prebuilds/**/*",
       "!node_modules/node-pty/bin/**/*",
       "package.json",

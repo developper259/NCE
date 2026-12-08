@@ -86,7 +86,7 @@ const DEFAULT_RENDERER_SETTINGS = Object.freeze({
     confirmPermanentDelete: true,
     openRecentIn: "current-window",
   }),
-  appearance: Object.freeze({ theme: "system" }),
+  appearance: Object.freeze({ theme: "dark" }),
   agent: Object.freeze({ hiddenModels: [] }),
   terminal: Object.freeze({ shell: "", args: "" }),
   lsp: Object.freeze({ enabled: true, servers: Object.freeze({}) }),

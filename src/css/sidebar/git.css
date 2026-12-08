@@ -1,7 +1,3 @@
-.sidebar-menu.git-sidebar-mode {
-  overflow: hidden;
-}
-
 .git-sidebar-container {
   box-sizing: border-box;
   container-type: inline-size;
@@ -12,64 +8,6 @@
   padding: 0 0 10px 6px;
   color: var(--text-secondary);
   font-family: var(--font-ui);
-}
-
-/* Header */
-.git-sidebar-header {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 4px 0 4px 2px;
-  border-bottom: 1px solid var(--border-primary);
-}
-
-.git-sidebar-header .sidebar-main-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.git-sidebar-header-actions {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 2px;
-  margin-right: 6px;
-}
-
-.git-sidebar-icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.git-sidebar-icon-button:hover {
-  background: var(--bg-hover-alt);
-  color: var(--text-white);
-}
-
-.git-sidebar-icon-button:focus-visible {
-  outline: 1px solid var(--border-active);
-  outline-offset: -1px;
 }
 
 .git-sidebar-icon-button:disabled {
@@ -193,7 +131,7 @@
   margin-top: 4px;
   padding: 5px 6px;
   border: 1px solid var(--border-primary);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--bg-primary);
   color: var(--text-tertiary);
   font-family: var(--font-mono);
@@ -212,7 +150,7 @@
   height: 25px;
   padding: 0 10px;
   border: 1px solid var(--border-secondary);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
@@ -259,7 +197,7 @@
   margin: 6px 8px 0 2px;
   padding: 6px 8px;
   border: 1px solid var(--state-warning);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 11px;
@@ -285,7 +223,7 @@
   height: 20px;
   padding: 0 8px;
   border: 1px solid var(--border-secondary);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
@@ -383,7 +321,7 @@
   height: 20px;
   padding: 0 8px;
   border: 1px solid var(--border-secondary);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
@@ -425,7 +363,7 @@
   min-width: 13px;
   height: 13px;
   padding: 0 3px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--accent-fill);
   color: var(--text-white);
   font-size: 9px;
@@ -457,7 +395,7 @@
   height: 20px;
   padding: 0 8px;
   border: 1px solid var(--border-secondary);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
@@ -524,7 +462,7 @@
   gap: 6px;
   height: 24px;
   padding: 0 8px 0 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--text-tertiary);
   font-size: 10px;
   font-weight: 600;
@@ -561,7 +499,7 @@
   height: 15px;
   padding: 0 4px;
   border: 1px solid var(--border-primary);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-tertiary);
   font-size: 9.5px;
@@ -581,7 +519,7 @@
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-tertiary);
   font-size: 11px;
@@ -614,7 +552,7 @@
   gap: 6px;
   height: 25px;
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
@@ -713,7 +651,7 @@
   height: 20px;
   padding: 0;
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
   font-size: 11px;
@@ -754,7 +692,7 @@
   gap: 6px;
   height: 40px;
   padding: 0 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
@@ -807,7 +745,7 @@
   overflow: hidden;
   padding: 0 5px;
   border: 1px solid var(--border-primary);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: 9.5px;
   line-height: 15px;
@@ -876,7 +814,7 @@ code.git-commit-detail-value {
   height: 20px;
   padding: 0 8px;
   border: 1px solid var(--border-secondary);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -924,7 +862,7 @@ code.git-commit-detail-value {
   box-sizing: border-box;
   height: 20px;
   padding: 0 2px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
@@ -972,7 +910,7 @@ code.git-commit-detail-value {
   height: 26px;
   padding: 0 8px;
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -1018,7 +956,7 @@ code.git-commit-detail-value {
   margin-right: 8px;
   padding: 6px 8px;
   border: 1px solid var(--border-primary);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   outline: none;
   background: var(--bg-secondary);
   color: var(--text-primary);
@@ -1059,7 +997,7 @@ code.git-commit-detail-value {
   height: 24px;
   padding: 0 4px;
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
@@ -1109,7 +1047,7 @@ code.git-commit-detail-value {
   margin-right: 8px;
   padding: 0 8px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--accent-fill);
   color: var(--text-white);
   font-family: inherit;
@@ -1152,27 +1090,10 @@ code.git-commit-detail-value {
 .git-operation-dialog {
   box-sizing: border-box;
   width: min(400px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 32px));
-  margin: auto;
-  padding: 0;
-  overflow: hidden auto;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-primary);
-  border-radius: 9px;
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.3);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-
-.git-operation-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.52);
 }
 
 .git-operation-dialog-content {
   display: grid;
-  gap: 13px;
-  padding: 18px;
-  font-size: 13px;
 }
 
 .git-operation-heading {
@@ -1183,28 +1104,11 @@ code.git-commit-detail-value {
 }
 
 .git-operation-badge {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  place-items: center;
-  border: 1px solid rgba(190, 83, 94, 0.28);
-  border-radius: 8px;
-  background: rgba(190, 83, 94, 0.1);
-  color: #bb6670;
-  font-size: 16px;
+  flex: 0 0 auto;
 }
 
 .git-operation-title-group {
   min-width: 0;
-}
-
-.git-operation-dialog h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.25;
 }
 
 .git-operation-subtitle,
@@ -1233,7 +1137,7 @@ code.git-commit-detail-value {
   overflow: hidden auto;
   padding: 6px;
   border: 1px solid var(--border-primary);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-primary);
 }
 
@@ -1279,15 +1183,7 @@ code.git-commit-detail-value {
 }
 
 .git-operation-actions button {
-  min-height: 31px;
-  padding: 5px 13px;
-  border: 1px solid var(--border-primary);
-  border-radius: 5px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease,
-    color 120ms ease;
+  min-height: var(--control-height);
 }
 
 .git-operation-cancel {
@@ -1300,19 +1196,8 @@ code.git-commit-detail-value {
   background: var(--bg-hover-alt);
 }
 
-.git-operation-confirm.danger {
-  border-color: #b64d58;
-  color: #fff;
-  background: #b64d58;
-}
-
-.git-operation-confirm.danger:hover {
-  border-color: #a23f49;
-  background: #a23f49;
-}
-
 .git-operation-actions button:focus-visible {
-  outline: 2px solid var(--text-secondary);
+  outline: 1px solid var(--accent-focus);
   outline-offset: 2px;
 }
 
@@ -1329,27 +1214,10 @@ code.git-commit-detail-value {
 .git-remotes-dialog {
   box-sizing: border-box;
   width: min(440px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 32px));
-  margin: auto;
-  padding: 0;
-  overflow: hidden auto;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-primary);
-  border-radius: 9px;
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.3);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-
-.git-remotes-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.52);
 }
 
 .git-remotes-content {
   display: grid;
-  gap: 13px;
-  padding: 18px;
-  font-size: 13px;
 }
 
 .git-remotes-heading {
@@ -1395,7 +1263,7 @@ code.git-commit-detail-value {
   min-width: 0;
   padding: 8px;
   border: 1px solid var(--border-primary);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-primary);
 }
 
@@ -1418,7 +1286,7 @@ code.git-commit-detail-value {
 
 .git-remotes-default {
   padding: 0 5px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--accent-fill);
   color: var(--text-white);
   font-size: 9px;
@@ -1450,7 +1318,7 @@ code.git-commit-detail-value {
   min-height: 24px;
   padding: 3px 9px;
   border: 1px solid var(--border-primary);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--text-primary);
   font: inherit;
@@ -1476,13 +1344,13 @@ code.git-commit-detail-value {
 }
 
 .git-remotes-row-button.danger {
-  border-color: rgba(182, 77, 88, 0.5);
-  color: #c9727c;
+  border-color: color-mix(in srgb, var(--state-error) 50%, transparent);
+  color: var(--state-error);
 }
 
 .git-remotes-row-button.danger:hover:not(:disabled) {
-  border-color: #b64d58;
-  background: rgba(182, 77, 88, 0.14);
+  border-color: var(--state-error);
+  background: color-mix(in srgb, var(--state-error) 14%, transparent);
 }
 
 .git-remotes-row-button.primary {
@@ -1512,7 +1380,7 @@ code.git-commit-detail-value {
 
 .git-remotes-error {
   margin: 0;
-  color: #c9727c;
+  color: var(--state-error);
   font-size: 11.5px;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -1543,7 +1411,7 @@ code.git-commit-detail-value {
   min-height: 30px;
   padding: 5px 9px;
   border: 1px solid var(--border-primary);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--bg-primary);
   color: var(--text-primary);
   font: inherit;
@@ -1564,7 +1432,7 @@ code.git-commit-detail-value {
   min-height: 30px;
   padding: 5px 13px;
   border: 1px solid var(--accent-fill);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--accent-fill);
   color: var(--text-white);
   font: inherit;
@@ -1590,27 +1458,10 @@ code.git-commit-detail-value {
 .git-clone-dialog {
   box-sizing: border-box;
   width: min(440px, calc(100vw - 32px));
-  max-height: min(560px, calc(100vh - 32px));
-  margin: auto;
-  padding: 0;
-  overflow: hidden auto;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-primary);
-  border-radius: 9px;
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.3);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-
-.git-clone-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.52);
 }
 
 .git-clone-content {
   display: grid;
-  gap: 11px;
-  padding: 18px;
-  font-size: 13px;
 }
 
 .git-clone-dialog .git-operation-badge {
@@ -1656,14 +1507,14 @@ code.git-commit-detail-value {
 .git-clone-progress-track {
   height: 5px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--bg-hover-alt);
 }
 
 .git-clone-progress-bar {
   height: 100%;
   width: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--accent-fill);
   transition: width 160ms ease;
 }

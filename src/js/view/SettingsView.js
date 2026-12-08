@@ -8,7 +8,7 @@ const SETTINGS_UI = Object.freeze([
     control: "quick-pick",
     options: [
       { value: "system", label: "System" },
-      { value: "dark", label: "Dark" },
+      { value: "dark", label: "NCE Midnight" },
       { value: "light", label: "Light" },
     ],
   },

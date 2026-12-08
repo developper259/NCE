@@ -206,14 +206,14 @@ test("native overlay dims with the modal scrim and restores afterwards", () => {
   setModalScrim(null, "version-manager", true);
   setNativeSource(null, "light", "light");
   const dimmedLight = overlays.at(-1).color;
-  assert.notEqual(dimmedLight, "#e7e9ed");
+  assert.notEqual(dimmedLight, "#edf0f4");
   setModalScrim(null, "version-manager", false);
-  assert.equal(overlays.at(-1).color, "#e7e9ed");
+  assert.equal(overlays.at(-1).color, "#edf0f4");
 
   // Malformed calls are rejected instead of corrupting the overlay state.
   assert.equal(setModalScrim(null, "", true), false);
   assert.equal(setModalScrim(null, 42, true), false);
-  assert.equal(overlays.at(-1).color, "#e7e9ed");
+  assert.equal(overlays.at(-1).color, "#edf0f4");
 });
 
 test("native application menu is kept only on macOS", () => {

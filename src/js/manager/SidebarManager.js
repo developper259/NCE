@@ -21,8 +21,14 @@ class SidebarManager {
       }
     } catch {}
 
-    this.width = 350;
-    this.selectorWidth = 48;
+    this.width = this.editor.domManager.getRootPixelToken(
+      "--sidebar-initial-width",
+      250,
+    );
+    this.selectorWidth = this.editor.domManager.getRootPixelToken(
+      "--activity-bar-width",
+      48,
+    );
 
     this.leftScroller = null;
     this.rightScroller = null;
@@ -106,16 +112,20 @@ class SidebarManager {
     for (const menuConfig of USERCONFIG_SIDEBAR_MENUS) {
       if (!this.isMenuVisible(menuConfig.id)) continue;
       const menu = this.menus.get(menuConfig.id);
-      const iconDiv = document.createElement("div");
+      const iconDiv = document.createElement("button");
+      iconDiv.type = "button";
       iconDiv.className = "sidebar-tab-icon";
       if (menu && menu.isOpen) {
         iconDiv.classList.add("active");
       }
       iconDiv.dataset.menuId = menuConfig.id;
       iconDiv.title = menuConfig.title;
+      iconDiv.setAttribute("aria-label", menuConfig.title);
+      iconDiv.setAttribute("aria-pressed", String(Boolean(menu && menu.isOpen)));
 
       const icon = document.createElement("i");
       icon.className = menuConfig.icon;
+      icon.setAttribute("aria-hidden", "true");
       iconDiv.appendChild(icon);
 
       fragment.appendChild(iconDiv);

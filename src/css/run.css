@@ -38,17 +38,17 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
+  height: 28px;
   padding: 0 9px 0 7px;
   border: 1px solid var(--border-primary);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 90ms ease, border-color 90ms ease, color 90ms ease;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .run-action-button:hover:not(:disabled) {
@@ -62,7 +62,7 @@
 }
 
 .run-action-button:focus-visible {
-  outline: 2px solid var(--accent-primary);
+  outline: 1px solid var(--accent-focus);
   outline-offset: 1px;
 }
 
@@ -90,7 +90,7 @@
 .run-action[data-mode="run"] .run-action-button:hover {
   background: var(--accent-fill);
   border-color: var(--accent-fill);
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 
 /* Running: Stop takes over, in the warning colour, not the accent. */
@@ -103,7 +103,7 @@
 .run-action[data-mode="stop"] .run-action-button:hover {
   background: var(--state-warning);
   border-color: var(--state-warning);
-  color: var(--bg-primary);
+  color: var(--text-on-warning);
 }
 
 /* Stop is a square, not a triangle. */
@@ -144,14 +144,14 @@
 }
 
 .run-panel-button {
-  height: 22px;
-  padding: 0 8px;
+  min-height: var(--control-height);
+  padding: 0 10px;
   border: 1px solid var(--border-primary);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
   line-height: 1;
   cursor: pointer;
 }
@@ -163,7 +163,7 @@
 }
 
 .run-panel-button:focus-visible {
-  outline: 2px solid var(--accent-primary);
+  outline: 1px solid var(--accent-focus);
   outline-offset: 1px;
 }
 
@@ -269,7 +269,7 @@
 .run-panel-error-action:hover:not(:disabled) {
   background: var(--accent-fill);
   border-color: var(--accent-fill);
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 
 /* ---- The log ----------------------------------------------------------- */
@@ -288,7 +288,7 @@
   overflow: auto;
   box-sizing: border-box;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-terminal);
   line-height: 1.5;
   /* Preserve the program's own whitespace, but never scroll sideways. */
   white-space: pre-wrap;

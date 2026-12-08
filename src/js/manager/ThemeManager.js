@@ -52,7 +52,7 @@ class ThemeManager {
     };
     const items = [
       { id: "system", label: "System", keywords: ["automatic", "os"] },
-      { id: "dark", label: "Dark", keywords: ["night"] },
+      { id: "dark", label: "NCE Midnight", keywords: ["dark", "night"] },
       { id: "light", label: "Light", keywords: ["day"] },
     ];
     quickPanel.open({

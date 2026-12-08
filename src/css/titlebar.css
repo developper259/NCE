@@ -22,8 +22,8 @@
   height: var(--titlebar-height);
   background: var(--titlebar-background);
   color: var(--titlebar-text);
-  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  font-size: 12px;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-ui);
   line-height: 1.2;
   z-index: 20;
   contain: layout style;
@@ -106,7 +106,7 @@
 
 .nce-titlebar button {
   border: 0;
-  font: var(--titlebar-font, 13px/1.4 var(--ui-font-stack));
+  font: 13px/1.4 var(--font-ui);
   color: inherit;
 }
 
@@ -157,8 +157,8 @@
   box-sizing: border-box;
   background: var(--menu-background);
   border: 1px solid var(--menu-border);
-  border-radius: 4px;
-  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.22);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 5px 14px var(--shadow-color);
   z-index: 22;
 }
 
@@ -175,7 +175,7 @@
   gap: 24px;
   padding: 0 9px;
   background: transparent;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   font-size: var(--titlebar-font-size);
   line-height: var(--titlebar-line-height);
   text-align: left;

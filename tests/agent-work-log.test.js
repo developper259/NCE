@@ -185,7 +185,8 @@ test("running and completed headers use the requested DOM and activity trees rem
   assert.doesNotMatch(row.className, /collapsed/);
   assert.doesNotMatch(css, /\.agent-activity-details-toggle|\.agent-sidebar-run-status-details/);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  assert.match(css, /animation-delay:\s*calc\(var\(--char-index\)\s*\*\s*68ms\)/);
+  assert.doesNotMatch(css, /animation-delay:\s*calc\(var\(--char-index\)/,
+    "the running label stays still during long work sessions");
 });
 
 test("rehydrated activity without a sessionId resolves its owning session safely", () => {

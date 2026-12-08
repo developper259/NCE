@@ -1062,7 +1062,7 @@ class SearchSidebar extends Sidebar {
     if (typeof FileIconResolver !== "undefined") {
       return FileIconResolver.colorFor(filename);
     }
-    return "#94A3B8";
+    return "var(--text-secondary)";
   }
 
   focusInput() {

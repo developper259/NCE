@@ -211,7 +211,9 @@ test("flattened tree excludes closed descendants and collapsed project", () => {
 
 test("row height remains synchronized with CSS", () => {
   const css = fs.readFileSync("src/css/sidebar/fileExplorer.css", "utf8");
-  assert.match(css, /--file-explorer-row-height:\s*22px/);
+  const variables = fs.readFileSync("src/css/var.css", "utf8");
+  assert.match(css, /--file-explorer-row-height:\s*var\(--explorer-row-height\)/);
+  assert.match(variables, /--explorer-row-height:\s*26px/);
   assert.match(css, /sidebar-project-title[\s\S]*text-overflow:\s*ellipsis/);
   assert.match(css, /sidebar-project-header:focus-visible/);
   assert.match(css, /sidebar-project-header\.has-workspace \.sidebar-project-title:hover/);

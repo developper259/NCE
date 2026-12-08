@@ -5,11 +5,21 @@ class SidebarResizer {
     this.currentResizer = null;
     this.startX = 0;
     this.startWidth = 0;
-    this.minWidth = 200;
-    this.maxWidth = 500;
+    this.minWidth = editor.domManager.getRootPixelToken(
+      "--sidebar-min-width",
+      200,
+    );
+    this.maxWidth = editor.domManager.getRootPixelToken(
+      "--sidebar-max-width",
+      420,
+    );
+    const initialWidth = editor.domManager.getRootPixelToken(
+      "--sidebar-initial-width",
+      250,
+    );
     this.requestedWidths = {
-      left: this.editor.domManager.getSidebarWidth("left") || 250,
-      right: this.editor.domManager.getSidebarWidth("right") || 250,
+      left: this.editor.domManager.getSidebarWidth("left") || initialWidth,
+      right: this.editor.domManager.getSidebarWidth("right") || initialWidth,
     };
 
     this.init();

@@ -8,6 +8,10 @@ const TextPositionIndex = loadGlobal(
   "src/js/types/TextPositionIndex.js",
   "TextPositionIndex",
 );
+const CursorController = loadGlobal(
+  "src/js/controller/CursorController.js",
+  "CursorController",
+);
 const normalizeBoundary = (text, column) =>
   Math.max(0, Math.min(column, text.length));
 const glyphOffsets = [0, 8, 19, 31, 44, 53];
@@ -435,4 +439,19 @@ test("secondary caret styling reuses the primary caret rule", () => {
   assert.match(stylesheet, /.editor-caret\s*,\s*\.editor-secondary-caret\s*\{[^}]*width:\s*2px/s);
   assert.match(stylesheet, /\.editor-caret\s*,\s*\.editor-secondary-caret\s*\{[^}]*background-color:\s*var\(--accent-caret\)/s);
   assert.doesNotMatch(stylesheet, /nce-caret-blink|animation[^;]*caret|caret[^}]*animation/i);
+});
+
+test("editor selections and highlights stay behind glyphs and match line height", () => {
+  const editor = { posY: 20 };
+  const cursor = new CursorController(editor);
+  assert.equal(cursor.mpY + 4, editor.posY);
+
+  const editorCss = fs.readFileSync(path.join(root, "src/css/editor.css"), "utf8");
+  const searchCss = fs.readFileSync(path.join(root, "src/css/SearchBar.css"), "utf8");
+  const lspCss = fs.readFileSync(path.join(root, "src/css/lsp.css"), "utf8");
+  assert.match(editorCss, /\.editor-output\s*\{[\s\S]*?z-index:\s*3;/);
+  assert.match(editorCss, /\.editor-output\s*\{[\s\S]*?background-color:\s*transparent;/);
+  assert.match(editorCss, /\.editor-select-highlight\s*\{[\s\S]*?z-index:\s*2;/);
+  assert.match(searchCss, /\.editor-search-highlight\s*\{[\s\S]*?z-index:\s*2;/);
+  assert.match(lspCss, /\.editor-highlight\s*\{[\s\S]*?z-index:\s*2;/);
 });

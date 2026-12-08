@@ -2116,6 +2116,7 @@ class GitSidebar extends Sidebar {
     if (typeof window === "undefined" || !window.matchMedia) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const token = ++this.riseAnimationToken;
+    const duration = this.getMotionDuration("--transition-standard", 160);
     const run = () => {
       if (token !== this.riseAnimationToken || this.destroyed) return;
       sections.forEach((section, index) => {
@@ -2125,12 +2126,12 @@ class GitSidebar extends Sidebar {
         if (!header || typeof header.animate !== "function") return;
         header.animate(
           [
-            { opacity: 0, transform: "translateY(10px)" },
+            { opacity: 0, transform: "translateY(4px)" },
             { opacity: 1, transform: "translateY(0)" },
           ],
           {
-            duration: 200,
-            delay: index * 24,
+            duration,
+            delay: index * Math.round(duration * 0.1),
             easing: "cubic-bezier(0.22, 1, 0.36, 1)",
             fill: "backwards",
           },
@@ -2147,6 +2148,7 @@ class GitSidebar extends Sidebar {
   animateDescendedSections(sections) {
     if (typeof window === "undefined" || !window.matchMedia) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const duration = this.getMotionDuration("--transition-standard", 160);
     // The pinned bar re-renders synchronously in renderList, so its headers
     // already exist here before paint; no animation frame is needed and the
     // slide-down starts from the first frame without a full-opacity flash.
@@ -2157,12 +2159,12 @@ class GitSidebar extends Sidebar {
       if (!header || typeof header.animate !== "function") return;
       header.animate(
         [
-          { opacity: 0, transform: "translateY(-10px)" },
+          { opacity: 0, transform: "translateY(-4px)" },
           { opacity: 1, transform: "translateY(0)" },
         ],
         {
-          duration: 200,
-          delay: index * 24,
+          duration,
+          delay: index * Math.round(duration * 0.1),
           easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           fill: "backwards",
         },
@@ -2193,16 +2195,17 @@ class GitSidebar extends Sidebar {
       // renders until the rows exist, then animate them exactly once.
       if (rows.length === 0) return;
       this.pendingItemSection = null;
+      const duration = this.getMotionDuration("--transition-fast", 120);
       rows.forEach((row, index) => {
         if (typeof row.animate !== "function") return;
         row.animate(
           [
-            { opacity: 0, transform: "translateY(6px)" },
-            { opacity: 1, transform: "translateY(0)" },
+            { opacity: 0 },
+            { opacity: 1 },
           ],
           {
-            duration: 180,
-            delay: Math.min(index, 10) * 20,
+            duration,
+            delay: Math.min(index, 4) * Math.round(duration * 0.1),
             easing: "cubic-bezier(0.22, 1, 0.36, 1)",
             fill: "backwards",
           },
@@ -2219,6 +2222,11 @@ class GitSidebar extends Sidebar {
       ? ".git-commit-row"
       : `.git-file-row[data-section="${section}"]`;
     return [...this.listLayer.querySelectorAll(selector)];
+  }
+
+  getMotionDuration(token, fallback) {
+    const duration = this.editor?.domManager?.getRootNumberToken?.(token, fallback);
+    return Number.isFinite(duration) ? duration : fallback;
   }
 
   setActionError(message) {

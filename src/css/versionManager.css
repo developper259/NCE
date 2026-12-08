@@ -6,9 +6,7 @@
   place-items: center;
   padding: 44px;
   box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.55);
-  /* No -webkit- alias: the minifier keeps only the prefixed form, which Chromium ignores. */
-  backdrop-filter: blur(6px);
+  background: var(--overlay-scrim);
   opacity: 0;
   transition: opacity 160ms ease;
 }
@@ -24,7 +22,7 @@
   background: var(--bg-secondary);
   color: var(--text-primary);
   border: 1px solid var(--border-secondary);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: 0 24px 64px var(--shadow-color);
   font-size: 13px;
   transform: translateY(8px) scale(0.985);
@@ -37,7 +35,7 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--space-2);
   padding: 12px 16px 11px;
   border-bottom: 1px solid var(--border-primary);
 }
@@ -61,7 +59,7 @@
   margin-left: auto;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-size: 14px;
@@ -183,7 +181,7 @@
 .nce-vm-button i { font-size: 12px; }
 .nce-vm-button:hover:not(:disabled) { border-color: var(--text-tertiary); background: var(--bg-hover-alt); }
 .nce-vm-button:disabled { opacity: 0.5; cursor: not-allowed; }
-.nce-vm-button-primary { border-color: var(--accent-fill); background: var(--accent-fill); color: #fff; }
+.nce-vm-button-primary { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--text-on-accent); }
 .nce-vm-button-primary:hover:not(:disabled) { border-color: var(--accent-fill-hover); background: var(--accent-fill-hover); }
 .nce-vm-button-danger { color: var(--state-error); }
 .nce-vm-button-danger:hover:not(:disabled) { border-color: var(--state-error); color: var(--state-error); }

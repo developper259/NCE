@@ -226,7 +226,7 @@
   font-size: 12px;
 }
 
-.markdown-view-host .markdown-view-status[data-state="error"] { color: var(--error, var(--text-secondary)); }
+.markdown-view-host .markdown-view-status[data-state="error"] { color: var(--state-error); }
 
 @media (max-width: 700px) {
   .markdown-preview-content { padding: 20px 20px 48px; }

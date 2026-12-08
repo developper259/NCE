@@ -34,4 +34,4 @@
 .picture-view-image.fit { max-width: 90%; max-height: 90%; }
 .picture-view-status { margin: auto; padding: 20px; color: var(--text-secondary); font-size: 13px; }
 .picture-view-status[hidden] { display: none; }
-.picture-view-status[data-state="error"] { color: var(--error, var(--text-secondary)); }
+.picture-view-status[data-state="error"] { color: var(--state-error); }

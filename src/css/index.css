@@ -1,6 +1,17 @@
 @font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/Inter/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "JetBrains Mono";
-  src: url("../assets/fonts/Jetbrains mono/webfonts/JetBrainsMono-Regular.woff2");
+  src: url("../assets/fonts/Jetbrains mono/webfonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
 }
 
 body, pre, code, .editor {
@@ -10,10 +21,30 @@ body, pre, code, .editor {
 body {
   margin: 0;
   background-color: var(--bg-workbench);
-  font-size: 18px;
-  font-family: "JetBrains Mono", sans-serif;
+  color: var(--text-primary);
+  font-size: var(--font-size-ui);
+  font-family: var(--font-ui);
+  line-height: 1.4;
   overflow: hidden;
   user-select: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: var(--font-ui);
+}
+
+input,
+select,
+textarea {
+  user-select: text;
+}
+
+:where(button, input, select, textarea, [role="button"], [role="menuitem"]):focus-visible {
+  outline: 1px solid var(--accent-focus);
+  outline-offset: 1px;
 }
 
 .box {

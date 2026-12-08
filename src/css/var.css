@@ -1,17 +1,111 @@
 :root {
-  /* Typography */
-  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  color-scheme: dark;
 
-  /* Background colors */
-  --bg-workbench: #141414;
-  --bg-primary: #181818;
-  --bg-secondary: #1e1e1e;
-  --bg-tertiary: #262626;
-  --bg-hover: #2c2c2c;
-  --bg-hover-alt: #242424;
-  --bg-active: #333333;
-  --terminal-surface: var(--bg-secondary);
+  /* NCE Midnight palette */
+  --bg-workbench: #11151b;
+  --bg-activity: #121720;
+  --bg-primary: #171d26;
+  --bg-secondary: #1b222c;
+  --bg-panel: #151b24;
+  --bg-tertiary: #202936;
+  --bg-hover: #202936;
+  --bg-hover-alt: #202936;
+  --bg-active: #25364b;
+  --tab-bar-background: #151b24;
+  --terminal-surface: var(--bg-panel);
+
+  --text-primary: #e7edf5;
+  --text-secondary: #a6b1c0;
+  --text-tertiary: #758194;
+  --text-disabled: #556174;
+  --text-selected: #e7edf5;
+  --text-white: #f4f7fb;
+
+  --accent-primary: #78afff;
+  --accent-hover: #91bdff;
+  --accent-focus: #80b4ff;
+  --accent-subtle: #20344c;
+  --accent-fill: var(--accent-primary);
+  --accent-fill-hover: var(--accent-hover);
+  --accent-fill-active: #6198e4;
+  --accent-caret: var(--accent-focus);
+  --text-on-accent: #11151b;
+  --text-on-warning: #11151b;
+
+  --border-primary: #2a3442;
+  --border-secondary: #202936;
+  --border-accent: var(--accent-primary);
+  --border-active: var(--accent-focus);
+
+  --state-success: #70c6a0;
+  --state-warning: #e6b86a;
+  --state-error: #e87985;
+  --state-info: #71b8e8;
+  --git-added: var(--state-success);
+  --git-deleted: var(--state-error);
+  --git-modified: var(--state-warning);
+  --git-conflict: #dc9a66;
+
+  /* Typography */
+  --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --ui-font-stack: var(--font-ui);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-size-ui: 13px;
+  --font-size-secondary: 12px;
+  --font-size-code: 14px;
+  --font-size-terminal: 13px;
+
+  /* Four-pixel spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Shared control geometry */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --control-height: 30px;
+  --input-height: 32px;
+  --sidebar-header-icon-control: 28px;
+  --icon-size: 16px;
+  --icon-size-large: 20px;
+  --activity-bar-width: 48px;
+  --sidebar-initial-width: 250px;
+  --sidebar-min-width: 200px;
+  --sidebar-max-width: 420px;
+  --titlebar-height: 36px;
+  --titlebar-controls-height: 35px;
+  --tab-bar-height: 38px;
+  --panel-header-height: 36px;
+  --statusbar-height: 24px;
+  --explorer-row-height: 26px;
+  --transition-fast: 120ms ease;
+  --transition-standard: 160ms ease;
+
+  /* NCE syntax colors: consumed by the bundled NSH highlighter adapter. */
+  --syntax-keyword: #c792ea;
+  --syntax-function: #dcdcaa;
+  --syntax-string: #ce9178;
+  --syntax-number: #b5cea8;
+  --syntax-variable: #9cdcfe;
+  --syntax-type: #4ec9b0;
+  --syntax-comment: #7f9b85;
+  --syntax-operator: #d4d4d4;
+
+  --selection-bg: #25364b;
+  --selection-bg-search: rgba(120, 175, 255, 0.28);
+  --settings-nav-active-bg: var(--bg-active);
+  --shadow-color: rgba(0, 0, 0, 0.34);
+  --overlay-scrim: rgba(0, 0, 0, 0.56);
+  --unsaved-indicator: var(--text-primary);
+  --tab-close-icon-color: var(--text-secondary);
+
+  /* Terminal ANSI colors retain xterm's recognizable palette. */
   --terminal-ansi-black: #000000;
   --terminal-ansi-red: #cd3131;
   --terminal-ansi-green: #0dbc79;
@@ -28,168 +122,137 @@
   --terminal-ansi-bright-magenta: #d670d6;
   --terminal-ansi-bright-cyan: #29b8db;
   --terminal-ansi-bright-white: #ffffff;
-  --tab-bar-background: #171717;
-  
-  /* Border colors */
-  --border-primary: #343434;
-  --border-secondary: #454545;
-  --border-accent: var(--accent-primary);
-  --border-active: var(--accent-primary);
 
-  
-  /* Text colors */
-  --text-primary: #d0d0d0;
-  --text-secondary: #a9a9a9;
-  --text-tertiary: #858b94;
-  --text-selected: #e0e0e0;
-  --text-white: #eeeeee;
-  
-  /* Accent colors */
-  --accent-primary: #0078d4;
-  --accent-fill: #0078d4;
-  --accent-fill-hover: #1a86df;
-  --accent-fill-active: #006cbd;
-  --accent-caret: orange;
-  
-  /* Selection colors */
-  --selection-bg: rgba(255, 255, 255, 0.1);
-  --selection-bg-search: rgba(38, 79, 120, 0.5);
-  
-  /* Scroller colors */
-  --scroller-bg: rgba(101, 101, 101, 0.5);
-  --scroller-bg-hover: rgba(101, 101, 101, 0.7);
-  
-  /* Other colors */
-  --shadow-color: black;
-  --unsaved-indicator: #eeeeee;
-  --tab-close-icon-color: #e3e3e3;
-  --settings-nav-active-bg: #262626;
+  --diff-added-bg: rgba(112, 198, 160, 0.12);
+  --diff-added-border: rgba(112, 198, 160, 0.24);
+  --diff-removed-bg: rgba(232, 121, 133, 0.1);
+  --diff-removed-border: rgba(232, 121, 133, 0.22);
+  --diff-modified-bg: rgba(230, 184, 106, 0.08);
+  --diff-modified-border: rgba(230, 184, 106, 0.18);
+  --diff-segment-added-bg: rgba(112, 198, 160, 0.22);
+  --diff-segment-added-text: #b9ead4;
+  --diff-segment-removed-bg: rgba(232, 121, 133, 0.18);
+  --diff-segment-removed-text: #ffc2c8;
+  --diff-focus-context-opacity: 0.72;
+  --diff-focus-added-bg: rgba(112, 198, 160, 0.16);
+  --diff-focus-removed-bg: rgba(232, 121, 133, 0.14);
 
-  --titlebar-controls-height: 35px;
-  --titlebar-height: 36px;
+  --scroller-bg: rgba(117, 129, 148, 0.48);
+  --scroller-bg-hover: rgba(166, 177, 192, 0.62);
+  --scroller-size: 12px;
+
   --titlebar-background: var(--bg-workbench);
-  --titlebar-border: var(--border-primary);
+  --titlebar-border: var(--border-secondary);
   --titlebar-text: var(--text-primary);
   --titlebar-text-muted: var(--text-secondary);
-  --titlebar-hover: var(--bg-hover-alt);
-  --titlebar-active: var(--bg-tertiary);
+  --titlebar-hover: var(--bg-hover);
+  --titlebar-active: var(--bg-active);
+  --titlebar-font-size: 13px;
+  --titlebar-line-height: 1.4;
   --menu-background: var(--bg-secondary);
-  --menu-border: var(--border-secondary);
+  --menu-border: var(--border-primary);
   --menu-hover: var(--bg-hover);
-  --menu-check: #d0d0d0;
-
-  /* Git status accents */
-  --git-added: #6fce97;
-  --git-deleted: #e5808a;
-  --git-modified: #d7ba7d;
-  --git-conflict: #e5a45a;
-
-  /* Git diff surfaces */
-  --diff-added-bg: rgba(95, 191, 127, 0.12);
-  --diff-added-border: rgba(95, 191, 127, 0.22);
-  --diff-removed-bg: rgba(224, 108, 117, 0.1);
-  --diff-removed-border: rgba(224, 108, 117, 0.2);
-  --diff-modified-bg: rgba(215, 186, 125, 0.08);
-  --diff-modified-border: rgba(215, 186, 125, 0.16);
-  --diff-segment-added-bg: rgba(95, 191, 127, 0.22);
-  --diff-segment-added-text: #a7f3d0;
-  --diff-segment-removed-bg: rgba(224, 108, 117, 0.18);
-  --diff-segment-removed-text: #fecaca;
-  --diff-focus-context-opacity: 0.72;
-  --diff-focus-added-bg: rgba(95, 191, 127, 0.16);
-  --diff-focus-removed-bg: rgba(224, 108, 117, 0.14);
-
-  /* Semantic UI states */
-  --state-info: var(--accent-primary);
-  --state-success: var(--git-added);
-  --state-warning: var(--git-conflict);
-  --state-error: var(--git-deleted);
-
-  --scroller-size: 15px;
+  --menu-check: var(--accent-primary);
 
   --output-height: calc(90% - 18px);
   --sidebar-height: calc(var(--output-height) + var(--file-manager-height));
-  --bottombar-height: 20px;
+  --bottombar-height: var(--statusbar-height);
   --bottom-panel-height: 0px;
-  --file-manager-height: 38px;
-  
-
-  --sidebar-selector-width: 49px;
+  --file-manager-height: var(--tab-bar-height);
+  --sidebar-selector-width: var(--activity-bar-width);
 }
 
-/* Dark remains the default palette above for a safe first paint. */
 :root[data-theme="light"] {
-  --bg-workbench: #e7e9ed;
-  --bg-primary: #f5f6f8;
+  color-scheme: light;
+
+  --bg-workbench: #edf0f4;
+  --bg-activity: #e6eaf0;
+  --bg-primary: #f4f6f9;
   --bg-secondary: #ffffff;
-  --bg-tertiary: #e8ebef;
-  --bg-hover: #e1e5ea;
-  --bg-hover-alt: #eef1f4;
-  --bg-active: #d5dbe2;
-  --tab-bar-background: #eef0f3;
+  --bg-panel: #f7f8fa;
+  --bg-tertiary: #e9edf2;
+  --bg-hover: #e7ecf2;
+  --bg-hover-alt: #edf1f5;
+  --bg-active: #dce8f7;
+  --tab-bar-background: #f2f4f7;
+  --terminal-surface: var(--bg-panel);
 
-  --terminal-ansi-black: #000000;
-  --terminal-ansi-red: #cd3131;
-  --terminal-ansi-green: #00bc00;
-  --terminal-ansi-yellow: #949800;
-  --terminal-ansi-blue: #0451a5;
-  --terminal-ansi-magenta: #bc05bc;
-  --terminal-ansi-cyan: #0598bc;
-  --terminal-ansi-white: #555555;
-  --terminal-ansi-bright-black: #666666;
-  --terminal-ansi-bright-red: #cd3131;
-  --terminal-ansi-bright-green: #14ce14;
-  --terminal-ansi-bright-yellow: #b5ba00;
-  --terminal-ansi-bright-blue: #0451a5;
-  --terminal-ansi-bright-magenta: #bc05bc;
-  --terminal-ansi-bright-cyan: #0598bc;
-  --terminal-ansi-bright-white: #a5a5a5;
+  --text-primary: #202833;
+  --text-secondary: #586575;
+  --text-tertiary: #778393;
+  --text-disabled: #9aa4b1;
+  --text-selected: #172333;
+  --text-white: #111820;
 
-  --border-primary: #d9dee5;
-  --border-secondary: #c2c9d2;
+  --accent-primary: #286cb6;
+  --accent-hover: #1d5eaa;
+  --accent-focus: #246bb7;
+  --accent-subtle: #dce8f7;
+  --accent-fill: var(--accent-primary);
+  --accent-fill-hover: var(--accent-hover);
+  --accent-fill-active: #174f91;
+  --accent-caret: #246bb7;
+  --text-on-accent: #ffffff;
+  --text-on-warning: #ffffff;
+
+  --border-primary: #d5dce5;
+  --border-secondary: #e3e7ed;
   --border-accent: var(--accent-primary);
-  --border-active: var(--accent-primary);
+  --border-active: var(--accent-focus);
 
-  --text-primary: #252a31;
-  --text-secondary: #59636f;
-  --text-tertiary: #7c8793;
-  --text-selected: #1d232a;
-  --text-white: #11161c;
-  --tab-close-icon-color: #4f5965;
-  --settings-nav-active-bg: #d5dbe2;
+  --state-success: #21784d;
+  --state-warning: #946200;
+  --state-error: #b4384b;
+  --state-info: #17668f;
+  --git-added: var(--state-success);
+  --git-deleted: var(--state-error);
+  --git-modified: var(--state-warning);
+  --git-conflict: #9b551a;
 
-  --accent-primary: #0067b8;
-  --accent-fill: #4da3ff;
-  --accent-fill-hover: #3d94eb;
-  --accent-fill-active: #2f88dc;
-  --accent-caret: #b05a00;
+  --selection-bg: rgba(40, 108, 182, 0.17);
+  --selection-bg-search: rgba(40, 108, 182, 0.23);
+  --settings-nav-active-bg: #dce8f7;
+  --shadow-color: rgba(25, 38, 54, 0.18);
+  --overlay-scrim: rgba(20, 30, 44, 0.36);
+  --unsaved-indicator: #202833;
+  --tab-close-icon-color: #586575;
 
-  --selection-bg: rgba(0, 103, 184, 0.16);
-  --selection-bg-search: rgba(0, 103, 184, 0.2);
-  --scroller-bg: rgba(90, 102, 116, 0.35);
-  --scroller-bg-hover: rgba(90, 102, 116, 0.5);
-  --shadow-color: rgba(25, 35, 45, 0.22);
-  --unsaved-indicator: #222b35;
-  --menu-check: #0067b8;
+  --terminal-ansi-green: #008f5a;
+  --terminal-ansi-yellow: #8a7600;
+  --terminal-ansi-blue: #0451a5;
+  --terminal-ansi-magenta: #a327a3;
+  --terminal-ansi-cyan: #007f9e;
+  --terminal-ansi-white: #555555;
+  --terminal-ansi-bright-red: #b4384b;
+  --terminal-ansi-bright-green: #0a9c5e;
+  --terminal-ansi-bright-yellow: #9b8700;
+  --terminal-ansi-bright-blue: #0451a5;
+  --terminal-ansi-bright-magenta: #a327a3;
+  --terminal-ansi-bright-cyan: #007f9e;
+  --terminal-ansi-bright-white: #333333;
 
-  /* Git status accents */
-  --git-added: #1a7f37;
-  --git-deleted: #c93c47;
-  --git-modified: #8f6400;
-  --git-conflict: #b45309;
-
-  /* Git diff surfaces */
-  --diff-added-bg: rgba(26, 127, 55, 0.1);
-  --diff-added-border: rgba(26, 127, 55, 0.22);
-  --diff-removed-bg: rgba(201, 60, 71, 0.08);
-  --diff-removed-border: rgba(201, 60, 71, 0.2);
-  --diff-modified-bg: rgba(143, 100, 0, 0.06);
-  --diff-modified-border: rgba(143, 100, 0, 0.16);
-  --diff-segment-added-bg: rgba(26, 127, 55, 0.14);
-  --diff-segment-added-text: #0f5132;
-  --diff-segment-removed-bg: rgba(201, 60, 71, 0.12);
-  --diff-segment-removed-text: #842029;
+  --diff-added-bg: rgba(33, 120, 77, 0.1);
+  --diff-added-border: rgba(33, 120, 77, 0.22);
+  --diff-removed-bg: rgba(180, 56, 75, 0.08);
+  --diff-removed-border: rgba(180, 56, 75, 0.2);
+  --diff-modified-bg: rgba(148, 98, 0, 0.07);
+  --diff-modified-border: rgba(148, 98, 0, 0.16);
+  --diff-segment-added-bg: rgba(33, 120, 77, 0.14);
+  --diff-segment-added-text: #155734;
+  --diff-segment-removed-bg: rgba(180, 56, 75, 0.12);
+  --diff-segment-removed-text: #8b2637;
   --diff-focus-context-opacity: 0.68;
-  --diff-focus-added-bg: rgba(26, 127, 55, 0.12);
-  --diff-focus-removed-bg: rgba(201, 60, 71, 0.1);
+  --diff-focus-added-bg: rgba(33, 120, 77, 0.12);
+  --diff-focus-removed-bg: rgba(180, 56, 75, 0.1);
+
+  --scroller-bg: rgba(91, 105, 121, 0.34);
+  --scroller-bg-hover: rgba(91, 105, 121, 0.5);
+  --titlebar-background: var(--bg-workbench);
+  --titlebar-border: var(--border-primary);
+  --titlebar-hover: var(--bg-hover);
+  --titlebar-active: var(--bg-active);
+  --menu-background: #ffffff;
+  --menu-border: var(--border-primary);
+  --menu-hover: var(--bg-hover);
+  --menu-check: var(--accent-primary);
 }

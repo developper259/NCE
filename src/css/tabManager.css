@@ -12,7 +12,7 @@
 	left: var(--sidebar-selector-width);
 	right: 0;
 	width: auto;
-	height: var(--file-manager-height);
+	height: var(--tab-bar-height);
 	bottom: calc(2px + 90%);
 	box-sizing: border-box;
 	background-color: var(--tab-bar-background);
@@ -37,7 +37,7 @@
 	scrollbar-width: none;
 	height: 100%;
 	width: auto;
-	box-shadow: inset 0 -1px 0 var(--border-primary);
+		box-shadow: inset 0 -1px 0 var(--border-secondary);
 }
 
 /*
@@ -49,7 +49,7 @@
 	display: flex;
 	align-items: center;
 	padding: 0 6px;
-	box-shadow: inset 0 -1px 0 var(--border-primary);
+		box-shadow: inset 0 -1px 0 var(--border-secondary);
 }
 
 .file-manager .files-ul::-webkit-scrollbar {
@@ -68,19 +68,25 @@
 	white-space: nowrap;
 	cursor: pointer;
 	color: var(--text-secondary);
-	border-right: 1px solid var(--border-primary);
-	border-bottom: 1px solid var(--border-primary);
+	border-right: 1px solid var(--border-secondary);
+	border-bottom: 1px solid var(--border-secondary);
 }
 
 .file-manager .files-ul .file-el-title {
-	font-size: 14px;
-	margin-left: 10px;
+	font-size: 13px;
+	margin-left: 12px;
 }
 
 .file-manager .file-el .file-el-btn {
-	margin-left: 15px;
-	padding: 2px;
-	border-radius: 6px;
+	width: 22px;
+	height: 22px;
+	margin-left: 8px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--tab-close-icon-color);
+	font: inherit;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -134,7 +140,7 @@
 
 .file-manager .files-ul .file-active {
 	background-color: var(--bg-secondary);
-	border-top: 1px solid var(--border-active);
+	border-top: 1px solid var(--accent-primary);
 	border-bottom-color: var(--bg-secondary);
 	color: var(--text-primary);
 	z-index: 2;

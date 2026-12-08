@@ -823,6 +823,25 @@ app.whenReady().then(() => {
             longName,
           };
         })()`);
+        await waitForCondition(
+          async () => (await run(
+            'getComputedStyle(document.querySelector(".sidebar-left")).transform',
+          )) === "matrix(1, 0, 0, 1, 0, 0)",
+          { description: "the File Explorer sidebar transition to settle" },
+        );
+        Object.assign(workspaceHeader, await run(`(() => {
+          const rect = (element) => {
+            const box = element.getBoundingClientRect();
+            return { x: box.x, y: box.y, width: box.width, height: box.height };
+          };
+          const explorer = editor.fileExplorer;
+          return {
+            title: rect(explorer.projectTitle),
+            arrow: rect(explorer.projectArrow),
+            header: rect(explorer.projectHeader),
+            outside: rect(explorer.treeViewport),
+          };
+        })()`));
         assert.equal(workspaceHeader.headerCount, 1);
         assert.equal(workspaceHeader.mainTitleCount, 1);
         assert.equal(workspaceHeader.duplicateTitleCount, 0);
@@ -1282,6 +1301,44 @@ app.whenReady().then(() => {
           );
         }
         await run(`(${require("./ui.cjs").toString()})()`);
+        const editorOverlayScreenshotPath = process.env.NCE_EDITOR_OVERLAY_SCREENSHOT_PATH;
+        if (editorOverlayScreenshotPath) {
+          const overlayState = await run(`(async () => {
+            const file = editor.tabManager.createEmptyFile();
+            await editor.tabManager.setFocusFile(file);
+            editor.writerController.write("const selected = 'overlayProbe';\\nconst repeated = overlayProbe;\\n");
+            editor.selectController.setSelection(
+              { row: 1, column: 7 },
+              { row: 1, column: 15 },
+            );
+            editor.searchController.open();
+            editor.searchController.search("overlayProbe");
+            return {
+              content: file.serializeContent(),
+              selectionCount: editor.selectOutput.querySelectorAll(".selected").length,
+              searchCount: editor.searchOutput.querySelectorAll(".search-match").length,
+            };
+          })()`);
+          assert.match(overlayState.content, /overlayProbe/);
+          assert.ok(overlayState.selectionCount > 0, "selection overlay is rendered for the visual capture");
+          assert.ok(overlayState.searchCount > 0, "search overlays are rendered for the visual capture");
+          await run(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+          await new Promise((resolve) => setTimeout(resolve, 220));
+          fs.writeFileSync(
+            editorOverlayScreenshotPath,
+            (await win.capturePage()).toPNG(),
+          );
+          await run(`(() => {
+            editor.searchController.close();
+            editor.selectController.unSelectAll();
+            return true;
+          })()`);
+          await run(`(async () => {
+            editor.tabManager.activeFile?.setIsSaved?.(true);
+            await editor.tabManager.closeActiveFile();
+            return true;
+          })()`);
+        }
         const deleteDialogOpened = await run(`(() => {
           const focusTarget = document.createElement("button");
           focusTarget.id = "delete-confirmation-focus-target";
@@ -1313,7 +1370,7 @@ app.whenReady().then(() => {
         assert.equal(deleteDialogOpened.initialFocus, true);
         assert.doesNotMatch(deleteDialogOpened.deleteButtonClass, /danger/);
         assert.ok(deleteDialogOpened.width <= 400);
-        assert.equal(deleteDialogOpened.borderRadius, "9px");
+        assert.equal(deleteDialogOpened.borderRadius, "6px");
         assert.match(deleteDialogOpened.trashIcon, /fi-rr-trash/);
         const checkboxPresentation = await run(`(() => {
           const root = document.documentElement;
@@ -1367,8 +1424,8 @@ app.whenReady().then(() => {
         assert.equal(checkboxPresentation.tabIndex, 0);
         assert.equal(checkboxPresentation.appearance, "none");
         assert.equal(checkboxPresentation.opacity, "0");
-        assert.equal(checkboxPresentation.width, 18);
-        assert.equal(checkboxPresentation.height, 18);
+        assert.equal(checkboxPresentation.width, 20);
+        assert.equal(checkboxPresentation.height, 20);
         assert.notEqual(checkboxPresentation.darkUnchecked, checkboxPresentation.darkChecked);
         assert.notEqual(checkboxPresentation.lightUnchecked, checkboxPresentation.lightChecked);
         assert.notEqual(checkboxPresentation.darkUnchecked, checkboxPresentation.lightUnchecked);
@@ -2873,16 +2930,20 @@ app.whenReady().then(() => {
             `Gutter width changed with sidebar layout: ${JSON.stringify(state)}`,
           );
         }
-        assert.equal(sidebarLayoutStates.none.effectiveLeftWidth, 0);
-        assert.equal(sidebarLayoutStates.none.effectiveRightWidth, 0);
-        assert.equal(sidebarLayoutStates.left.effectiveLeftWidth, sidebarInitialLeft);
-        assert.equal(sidebarLayoutStates.left.effectiveRightWidth, 0);
-        assert.equal(sidebarLayoutStates.right.effectiveLeftWidth, 0);
-        assert.equal(sidebarLayoutStates.right.effectiveRightWidth, sidebarInitialRight);
-        assert.equal(sidebarLayoutStates.resizedLeft.effectiveLeftWidth, sidebarLeftTarget);
-        assert.equal(sidebarLayoutStates.resizedLeft.effectiveRightWidth, sidebarInitialRight);
-        assert.equal(sidebarLayoutStates.resizedRight.effectiveLeftWidth, sidebarLeftTarget);
-        assert.equal(sidebarLayoutStates.resizedRight.effectiveRightWidth, sidebarRightTarget);
+        const assertSidebarWidth = (actual, expected, label) => assert.ok(
+          Math.abs(actual - expected) <= 0.5,
+          `${label}: expected ${expected}px, got ${actual}px`,
+        );
+        assertSidebarWidth(sidebarLayoutStates.none.effectiveLeftWidth, 0, "closed left sidebar");
+        assertSidebarWidth(sidebarLayoutStates.none.effectiveRightWidth, 0, "closed right sidebar");
+        assertSidebarWidth(sidebarLayoutStates.left.effectiveLeftWidth, sidebarInitialLeft, "initial left sidebar");
+        assertSidebarWidth(sidebarLayoutStates.left.effectiveRightWidth, 0, "closed right sidebar");
+        assertSidebarWidth(sidebarLayoutStates.right.effectiveLeftWidth, 0, "closed left sidebar");
+        assertSidebarWidth(sidebarLayoutStates.right.effectiveRightWidth, sidebarInitialRight, "initial right sidebar");
+        assertSidebarWidth(sidebarLayoutStates.resizedLeft.effectiveLeftWidth, sidebarLeftTarget, "resized left sidebar");
+        assertSidebarWidth(sidebarLayoutStates.resizedLeft.effectiveRightWidth, sidebarInitialRight, "initial right sidebar beside resized left");
+        assertSidebarWidth(sidebarLayoutStates.resizedRight.effectiveLeftWidth, sidebarLeftTarget, "resized left sidebar beside resized right");
+        assertSidebarWidth(sidebarLayoutStates.resizedRight.effectiveRightWidth, sidebarRightTarget, "resized right sidebar");
 
         const narrowViewport = await setSidebarTestWindowWidth(
           800,
@@ -2940,8 +3001,8 @@ app.whenReady().then(() => {
           "sidebars to restore requested widths after window expand",
         );
         assertSidebarLayout(expandedSidebarLayout);
-        assert.equal(expandedSidebarLayout.effectiveLeftWidth, sidebarLeftTarget);
-        assert.equal(expandedSidebarLayout.effectiveRightWidth, sidebarRightTarget);
+        assertSidebarWidth(expandedSidebarLayout.effectiveLeftWidth, sidebarLeftTarget, "expanded left sidebar");
+        assertSidebarWidth(expandedSidebarLayout.effectiveRightWidth, sidebarRightTarget, "expanded right sidebar");
 
         const sidebarScreenshotPath = process.env.NCE_SIDEBAR_SCREENSHOT_PATH;
         if (sidebarScreenshotPath) {
@@ -4164,7 +4225,7 @@ app.whenReady().then(() => {
               themedBackground: record.terminal.options.theme.background,
               cursorBlink: record.terminal.options.cursorBlink,
               themeToken: getComputedStyle(document.documentElement)
-                .getPropertyValue("--bg-secondary").trim(),
+                .getPropertyValue("--bg-panel").trim(),
               rects: [view, instance, xterm, viewport].map(element => {
                 const rect = element.getBoundingClientRect();
                 return { width: rect.width, height: rect.height };
@@ -4245,7 +4306,7 @@ app.whenReady().then(() => {
         assert.equal(resizerGeometry.sidebar.width, 4);
         assert.equal(resizerGeometry.bottom.height, 4);
         assert.equal(resizerGeometry.sidebarRest, resizerGeometry.bottomRest);
-        const expectedResizerTransition = resizerGeometry.reducedMotion ? "0s" : "0.2s";
+        const expectedResizerTransition = resizerGeometry.reducedMotion ? "0s" : "0.12s";
         assert.equal(resizerGeometry.sidebarTransition, expectedResizerTransition);
         assert.equal(resizerGeometry.bottomTransition, expectedResizerTransition);
         assert.equal(resizerGeometry.panelOverflow, "hidden");

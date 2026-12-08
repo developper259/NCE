@@ -1938,6 +1938,7 @@ test("GitSidebar rise animation staggers a fade/slide and honors reduced motion"
   const context = {
     riseAnimationToken: 0,
     destroyed: false,
+    getMotionDuration: AnimatedSidebar.prototype.getMotionDuration,
     listLayer: {
       querySelector: (selector) => {
         const match = selector.match(/data-section="(\w+)"/);
@@ -1962,9 +1963,10 @@ test("GitSidebar rise animation staggers a fade/slide and honors reduced motion"
   flush();
   assert.deepEqual(animations.map((entry) => entry.section), ["changes", "staged", "history"]);
   animations.forEach((entry, index) => {
-    assert.equal(entry.options.delay, index * 24);
+    assert.equal(entry.options.duration, 160);
+    assert.equal(entry.options.delay, index * 16);
     assert.equal(entry.options.fill, "backwards");
-    assert.deepEqual(toPlain(entry.keyframes[0]), { opacity: 0, transform: "translateY(10px)" });
+    assert.deepEqual(toPlain(entry.keyframes[0]), { opacity: 0, transform: "translateY(4px)" });
     assert.deepEqual(toPlain(entry.keyframes[1]), { opacity: 1, transform: "translateY(0)" });
   });
 
@@ -2008,6 +2010,7 @@ test("GitSidebar descent animation slides headers down and honors reduced motion
     });
   }
   const context = {
+    getMotionDuration: AnimatedSidebar.prototype.getMotionDuration,
     collapsedBar: {
       querySelector: (selector) => {
         const match = selector.match(/data-section="(\w+)"/);
@@ -2027,9 +2030,10 @@ test("GitSidebar descent animation slides headers down and honors reduced motion
   animate.call(context, ["changes", "staged", "history"]);
   assert.deepEqual(animations.map((entry) => entry.section), ["changes", "staged", "history"]);
   animations.forEach((entry, index) => {
-    assert.equal(entry.options.delay, index * 24);
+    assert.equal(entry.options.duration, 160);
+    assert.equal(entry.options.delay, index * 16);
     assert.equal(entry.options.fill, "backwards");
-    assert.deepEqual(toPlain(entry.keyframes[0]), { opacity: 0, transform: "translateY(-10px)" });
+    assert.deepEqual(toPlain(entry.keyframes[0]), { opacity: 0, transform: "translateY(-4px)" });
     assert.deepEqual(toPlain(entry.keyframes[1]), { opacity: 1, transform: "translateY(0)" });
   });
 
@@ -2107,6 +2111,7 @@ test("GitSidebar item animation staggers rows, caps delay, and waits for async r
     itemAnimationToken: 0,
     pendingItemSection: null,
     destroyed: false,
+    getMotionDuration: AnimatedSidebar.prototype.getMotionDuration,
     collapsed: { changes: false, staged: false, history: false },
     scheduleItemAnimation: schedule,
     getSectionItemRows: getRows,
@@ -2136,7 +2141,7 @@ test("GitSidebar item animation staggers rows, caps delay, and waits for async r
   assert.equal(context.pendingItemSection, null);
   assert.equal(frames.length, 0);
 
-  // Opening Changes animates its visible file rows with a capped stagger.
+  // Opening Changes fades visible rows quickly with a short capped stagger.
   reduceMotion = false;
   request.call(context, "changes");
   assert.equal(context.pendingItemSection, "changes");
@@ -2146,10 +2151,11 @@ test("GitSidebar item animation staggers rows, caps delay, and waits for async r
   assert.equal(context.pendingItemSection, null, "the request is consumed once rows animate");
   assert.equal(animations.length, 3);
   animations.forEach((entry, index) => {
-    assert.equal(entry.options.delay, Math.min(index, 10) * 20);
+    assert.equal(entry.options.duration, 120);
+    assert.equal(entry.options.delay, Math.min(index, 4) * 12);
     assert.equal(entry.options.fill, "backwards");
-    assert.deepEqual(toPlain(entry.keyframes[0]), { opacity: 0, transform: "translateY(6px)" });
-    assert.deepEqual(toPlain(entry.keyframes[1]), { opacity: 1, transform: "translateY(0)" });
+    assert.deepEqual(toPlain(entry.keyframes[0]), { opacity: 0 });
+    assert.deepEqual(toPlain(entry.keyframes[1]), { opacity: 1 });
   });
 
   // History commits are not rendered yet: the request stays pending across frames.

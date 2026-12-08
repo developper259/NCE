@@ -1,6 +1,6 @@
 .page-scroller {
   position: absolute;
-  background-color: transparent !important;
+  background-color: transparent;
   z-index: 4;
   overflow-x: hidden;
   cursor: default;
@@ -39,13 +39,13 @@
 
 .page-scroller-item {
   position: absolute;
-  background-color: rgba(180, 180, 180, 0.4) !important;
+  background-color: var(--scroller-bg);
   touch-action: none;
 }
 
 .page-scroller-item:hover,
 .page-scroller-item:active {
-  background-color: rgba(180, 180, 180, 0.6) !important;
+  background-color: var(--scroller-bg-hover);
 }
 
 .page-scroller-vertical .page-scroller-item {

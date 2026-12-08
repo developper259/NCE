@@ -1274,8 +1274,8 @@ test("bundle, stylesheet, sidebar and icon wiring stay consistent", () => {
   const sidebarCss = read("src/css/sidebar.css");
   assert.match(
     sidebarCss,
-    /\.sidebar-version-manager-icon\s*\{[^}]*background:\s*transparent/,
-    "the Version Manager icon button must not keep the native light button chrome",
+    /\.sidebar-tab-icon\s*\{[^}]*background:\s*transparent/,
+    "shared Activity Bar buttons must not keep native light button chrome",
   );
 
   const eventSource = read("src/js/core/Event.js");

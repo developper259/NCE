@@ -110,13 +110,11 @@ test("Opening the lazy sidebar clears the previous failure and re-attempts the l
   assert.equal(sidebar.refreshes, 1, "the menu is refreshed to show the error state");
 });
 
-test("Lazy shell styles use theme tokens, shimmer, and reduced motion", () => {
+test("Lazy shell placeholders use theme tokens without decorative motion", () => {
   const css = fs.readFileSync(path.join(root, "src/css/sidebar/agent.css"), "utf8");
   const lazy = fs.readFileSync(path.join(root, "src/js/main/LazyAgentSidebar.js"), "utf8");
-  assert.match(css, /\.agent-lazy-line\s*\{[\s\S]*?linear-gradient\([\s\S]*?var\(--bg-hover-alt\)/);
-  assert.match(css, /animation:\s*agent-lazy-shimmer/);
-  assert.match(css, /@keyframes agent-lazy-shimmer/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.agent-lazy-line\s*\{\s*animation:\s*none/);
+  assert.match(css, /\.agent-lazy-line\s*\{[\s\S]*?background:\s*var\(--bg-hover\)/);
+  assert.doesNotMatch(css, /agent-lazy-shimmer|linear-gradient\(/);
   assert.match(css, /\.agent-lazy-bubble-user\s*\{[\s\S]*?var\(--bg-tertiary\)/);
   assert.doesNotMatch(lazy, /AgentStatePresenter/, "the core shell cannot depend on the lazy agent bundle");
 });

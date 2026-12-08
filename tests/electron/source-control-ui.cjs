@@ -42,6 +42,7 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
     }
     throw Error(`Timed out waiting for ${description}`);
   };
+  let observedEntranceKeyframes = null;
   // The virtual list renders on its own animation frame, which loaded CI
   // runners can delay past a fixed frame wait. Wait for the exact element
   // before clicking so an interaction cannot race a pending render (or a
@@ -52,7 +53,7 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
     element.click();
     return element;
   };
-  // Entrance animations here are 180-200ms with fill:"backwards", so once one
+  // Entrance animations here are 120-160ms with fill:"backwards", so once one
   // finishes getAnimations() drops it. Polling for playState === "running"
   // therefore assumes the renderer never stalls longer than the animation,
   // which a loaded Windows runner does: the poll then waits out its whole
@@ -61,6 +62,8 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
   // was animated rather than about catching it mid-flight.
   const entranceKeyframes = (element) => {
     if (!element) return null;
+    const observed = observedEntranceKeyframes?.get(element);
+    if (observed) return observed;
     const animations = element.getAnimations();
     if (!animations.length) return null;
     const running = animations.find((animation) => animation.playState === "running");
@@ -923,6 +926,12 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
     "both headers start pinned before the rise animation check",
   );
   const originalMatchMedia = window.matchMedia;
+  const originalAnimate = Element.prototype.animate;
+  observedEntranceKeyframes = new WeakMap();
+  Element.prototype.animate = function observeEntranceAnimation(keyframes, options) {
+    observedEntranceKeyframes.set(this, keyframes);
+    return originalAnimate.call(this, keyframes, options);
+  };
   window.matchMedia = (query) => ({
     matches: false,
     media: query,
@@ -954,10 +963,15 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
 
     // History commit items animate in once the async load renders them.
     await waitFor(() => !git.history.loading, "History commits to load");
-    const commitKeyframes = await waitForEntranceKeyframes(
-      () => git.listLayer.querySelector(".git-commit-row"),
-      "a History commit item to play its entrance animation",
-    );
+    let commitKeyframes;
+    try {
+      commitKeyframes = await waitForEntranceKeyframes(
+        () => git.listLayer.querySelector(".git-commit-row"),
+        "a History commit item to play its entrance animation",
+      );
+    } catch (error) {
+      throw Error(`${error.message} (loaded=${git.history.loaded}, loading=${git.history.loading}, commits=${git.history.commits.length}, rows=${git.listLayer.querySelectorAll(".git-commit-row").length}, pending=${git.pendingItemSection})`);
+    }
     check(
       Array.isArray(commitKeyframes) && commitKeyframes.length >= 2 &&
         commitKeyframes.some((frame) => Number(frame.opacity) === 0),
@@ -1022,6 +1036,8 @@ module.exports = async function exerciseSourceControlUI(workspace, stage = "repo
       "the accordion returns to Changes expanded with History pinned",
     );
   } finally {
+    Element.prototype.animate = originalAnimate;
+    observedEntranceKeyframes = null;
     window.matchMedia = originalMatchMedia;
   }
 

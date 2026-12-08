@@ -10,7 +10,7 @@
   display: flex;
   flex-direction: row;
   justify-content: space-between;
-  background-color: var(--bg-primary);
+  background-color: var(--bg-panel);
 }
 
 .bottomBar section,
@@ -23,9 +23,9 @@
 
 .bottomBar-el {
   color: var(--text-primary);
-  font-size: 13px;
-  height: 21px;
-  padding: 0 10px;
+  font-size: var(--font-size-secondary);
+  height: 100%;
+  padding: 0 8px;
   display: flex;
   align-items: center;
 }
@@ -33,6 +33,12 @@
 .bottomBar-el:hover {
   background-color: var(--bg-hover);
   cursor: pointer;
+}
+
+.bottomBar-el:focus-visible,
+.bottomBar-scroller:focus-visible {
+  outline: 1px solid var(--accent-focus);
+  outline-offset: -2px;
 }
 
 .bottomBar-el[hidden] { display: none; }
@@ -46,7 +52,7 @@
   color: var(--text-secondary);
   background: transparent;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
   cursor: pointer;
 }
 .bottomBar-terminal-toggle[hidden] { display: none; }
@@ -80,7 +86,7 @@
   color: var(--text-secondary);
   background: transparent;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
   line-height: 1;
   cursor: pointer;
 }
@@ -130,7 +136,7 @@
   margin-left: 4px;
   padding: 0 6px;
   color: var(--text-tertiary);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1;
   cursor: pointer;
   user-select: none;
@@ -193,5 +199,5 @@
 .bottomBar-el,
 .bottomBar-scroller,
 .bottomBar section {
-  margin: 0 5px;
+  margin: 0 2px;
 }

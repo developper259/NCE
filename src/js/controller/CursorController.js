@@ -6,7 +6,9 @@ class CursorController {
     this._column = 0;
     this.mX = 10; // diff X axis
     this.mY = 7; // diff Y axis
-    this.mpY = 19; // diff on calcul Y axis
+    // Overlay rows compensate the four-pixel top offset with `mpY + 4`.
+    // Keep that total equal to the editor's actual line height.
+    this.mpY = Math.max(0, (e.posY || 23) - 4);
     this.mpX = 10; // diff on calcul X axis
     this.viewPositionCache = null;
     this.renderedTextIndexCache = new WeakMap();

@@ -2354,16 +2354,13 @@ class AgentSidebar extends Sidebar {
         checkIcon.style.opacity = isActive ? "1" : "0";
 
         const textWrap = document.createElement("div");
-        textWrap.style.display = "flex";
-        textWrap.style.flexDirection = "column";
-        textWrap.style.gap = "2px";
+        textWrap.className = "agent-sidebar-model-item-content";
 
         const titleSpan = document.createElement("span");
         titleSpan.textContent = m.name;
 
         const subSpan = document.createElement("span");
-        subSpan.style.fontSize = "9px";
-        subSpan.style.opacity = "0.6";
+        subSpan.className = "agent-sidebar-model-provider";
         subSpan.textContent = m.providerName;
 
         textWrap.appendChild(titleSpan);
@@ -3850,13 +3847,7 @@ class AgentSidebar extends Sidebar {
         cancelBtn.type = "button";
         cancelBtn.innerHTML = '<i class="fi fi-rr-cross-small"></i>';
         cancelBtn.title = "Annuler";
-        cancelBtn.style.background = "none";
-        cancelBtn.style.border = "none";
-        cancelBtn.style.color = "inherit";
-        cancelBtn.style.cursor = "pointer";
-        cancelBtn.style.padding = "0";
-        cancelBtn.style.display = "flex";
-        cancelBtn.style.alignItems = "center";
+        cancelBtn.className = "agent-sidebar-queued-cancel";
 
         cancelBtn.addEventListener("click", options.onCancel);
         status.appendChild(cancelBtn);

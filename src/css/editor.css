@@ -8,6 +8,10 @@
   box-sizing: border-box;
   overflow: hidden;
   background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: 20px;
   isolation: isolate;
 }
 
@@ -33,10 +37,11 @@
     cursor: pointer;
   }
   position: absolute;
-  background-color: var(--bg-secondary);
+  background-color: transparent;
   left: 50px;
   width: calc(100% - 50px);
   height: 100%;
+  z-index: 3;
   color: var(--text-primary);
   overflow: hidden;
   white-space: nowrap;
@@ -68,6 +73,7 @@
   white-space: pre;
   z-index: 3;
   overflow: hidden;
+  line-height: 20px;
 }
 
 .editor-select {
@@ -113,6 +119,9 @@
   box-sizing: border-box;
   background-color: var(--bg-secondary);
   color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-code);
+  line-height: 20px;
   z-index: 6;
   padding-right: 10px;
   text-align: right;
@@ -140,9 +149,9 @@
 }
 
 .insert-mode {
-  width: 12px;
+  width: 8px;
   height: 2px;
-  margin-left: 11px;
+  margin-left: 8px;
 }
 
 .line-selected {
