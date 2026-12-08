@@ -296,6 +296,27 @@
   tab-size: 4;
 }
 
+/*
+ * The log keeps its overflow, because the browser still does the scrolling.
+ * Only the bar is hidden: RunPanel.Scroller draws the app's own `.scroller`
+ * over the wrap instead, so this view scrolls like every other surface.
+ * The gutter is reserved so output never runs under the custom bar.
+ */
+.run-panel-log-custom-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-right: 20px;
+}
+
+.run-panel-log-custom-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.run-panel-log-custom-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
 .run-panel-log:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: -2px;

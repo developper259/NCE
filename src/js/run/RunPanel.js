@@ -136,6 +136,7 @@ class RunPanel {
     this.element.append(this.info, this.errorBlock, this.logWrap);
 
     this.log.addEventListener("scroll", () => this.syncFollow());
+    this.attachScroller();
 
     this.subscribeActiveTab();
     this.subscribe();
@@ -282,6 +283,44 @@ class RunPanel {
     return log;
   }
 
+  /**
+   * Draw the app's own scrollbar over the log instead of the native one.
+   *
+   * The log keeps its overflow so the browser still does the scrolling; only
+   * the bar is hidden (see `.run-panel-log` in run.css) and this object draws
+   * the shared `.scroller` in its place. Without a scroller manager, or before
+   * the panel is in the document, the native bar stays as the fallback: a
+   * missing scrollbar is worse than an unstyled one.
+   */
+  attachScroller() {
+    if (this.scroller || typeof RunPanelScroller !== "function") return false;
+    if (!this.logWrap?.isConnected && !this.element?.isConnected) return false;
+    this.scroller = new RunPanelScroller(
+      this.editor,
+      this.log,
+      this.logWrap,
+      this.log,
+    );
+    if (!this.scroller.vScroller) {
+      this.scroller = null;
+      return false;
+    }
+    this.log.classList.add("run-panel-log-custom-scroll");
+    return true;
+  }
+
+  /** Called when the panel becomes the visible one and when it is resized. */
+  refreshScroller() {
+    if (!this.scroller) this.attachScroller();
+    this.scroller?.refresh({ invalidateMetrics: true });
+  }
+
+  destroyScroller() {
+    this.scroller?.destroy();
+    this.scroller = null;
+    this.log?.classList.remove("run-panel-log-custom-scroll");
+  }
+
   buildJumpButton() {
     const button = document.createElement("button");
     button.type = "button";
@@ -401,18 +440,24 @@ class RunPanel {
   onOpen() {
     this.subscribe();
     this.render();
+    this.attachScroller();
+    this.refreshScroller();
   }
 
   onActivate() {
     this.subscribe();
     this.render();
+    this.refreshScroller();
   }
 
-  onDeactivate() {}
+  onDeactivate() {
+    this.scroller?.suspend();
+  }
 
   onClose() {}
 
   destroy() {
+    this.destroyScroller();
     this.unsubscribeEvents();
     if (typeof this.unsubscribeActiveTab === "function") this.unsubscribeActiveTab();
     this.unsubscribeActiveTab = null;
@@ -617,6 +662,7 @@ class RunPanel {
 
   scrollToEnd() {
     this.log.scrollTop = this.log.scrollHeight;
+    this.scroller?.syncFromViewport({ invalidateMetrics: true });
   }
 
   /** True when the view is close enough to the bottom to keep following. */
