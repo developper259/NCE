@@ -179,6 +179,8 @@ test("running and completed headers use the requested DOM and activity trees rem
   assert.equal(header.children[0].className, "agent-working-word");
   assert.equal(header.children[0].children.length, 8);
   assert.equal(header.children[1].className, "agent-work-duration");
+  assert.match(css.match(/\.agent-work-header\s*\{([^}]+)\}/)?.[1] || "", /top:\s*-2px/,
+    "the work duration label aligns with the top of its activity row");
   assert.equal(row.children[1].tagName, "UL");
   assert.equal(row.children[1].children[0].tagName, "LI");
   assert.equal(row.children[1].children[0].children[1].tagName, "UL");

@@ -778,6 +778,8 @@
 }
 
 .agent-work-header {
+  position: relative;
+  top: -2px;
   display: flex;
   align-items: baseline;
   gap: 5px;
