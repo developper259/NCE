@@ -125,13 +125,49 @@
 	background-color: var(--bg-active);
 }
 
+/*
+ * The unsaved dot takes the close button's slot, so it has to occupy exactly the
+ * same box: 22px square, `margin-left: 8px`, flush with the tab's right padding.
+ * The dot itself is drawn inside that box, the same way the close glyph is, so
+ * the title never runs into it and the right edge lines up with the close icon.
+ *
+ * It must not carry `right`: the box is already in normal flow, and an offset
+ * there shifted the dot out of its slot and over the file name.
+ */
 .file-manager .file-el .file-unsaved {
-	background-color: var(--unsaved-indicator);
+	background-color: transparent;
 	color: var(--text-white);
-	width: 7px;
-	height: 7px;
+}
+
+.file-manager .file-el .file-unsaved::before {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: 9px;
+	height: 9px;
 	border-radius: 50%;
-	right: 12px;
+	transform: translate(-50%, -50%);
+	background-color: var(--unsaved-indicator);
+	pointer-events: none;
+}
+
+/*
+ * Hovering the dot recolours the dot, as it always did. The generic button hover
+ * paints the whole 22px box, which behind a 9px dot reads as a square appearing
+ * out of nowhere, so the box is kept clear here and the circle takes the colour.
+ */
+.file-manager .file-el .file-unsaved:hover,
+.file-manager .file-el .file-unsaved:active {
+	background-color: transparent;
+}
+
+.file-manager .file-el .file-unsaved:hover::before {
+	background-color: var(--border-primary);
+}
+
+.file-manager .file-el .file-unsaved:active::before {
+	background-color: var(--bg-active);
 }
 
 .file-manager .files-ul .file-el:hover:not(.file-active) {
