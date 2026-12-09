@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
+const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { EventEmitter } = require("node:events");
@@ -214,6 +215,76 @@ test("native overlay dims with the modal scrim and restores afterwards", () => {
   assert.equal(setModalScrim(null, "", true), false);
   assert.equal(setModalScrim(null, 42, true), false);
   assert.equal(overlays.at(-1).color, "#edf0f4");
+});
+
+/**
+ * The OS paints the window controls itself, so the only way it can match the
+ * renderer's scrim is if the dimmed overlay is the theme's --overlay-scrim
+ * token composited over the overlay color. Comparing against that token is the
+ * assertion that was missing: the old code dimmed every theme with one black
+ * alpha, which looked right in Midnight and was visibly too dark in Light.
+ */
+test("the dimmed overlay matches each theme's own scrim token", () => {
+  const css = readFileSync(
+    path.join(__dirname, "..", "src", "css", "var.css"),
+    "utf8",
+  );
+  const scrimFor = (theme) => {
+    const selector = theme === "light" ? ':root[data-theme="light"] {' : ":root {";
+    const start = css.indexOf(selector);
+    assert.ok(start >= 0, `var.css declares ${theme} tokens`);
+    const end = css.indexOf("}", start);
+    const block = css.slice(start, end);
+    const match = block.match(/--overlay-scrim:\s*rgba\(([^)]+)\)/);
+    assert.ok(match, `var.css declares --overlay-scrim for ${theme}`);
+    const [r, g, b, alpha] = match[1].split(",").map((part) => Number(part.trim()));
+    return { channels: [r, g, b], alpha };
+  };
+
+  const { TITLEBAR_OVERLAY_THEME, TITLEBAR_OVERLAY_THEME_DIMMED } = loadMain(
+    "dist/ts/manager/TitleBarTheme.js",
+    {},
+  );
+  const composite = (hex, scrim) => {
+    const value = Number.parseInt(hex.slice(1), 16);
+    const base = [value >> 16, (value >> 8) & 0xff, value & 0xff];
+    return `#${base
+      .map((channel, index) =>
+        Math.round(channel * (1 - scrim.alpha) + scrim.channels[index] * scrim.alpha)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")}`;
+  };
+
+  for (const theme of ["dark", "light"]) {
+    const scrim = scrimFor(theme);
+    const base = TITLEBAR_OVERLAY_THEME[theme];
+    const dimmed = TITLEBAR_OVERLAY_THEME_DIMMED[theme];
+    assert.equal(
+      dimmed.color,
+      composite(base.color, scrim),
+      `${theme}: the dimmed overlay color is the scrim composited over the titlebar`,
+    );
+    assert.equal(
+      dimmed.symbolColor,
+      composite(base.symbolColor, scrim),
+      `${theme}: the dimmed symbol color follows the same scrim`,
+    );
+    assert.notEqual(dimmed.color, base.color, `${theme}: dimming changes the color`);
+  }
+
+  // The two themes must not collapse onto one value: that is exactly the bug.
+  assert.notEqual(
+    TITLEBAR_OVERLAY_THEME_DIMMED.light.color,
+    TITLEBAR_OVERLAY_THEME_DIMMED.dark.color,
+  );
+  // Light keeps more of its brightness than dark, because its scrim is weaker.
+  assert.ok(
+    Number.parseInt(TITLEBAR_OVERLAY_THEME_DIMMED.light.color.slice(1), 16) >
+      Number.parseInt(TITLEBAR_OVERLAY_THEME_DIMMED.dark.color.slice(1), 16),
+    "the light theme's dimmed overlay stays lighter than the dark one",
+  );
 });
 
 test("native application menu is kept only on macOS", () => {
