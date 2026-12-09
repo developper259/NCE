@@ -377,18 +377,7 @@ class AgentSidebar extends Sidebar {
       this.conversationLoadError = null;
       this.sessionListError = null;
       if (Array.isArray(loaded.summaries)) {
-        this.sessionSummaries = loaded.summaries
-          .filter((entry) => entry && typeof entry.id === "string")
-          .map((entry) => ({
-            id: entry.id,
-            title: typeof entry.title === "string" && entry.title ? entry.title : "New session",
-            createdAt: Number(entry.createdAt) || Date.now(),
-            lastActivityAt: Number(entry.lastActivityAt) || Number(entry.createdAt) || Date.now(),
-            messageCount: Number(entry.messageCount) || 0,
-            preview: typeof entry.preview === "string" ? entry.preview : "",
-            hasError: entry.hasError === true,
-            persisted: true,
-          }));
+        this.mergeLoadedSummaries(loaded.summaries);
       }
       if (Array.isArray(loaded.sessions) && loaded.sessions.length) {
         const restored = loaded.sessions
@@ -441,6 +430,48 @@ class AgentSidebar extends Sidebar {
       console.warn("[NCE Agent Conversations] Restore failed", { code: "STORE_ERROR" });
       return false;
     }
+  }
+
+  /**
+   * Applies the persisted summaries without dropping work created while the
+   * store was loading.
+   *
+   * The load is asynchronous, so a session can be created (or a draft typed)
+   * between the request and its answer. Replacing `sessionSummaries` wholesale
+   * left such a session in `this.sessions` but out of the list, and
+   * `openSession()` looks the summary up first, so reopening it returned false
+   * and the caller waited forever. The merge keeps every local summary and only
+   * lets the store fill in what is not already known.
+   */
+  mergeLoadedSummaries(summaries) {
+    if (!Array.isArray(summaries)) return false;
+    const merged = new Map();
+    for (const entry of summaries) {
+      if (!entry || typeof entry.id !== "string") continue;
+      merged.set(entry.id, {
+        id: entry.id,
+        title: typeof entry.title === "string" && entry.title ? entry.title : "New session",
+        createdAt: Number(entry.createdAt) || Date.now(),
+        lastActivityAt: Number(entry.lastActivityAt) || Number(entry.createdAt) || Date.now(),
+        messageCount: Number(entry.messageCount) || 0,
+        preview: typeof entry.preview === "string" ? entry.preview : "",
+        hasError: entry.hasError === true,
+        persisted: true,
+      });
+    }
+    // Local summaries win: they are the most recent state of this process.
+    // Sessions deleted here are gone from both lists, so they cannot come back.
+    for (const entry of this.sessionSummaries) {
+      if (!entry?.id) continue;
+      const stored = merged.get(entry.id);
+      merged.set(entry.id, stored ? { ...stored, ...entry } : { ...entry });
+    }
+    for (const session of this.sessions) {
+      if (!session?.id || session.deleted) continue;
+      if (!merged.has(session.id)) merged.set(session.id, this.summaryForSessionObject(session));
+    }
+    this.sessionSummaries = [...merged.values()];
+    return true;
   }
 
   async retryConversationLoad() {
@@ -5131,8 +5162,19 @@ class AgentSidebar extends Sidebar {
   }
 
   async openSession(sessionId) {
-    const summary = this.sessionSummaries.find((entry) => entry.id === sessionId);
-    if (!summary) return false;
+    // A session that exists in memory is openable even when its summary is not
+    // in the list yet: the summary can be missing while the store is still
+    // loading, or after a merge that has not run. Returning false there made
+    // the caller wait for an open that could never happen, so the summary is
+    // rebuilt from the session instead of the open being refused.
+    let summary = this.sessionSummaries.find((entry) => entry.id === sessionId);
+    if (!summary) {
+      const known = this.getSession(sessionId);
+      if (!known || known.deleted) return false;
+      this.upsertSessionSummary(known);
+      summary = this.sessionSummaries.find((entry) => entry.id === sessionId);
+      if (!summary) return false;
+    }
     const requestId = ++this.navigationRequestId;
     this.sessionListView?.setOpeningSession?.(sessionId);
     let session = this.getSession(sessionId);

@@ -630,3 +630,211 @@ test("AgentSidebar bounds inactive persisted conversation histories in memory", 
   assert.equal(recent.historyLoaded, true);
   assert.equal(active.historyLoaded, true);
 });
+
+/**
+ * The store load is asynchronous, so a session can be created between the
+ * request and its answer. Replacing `sessionSummaries` with the stored list
+ * dropped that session from the list while keeping it in `this.sessions`;
+ * `openSession()` looks the summary up first, so reopening it returned false
+ * and the caller waited for an open that never happened. These tests pin the
+ * merge that keeps local work and the reopen that no longer depends on it.
+ */
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function persistenceSidebar({ storedSessions = [], storedSummaries = [] } = {}) {
+  const gate = deferred();
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [],
+    sessionSummaries: [],
+    activeSessionId: null,
+    navigationView: "list",
+    navigationRequestId: 0,
+    sessionListLoading: false,
+    sessionListError: null,
+    conversationPersistenceAvailable: true,
+    conversationLoadError: null,
+    conversationLoadRetrying: false,
+    conversationSaveQueues: new Map(),
+    conversationSaveTimers: new Map(),
+    maxCachedConversationHistories: 8,
+    editor: {
+      api: {
+        async listAgentConversations() {
+          await gate.promise;
+          return {
+            status: { available: true },
+            summaries: storedSummaries,
+            sessions: storedSessions,
+            sessionIds: storedSummaries.map((entry) => entry.id),
+            activeSessionId: null,
+          };
+        },
+        async loadAgentConversation(id) {
+          return storedSessions.find((entry) => entry.id === id) || null;
+        },
+        async setActiveAgentConversation() {},
+        async saveAgentConversation() { return true; },
+      },
+    },
+    sessionListView: {
+      setOpeningSession() {},
+      focusSession() {},
+      focusSearch() {},
+      render() {},
+    },
+    refresh() {},
+    renderSessionList() {},
+    updateSessionInfoPopover() {},
+    focusInput() {},
+    stopAgentWorkTicker() {},
+    scheduleSidebarAnimationFrame(callback) { callback(); },
+    generateSessionId: (() => {
+      let next = 0;
+      return () => `local-session-${++next}`;
+    })(),
+  });
+  return { sidebar, release: () => gate.resolve() };
+}
+
+test("a session created while the conversation store loads stays in the list", async () => {
+  const { sidebar, release } = persistenceSidebar({
+    storedSummaries: [
+      { id: "stored-a", title: "Stored A", createdAt: 1, lastActivityAt: 1, messageCount: 2 },
+    ],
+    storedSessions: [
+      { version: 1, id: "stored-a", title: "Stored A", createdAt: 1, updatedAt: 1, messages: [{ role: "user", content: "hi" }] },
+    ],
+  });
+
+  const loading = sidebar.loadConversationStore();
+  // The user creates a session and types a draft before the store answers.
+  const created = sidebar.createSession();
+  created.draft = "draft typed while loading";
+  release();
+  assert.equal(await loading, true);
+
+  const ids = sidebar.sessionSummaries.map((entry) => entry.id);
+  assert.ok(ids.includes("stored-a"), "the stored session is listed");
+  assert.ok(ids.includes(created.id), "the session created during the load is still listed");
+  assert.equal(
+    sidebar.sessionSummaries.find((entry) => entry.id === created.id).title,
+    "New session",
+    "the local summary is kept, not replaced by the stored list",
+  );
+  assert.equal(sidebar.getSession(created.id).draft, "draft typed while loading");
+  assert.equal(new Set(ids).size, ids.length, "no duplicate summaries");
+});
+
+test("reopening a session created during the load restores its draft", async () => {
+  const { sidebar, release } = persistenceSidebar({
+    storedSummaries: [
+      { id: "stored-a", title: "Stored A", createdAt: 1, lastActivityAt: 1, messageCount: 2 },
+    ],
+    storedSessions: [
+      { version: 1, id: "stored-a", title: "Stored A", createdAt: 1, updatedAt: 1, messages: [{ role: "user", content: "hi" }] },
+    ],
+  });
+
+  const loading = sidebar.loadConversationStore();
+  const first = sidebar.createSession();
+  first.draft = "Draft from the first session";
+  sidebar.backToSessions();
+  const second = sidebar.createSession();
+  second.draft = "Draft from the second session";
+  sidebar.backToSessions();
+  release();
+  assert.equal(await loading, true);
+
+  assert.equal(await sidebar.openSession(first.id), true, "the first session reopens");
+  assert.equal(sidebar.activeSessionId, first.id);
+  assert.equal(sidebar.navigationView, "conversation");
+  assert.equal(sidebar.getSession(first.id).draft, "Draft from the first session");
+  assert.equal(sidebar.getSession(second.id).draft, "Draft from the second session");
+});
+
+test("openSession rebuilds a missing summary instead of refusing to open", async () => {
+  const session = {
+    id: "in-memory-only",
+    title: "Local session",
+    createdAt: 1,
+    updatedAt: 1,
+    lastActivityAt: 1,
+    messages: [{ role: "user", content: "kept" }],
+    segments: [],
+    draft: "unsent text",
+    manualContext: [],
+    queue: [],
+    changes: [],
+    usage: { runs: 1, requestKeys: new Set() },
+    persisted: false,
+    historyLoaded: true,
+    isGenerating: false,
+  };
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [session],
+    // The summary is missing, which used to make openSession return false.
+    sessionSummaries: [],
+    activeSessionId: null,
+    navigationView: "list",
+    navigationRequestId: 0,
+    conversationSaveQueues: new Map(),
+    conversationSaveTimers: new Map(),
+    editor: { api: { async setActiveAgentConversation() {} } },
+    sessionListView: { setOpeningSession() {} },
+    refresh() {},
+    updateSessionInfoPopover() {},
+    focusInput() {},
+  });
+
+  assert.equal(await sidebar.openSession("in-memory-only"), true);
+  assert.equal(sidebar.activeSessionId, "in-memory-only");
+  assert.equal(sidebar.getSession("in-memory-only").draft, "unsent text");
+  assert.equal(sidebar.sessionSummaries.length, 1, "the summary is rebuilt from the session");
+});
+
+test("openSession still refuses a session that does not exist anywhere", async () => {
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [],
+    sessionSummaries: [],
+    activeSessionId: null,
+    navigationView: "list",
+    navigationRequestId: 0,
+    conversationSaveQueues: new Map(),
+    conversationSaveTimers: new Map(),
+    editor: { api: {} },
+    sessionListView: { setOpeningSession() {} },
+    refresh() {},
+    updateSessionInfoPopover() {},
+    focusInput() {},
+  });
+
+  assert.equal(await sidebar.openSession("never-existed"), false);
+  assert.equal(sidebar.activeSessionId, null);
+  assert.equal(sidebar.sessionSummaries.length, 0);
+});
+
+test("a session deleted while the store loads is not resurrected by the merge", async () => {
+  const { sidebar, release } = persistenceSidebar({
+    storedSummaries: [
+      { id: "stored-a", title: "Stored A", createdAt: 1, lastActivityAt: 1, messageCount: 2 },
+    ],
+    storedSessions: [
+      { version: 1, id: "stored-a", title: "Stored A", createdAt: 1, updatedAt: 1, messages: [{ role: "user", content: "hi" }] },
+    ],
+  });
+
+  const loading = sidebar.loadConversationStore();
+  const doomed = sidebar.createSession();
+  sidebar.sessions = sidebar.sessions.filter((entry) => entry.id !== doomed.id);
+  sidebar.sessionSummaries = sidebar.sessionSummaries.filter((entry) => entry.id !== doomed.id);
+  release();
+  assert.equal(await loading, true);
+
+  const ids = sidebar.sessionSummaries.map((entry) => entry.id);
+  assert.ok(!ids.includes(doomed.id), "a deleted local session stays deleted");
+  assert.ok(ids.includes("stored-a"), "the stored session is still listed");
+});
