@@ -17,6 +17,7 @@ class LspController {
     this.overlayFrame = null;
     this.problemsPanel = null;
     this.highlightNodes = [];
+    this.highlightRanges = [];
     this.highlightContext = null;
     this.inlayNodes = [];
     this.inlayHints = [];
@@ -728,8 +729,24 @@ class LspController {
         const clippedStart = Math.max(viewStart, offsetX);
         const clippedEnd = Math.min(viewEnd, viewportEnd);
         if (clippedEnd <= clippedStart) continue;
-        const x = cursor.columnToX(clippedStart + 1);
-        const width = Math.max(2, (clippedEnd - clippedStart) * this.editor.letterSize);
+        let x = cursor.columnToX(clippedStart + 1);
+        let width = Math.max(2, (clippedEnd - clippedStart) * this.editor.letterSize);
+        if (
+          options.measureRenderedText &&
+          clippedStart === viewStart &&
+          clippedEnd === viewEnd
+        ) {
+          const renderedStart = cursor.getCaretPosition(row, realStart)?.contentLeft;
+          const renderedEnd = cursor.getCaretPosition(row, realEnd)?.contentLeft;
+          if (
+            Number.isFinite(renderedStart) &&
+            Number.isFinite(renderedEnd) &&
+            renderedEnd >= renderedStart
+          ) {
+            x = renderedStart;
+            width = Math.max(2, renderedEnd - renderedStart);
+          }
+        }
         if (x + width < 0 || x > outputRect.width) continue;
         rects.push({
           ...item,
@@ -745,6 +762,7 @@ class LspController {
   }
 
   refreshDiagnosticsOverlay() {
+    this.refreshDocumentHighlightOverlay();
     const layer = this.editor.diagnosticsOutput;
     const file = this.editor.tabManager?.activeFile;
     if (!layer || !file) {
@@ -934,13 +952,23 @@ class LspController {
 
   /** Draw the occurrence rectangles, reusing the diagnostic overlay geometry. */
   renderDocumentHighlight(highlights) {
+    this.highlightRanges = Array.isArray(highlights) ? highlights : [];
+    this.refreshDocumentHighlightOverlay();
+  }
+
+  refreshDocumentHighlightOverlay() {
     const layer = this.editor.highlightOutput;
     if (!layer || typeof document === "undefined") return;
-    const rects = this.rangesToRects(highlights.map((highlight) => ({
+    if (!this.highlightContext ||
+        this.editor.tabManager?.activeFile !== this.highlightContext.file) {
+      for (const node of this.highlightNodes) node.style.display = "none";
+      return;
+    }
+    const rects = this.rangesToRects(this.highlightRanges.map((highlight) => ({
       range: highlight.range,
       // 3 is a write access, which reads differently from a plain occurrence.
       kind: highlight.kind === 3 ? "write" : "text",
-    })), { limit: 500 });
+    })), { limit: 500, measureRenderedText: true });
     while (this.highlightNodes.length < rects.length) {
       const node = document.createElement("div");
       node.className = "lsp-highlight";
@@ -967,6 +995,7 @@ class LspController {
     this.highlightToken += 1;
     this.lastHighlightKey = "";
     this.highlightContext = null;
+    this.highlightRanges = [];
     if (this.highlightTimer) clearTimeout(this.highlightTimer);
     this.highlightTimer = null;
     for (const node of this.highlightNodes || []) node.style.display = "none";

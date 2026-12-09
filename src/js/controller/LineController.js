@@ -10,6 +10,7 @@ class LineController {
     this.secondarySelectionFast = wrapFastNode(editor.multiCursorSelectionOutput);
     this.secondaryCaretFast = wrapFastNode(editor.multiCursorCaretOutput);
     this.searchOutputFast = wrapFastNode(editor.searchOutput);
+    this.highlightOutputFast = wrapFastNode(editor.highlightOutput);
     this.diagnosticsOutputFast = wrapFastNode(editor.diagnosticsOutput);
 
     this.outputWidth = 0;
@@ -388,6 +389,7 @@ class LineController {
     this.secondarySelectionFast?.setHeight(height);
     this.secondaryCaretFast?.setHeight(height);
     this.searchOutputFast?.setHeight(height);
+    this.highlightOutputFast?.setHeight(height);
     this.diagnosticsOutputFast?.setHeight(height);
 
     this.outputFast?.setTransform(transform);
@@ -396,6 +398,7 @@ class LineController {
     this.secondarySelectionFast?.setTransform(transform);
     this.secondaryCaretFast?.setTransform(transform);
     this.searchOutputFast?.setTransform(transform);
+    this.highlightOutputFast?.setTransform(transform);
     this.diagnosticsOutputFast?.setTransform(transform);
   }
 
