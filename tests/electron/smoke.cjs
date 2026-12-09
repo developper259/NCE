@@ -6,6 +6,29 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { DirtyBufferRecoveryStore } = require('../../dist/ts/addon/DirtyBufferRecovery.js');
 
+/**
+ * Removes a smoke directory once the OS has released it.
+ *
+ * `child.once('exit')` fires when the process is gone, but on Windows the
+ * handles it opened (the user-data profile, the workspace, the PTY) can outlive
+ * it by a few milliseconds, and `fs.rm` then fails with EBUSY. Retrying on
+ * EBUSY/EPERM waits for the real condition instead of sleeping for a fixed
+ * time, and any other error still surfaces.
+ */
+async function removeSmokeDirectory(directory) {
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    try {
+      await fs.rm(directory, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const retriable = error?.code === 'EBUSY' || error?.code === 'EPERM' || error?.code === 'ENOTEMPTY';
+      if (!retriable || Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
 async function launchElectron(directory, phase, extraEnv = {}) {
   let log = '';
   await new Promise((resolve, reject) => {
@@ -91,7 +114,7 @@ test('real Electron: preload, editing, Save As, quit and session restore', { tim
     await fs.writeFile(sessionPath, JSON.stringify(sessions, null, 2));
     await launch('tabs');
     await launch('multiwindow');
-  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  } finally { await removeSmokeDirectory(directory); }
 });
 
 test('real Electron: notification visual states', { timeout: 120000 }, async () => {
@@ -101,7 +124,7 @@ test('real Electron: notification visual states', { timeout: 120000 }, async () 
   try {
     await launchElectron(directory, 'notifications');
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });
 
@@ -135,7 +158,7 @@ test('real Electron: Agent session list, conversation navigation and draft resto
     assert.ok(workLayout.action.top > workLayout.workingHeader.bottom,
       `model actions must remain below the work status; geometry: ${JSON.stringify(workLayout)}`);
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });
 
@@ -146,7 +169,7 @@ test('real Electron: Source Control visual states', { timeout: 120000 }, async (
   try {
     await launchElectron(directory, 'source-control');
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });
 
@@ -157,7 +180,7 @@ test('real Electron: File Explorer highlight clears when the last file closes', 
   try {
     await launchElectron(directory, 'explorer-highlight');
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });
 
@@ -168,7 +191,7 @@ test('real Electron: Search sidebar design A visual states', { timeout: 120000 }
   try {
     await launchElectron(directory, 'search');
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });
 
@@ -188,7 +211,7 @@ test('real Electron: Run button, streaming output and Stop', { timeout: 180000 }
   try {
     await launchElectron(directory, 'run');
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });
 
@@ -202,7 +225,7 @@ test('real Electron: AltGr characters reach the editor', { timeout: 120000 }, as
   try {
     await launchElectron(directory, 'typing');
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });
 
@@ -218,6 +241,6 @@ test('real Electron: Version Manager popup lifecycle', { timeout: 120000 }, asyn
     // change the catalog assertions, which are about Git, not the catalog.
     await launchElectron(directory, 'version-manager', { NCE_VERSION_MANAGER_PACKAGES: 'git' });
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    await removeSmokeDirectory(directory);
   }
 });

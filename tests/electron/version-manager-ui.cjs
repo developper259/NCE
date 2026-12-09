@@ -62,8 +62,43 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   check(dialog.getAttribute("aria-modal") === "true", "the dialog is modal");
   check(hostStyle.position === "fixed", "the backdrop covers the viewport");
   check(Number(hostStyle.zIndex) === 55, "the popup stacks above editor panels");
-  check(Boolean(scrimToken) && hostStyle.backgroundColor === resolvedScrim,
-    `the backdrop uses the active theme's shared scrim token (rendered ${hostStyle.backgroundColor}; resolved ${resolvedScrim})`);
+  // The scrim token differs per theme (--overlay-scrim in src/css/var.css), and
+  // the default preference is "system", so the host runner decides which theme
+  // is active. Assert the token that belongs to the theme actually applied
+  // instead of assuming Midnight: a hard-coded dark value failed on light
+  // runners for a backdrop that was correct.
+  const SCRIM_TOKENS = {
+    dark: "rgba(0, 0, 0, 0.56)",
+    light: "rgba(20, 30, 44, 0.36)",
+  };
+  const activeTheme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  check(
+    hostStyle.backgroundColor === SCRIM_TOKENS[activeTheme],
+    `the backdrop uses the ${activeTheme} scrim token (got ${hostStyle.backgroundColor})`,
+  );
+  // A custom property is returned as authored (minified CSS may write
+  // `rgba(20,30,44,.36)`), so normalise it through a probe element before
+  // comparing it with the computed background-color.
+  const normaliseColor = (value) => {
+    const probe = document.createElement("span");
+    probe.style.color = value;
+    document.body.appendChild(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+    return resolved;
+  };
+  const scrimToken = getComputedStyle(document.documentElement)
+    .getPropertyValue("--overlay-scrim")
+    .trim();
+  check(scrimToken.length > 0, "--overlay-scrim is defined");
+  check(
+    normaliseColor(scrimToken) === hostStyle.backgroundColor,
+    `--overlay-scrim (${scrimToken}) is the colour the backdrop paints (${hostStyle.backgroundColor})`,
+  );
+  // The scrim must be a real translucent layer over the editor, not an opaque
+  // fill that would hide it.
+  const scrimAlpha = Number(hostStyle.backgroundColor.match(/rgba?\([^)]*,\s*([\d.]+)\)$/)?.[1]);
+  check(scrimAlpha > 0 && scrimAlpha < 1, `the scrim is translucent (alpha ${scrimAlpha})`);
   check(hostStyle.backdropFilter === "none", "the backdrop keeps the editor crisp");
   check(dialogStyle.backdropFilter === "none", "the popup itself is never blurred");
   // The dialog is sized by CSS to min(900px, 100vw - 88px) by
@@ -388,6 +423,40 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     "the catalog to survive the dismissal round-trip",
   );
 
+  // Both themes must paint the backdrop from their own scrim token. The popup
+  // is open here, so switching the theme exercises the live re-render too.
+  const originalPreference = editor.themeManager.getPreference();
+  const scrimPerTheme = {};
+  for (const theme of ["light", "dark"]) {
+    await editor.themeManager.setTheme(theme);
+    await nextFrame();
+    const themed = getComputedStyle(host());
+    scrimPerTheme[theme] = themed.backgroundColor;
+    check(
+      document.documentElement.dataset.theme === theme,
+      `the ${theme} theme is applied`,
+    );
+    check(
+      themed.backgroundColor === SCRIM_TOKENS[theme],
+      `the backdrop follows the ${theme} scrim token (got ${themed.backgroundColor})`,
+    );
+    check(
+      themed.position === "fixed" && Number(themed.zIndex) === 55,
+      `the ${theme} backdrop still covers and stacks above the editor`,
+    );
+    check(
+      themed.backdropFilter === "none",
+      `the ${theme} backdrop keeps the editor crisp`,
+    );
+  }
+  check(
+    scrimPerTheme.light !== scrimPerTheme.dark,
+    "the two themes do not share one scrim value",
+  );
+  // Leave the runner on its original preference so later phases are unaffected.
+  await editor.themeManager.setTheme(originalPreference);
+  await nextFrame();
+
   return {
     opened: true,
     compactSize,
@@ -395,6 +464,8 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     dialogHeight: dialogRect.height,
     blur: hostStyle.backdropFilter,
     dialogBlur: dialogStyle.backdropFilter,
+    scrimTheme: activeTheme,
+    scrimPerTheme,
     sectionsOrdered: true,
     noNavigation: true,
     versionFromBinary: true,

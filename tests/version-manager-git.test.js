@@ -35,7 +35,35 @@ let systemGitVersion = null;
 try {
   systemGitVersion = execFileSync("git", ["--version"], { encoding: "utf8" }).trim();
 } catch {}
-const gitSkip = systemGitVersion ? false : "Git CLI is required";
+
+/**
+ * A Git found on PATH is not necessarily a Git the Version Manager recognises:
+ * the external-installation test only looks at the fixed system locations in
+ * `trustedGitCandidates`. Gating on PATH alone let that test run on machines
+ * where Git lives somewhere else (a managed tools folder, a portable install)
+ * and then fail on its own precondition. The gate now asks the same question as
+ * the test, so it skips where the fixture cannot exist and still runs — with
+ * every assertion intact — where it can.
+ */
+function findSystemGitSync() {
+  for (const candidate of trustedGitCandidates(process.platform)) {
+    let stats = null;
+    try {
+      stats = fsSync.statSync(candidate);
+    } catch {
+      continue;
+    }
+    if (!stats.isFile()) continue;
+    if (process.platform !== "win32" && (stats.mode & 0o111) === 0) continue;
+    return candidate;
+  }
+  return null;
+}
+
+const systemGitCandidate = findSystemGitSync();
+const gitSkip = systemGitVersion && systemGitCandidate
+  ? false
+  : "Git CLI in a trusted system location is required";
 
 // Keep the developer's global Git configuration out of every fixture repository.
 const emptyConfig = path.join(os.tmpdir(), `nce-vm-git-empty-${process.pid}.gitconfig`);
