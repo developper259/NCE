@@ -317,10 +317,14 @@ class IndentationGuideController {
     return value || fallback;
   }
 
+  getPixelRatio() {
+    return Math.max(1, Number(globalThis.devicePixelRatio) || 1);
+  }
+
   prepareCanvas() {
     if (!this.canvas || !this.context) return null;
     const { width, height } = this.getCanvasSize();
-    const ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1);
+    const ratio = this.getPixelRatio();
     const pixelWidth = Math.max(1, Math.ceil(width * ratio));
     const pixelHeight = Math.max(1, Math.ceil(height * ratio));
     if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
@@ -337,6 +341,7 @@ class IndentationGuideController {
 
     const lineController = this.getLineController();
     const step = this.getTabWidth();
+    const pixelRatio = this.getPixelRatio();
     const letterWidth = this.editor?.domManager?.getLetterWidth?.() ||
       this.editor?.letterSize || 8;
     const baseX = this.editor?.baseX || 0;
@@ -374,15 +379,19 @@ class IndentationGuideController {
       ) {
         const x = baseX + level * step * letterWidth -
           horizontalOffset * letterWidth;
+        const alignedX =
+          (Math.round(x * pixelRatio - 0.5) + 0.5) / pixelRatio;
         const path = level === activeDepth ? activePath : normalPath;
-        path.moveTo(x + 0.5, row.top);
-        path.lineTo(x + 0.5, bottom);
+        path.moveTo(alignedX, row.top);
+        path.lineTo(alignedX, bottom);
         if (level === activeDepth) hasActive = true;
         else hasNormal = true;
       }
     }
 
-    context.lineWidth = 1;
+    // Keep the stroke to one physical pixel. A one CSS pixel stroke becomes
+    // two physical pixels on common Retina displays and looks too heavy.
+    context.lineWidth = 1 / pixelRatio;
     if (hasNormal) {
       context.strokeStyle = normalColor;
       context.stroke(normalPath);

@@ -17,7 +17,7 @@ class TestPath2D {
 
 let tabWidth = 2;
 let enabled = true;
-const IndentationGuideController = loadGlobals(
+const loadIndentationGuideController = (devicePixelRatio) => loadGlobals(
   [
     "src/js/types/TextPositionIndex.js",
     "src/js/controller/IndentationGuideController.js",
@@ -30,14 +30,20 @@ const IndentationGuideController = loadGlobals(
       return undefined;
     },
     Path2D: TestPath2D,
-    devicePixelRatio: 1,
+    devicePixelRatio,
     getComputedStyle() {
       return { getPropertyValue: (key) => key };
     },
   },
 );
+const IndentationGuideController = loadIndentationGuideController(1);
+const RetinaIndentationGuideController = loadIndentationGuideController(2);
 
-function makeFixture(source, options = {}) {
+function makeFixture(
+  source,
+  options = {},
+  ControllerClass = IndentationGuideController,
+) {
   const lines = source.split("\n").map(createLine);
   const file = { lines };
   const calls = [];
@@ -45,7 +51,11 @@ function makeFixture(source, options = {}) {
     setTransform() {},
     clearRect() {},
     stroke(path) {
-      strokes.push({ color: this.strokeStyle, lines: [...path.lines] });
+      strokes.push({
+        color: this.strokeStyle,
+        lineWidth: this.lineWidth,
+        lines: [...path.lines],
+      });
     },
   };
   const canvas = {
@@ -85,7 +95,7 @@ function makeFixture(source, options = {}) {
     },
   };
   editor.lineController.editor = editor;
-  const controller = new IndentationGuideController(editor, canvas);
+  const controller = new ControllerClass(editor, canvas);
   return { controller, editor, file, canvas, calls };
 }
 
@@ -105,6 +115,7 @@ test("renders nested guides from spaces and keeps them continuous through blank 
   );
   assert.equal(strokes.length, 1);
   assert.equal(strokes[0].color, "--editor-indent-guide");
+  assert.equal(strokes[0].lineWidth, 1);
   assert.equal(file.lines.map((line) => line.getText()).join("\n"),
     "root\n  child\n    nested\n\n    sibling\nrootEnd");
 });
@@ -120,6 +131,23 @@ test("uses configured tab columns for mixed spaces and tabs", () => {
   assert.deepEqual(Array.from(controller.visibleRows, (row) => row.depth), [0, 1, 1]);
   assert.equal(strokes[0].lines.length, 4);
   assert.ok(strokes[0].lines.every(([x]) => x === 80.5));
+});
+
+test("keeps guide strokes to one physical pixel on Retina displays", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller, canvas } = makeFixture(
+    "  child",
+    {},
+    RetinaIndentationGuideController,
+  );
+
+  controller.refresh();
+
+  assert.equal(canvas.width, 480);
+  assert.equal(strokes[0].lineWidth, 0.5);
+  assert.ok(strokes[0].lines.every(([x]) => x === 60.25));
 });
 
 test("highlights the guide for the cursor indentation without rebuilding rows", () => {
