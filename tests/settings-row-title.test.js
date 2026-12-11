@@ -90,7 +90,7 @@ test("button-based setting titles do not activate their controls", () => {
 test("native input titles keep label activation", () => {
   const SettingsView = loadSettingsView();
   const view = createView(SettingsView);
-  for (const key of ["files.autoSave", "terminal.shell"]) {
+  for (const key of ["files.autoSave", "terminal.shell", "editor.indentationGuides"]) {
     const title = rowTitle(view.createRow(findSetting(SettingsView, key)));
     assert.equal(title.tagName, "LABEL", key);
     assert.equal(title.htmlFor, `setting-${key.replace(/\./g, "-")}`, key);

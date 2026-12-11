@@ -372,6 +372,7 @@ class CursorController {
       (this.editor.tabManager.activeFile?._multiSelections?.length || 0) > 1 ||
       multi.renderedCarets > 0 || multi.renderedSelections > 0
     )) multi.refreshOverlays?.();
+    this.editor.lineController?.refreshActiveIndentationGuide?.();
   }
 
   ensureCursorVisible() {

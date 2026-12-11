@@ -21,6 +21,19 @@ const SETTINGS_UI = Object.freeze([
     control: "quick-pick",
   },
   {
+    key: "editor.indentationGuides",
+    category: "Editor",
+    label: "Indentation Guides",
+    description: "Show vertical guides for nested indentation levels.",
+    keywords: ["indent", "guides", "nested", "whitespace"],
+    control: "checkbox",
+    apply: async (editor, enabled) => {
+      const saved = await SETTINGS_SET("editor.indentationGuides", enabled);
+      if (saved) editor.lineController?.setIndentationGuidesEnabled?.(enabled);
+      return saved;
+    },
+  },
+  {
     key: "git.path",
     category: "Git",
     label: "Git Path",

@@ -19,6 +19,9 @@ class Editor {
 
     this.output = this.domManager.getElement(".editor-output");
     this.lineNumberOutput = this.domManager.getElement(".line-numbers");
+    this.indentationGuideOutput = this.domManager.getElement(
+      ".editor-indentation-guides",
+    );
     this.selectOutput = this.domManager.getElement(".editor-select-highlight");
     this.multiCursorCaretOutput = this.domManager.getElement(".editor-secondary-carets");
     this.multiCursorSelectionOutput = this.domManager.getElement(".editor-secondary-selections");
@@ -327,9 +330,11 @@ class Editor {
       this._settingsView?.sync?.("files.autoSave");
     }
     this.themeManager?.syncFromSettings?.(SETTINGS_GET("appearance.theme"));
+    this.lineController?.refreshIndentationGuides?.();
     this.agentSidebar?.refreshModelSelector?.();
     this._settingsView?.sync?.("files.confirmMoveToTrash");
     this._settingsView?.sync?.("files.confirmPermanentDelete");
+    this._settingsView?.sync?.("editor.indentationGuides");
     this._settingsView?.sync?.("files.openRecentIn");
     this._settingsView?.sync?.("terminal.shell");
     this._settingsView?.sync?.("terminal.args");

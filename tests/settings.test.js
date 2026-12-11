@@ -28,6 +28,7 @@ test("missing settings are created in userData with defaults", async () => {
     assert.deepEqual(await manager.initialize(), DEFAULT_SETTINGS);
     assert.equal(manager.get("files.confirmMoveToTrash"), true);
     assert.equal(manager.get("files.confirmPermanentDelete"), true);
+    assert.equal(manager.get("editor.indentationGuides"), true);
     assert.deepEqual(await readSettings(root), DEFAULT_SETTINGS);
     assert.equal(manager.settingsPath, path.join(root, "settings.json"));
   } finally {
@@ -117,6 +118,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
     const first = new SettingsManager(root);
     await first.initialize();
     assert.equal(await first.set("editor.tabWidth", 8), true);
+    assert.equal(await first.set("editor.indentationGuides", false), true);
     assert.equal(await first.set("files.autoSave", true), true);
     assert.equal(await first.set("files.confirmMoveToTrash", false), true);
     assert.equal(first.get("files.confirmPermanentDelete"), true);
@@ -124,6 +126,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
     const second = new SettingsManager(root);
     await second.initialize();
     assert.equal(second.get("editor.tabWidth"), 8);
+    assert.equal(second.get("editor.indentationGuides"), false);
     assert.equal(second.get("files.autoSave"), true);
     assert.equal(second.get("files.confirmMoveToTrash"), false);
     assert.equal(second.get("files.confirmPermanentDelete"), false);
@@ -136,7 +139,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
     assert.equal(third.get("files.confirmPermanentDelete"), true);
     assert.deepEqual(await readSettings(root), {
       ui: { settingsCategory: "Editor", settingsScrollTop: 0 },
-      editor: { tabWidth: 8 },
+      editor: { tabWidth: 8, indentationGuides: false },
       git: { path: "", mainBranch: "main" },
       files: {
         autoSave: true,
@@ -289,7 +292,7 @@ test("missing known defaults are merged while unknown properties survive", async
     const manager = new SettingsManager(root);
     assert.deepEqual(await manager.initialize(), {
       ui: { settingsCategory: "Editor", settingsScrollTop: 0 },
-      editor: { tabWidth: 4 },
+      editor: { tabWidth: 4, indentationGuides: true },
       git: { path: "", mainBranch: "main" },
       files: {
         autoSave: true,
@@ -324,7 +327,7 @@ test("queued concurrent writes leave a complete latest settings document", async
     ]);
     assert.deepEqual(await readSettings(root), {
       ui: { settingsCategory: "Editor", settingsScrollTop: 0 },
-      editor: { tabWidth: 12 },
+      editor: { tabWidth: 12, indentationGuides: true },
       git: { path: "", mainBranch: "main" },
       files: {
         autoSave: true,
@@ -581,6 +584,7 @@ test("renderer settings validate their cache and persist through explicit IPC", 
     keybindings: { save: "Mod+Alt+S", quick_open: "Mod+K" },
   });
   assert.equal(get("editor.tabWidth"), 5);
+  assert.equal(get("editor.indentationGuides"), true);
   assert.equal(get("files.autoSave"), true);
   assert.equal(get("files.confirmMoveToTrash"), true);
   assert.equal(get("terminal.args"), "-NoLogo -NoExit");
@@ -591,6 +595,9 @@ test("renderer settings validate their cache and persist through explicit IPC", 
   );
   assert.equal(await set("editor.tabWidth", 3), true);
   assert.equal(get("editor.tabWidth"), 3);
+  assert.equal(await set("editor.indentationGuides", false), true);
+  assert.equal(get("editor.indentationGuides"), false);
+  assert.equal(await set("editor.indentationGuides", "false"), false);
   assert.equal(await set("files.confirmMoveToTrash", false), true);
   assert.equal(get("files.confirmMoveToTrash"), false);
   assert.equal(await set("files.confirmPermanentDelete", false), true);
@@ -604,6 +611,7 @@ test("renderer settings validate their cache and persist through explicit IPC", 
   assert.equal(get("git.mainBranch"), "trunk");
   assert.deepEqual(writes, [
     ["editor.tabWidth", 3],
+    ["editor.indentationGuides", false],
     ["files.confirmMoveToTrash", false],
     ["files.confirmPermanentDelete", false],
     ["git.mainBranch", "trunk"],
@@ -614,6 +622,7 @@ test("renderer settings validate their cache and persist through explicit IPC", 
     confirmPermanentDelete: "no",
   }, terminal: { args: "x".repeat(4097) }, git: { mainBranch: "bad branch" } });
   assert.equal(get("editor.tabWidth"), 2);
+  assert.equal(get("editor.indentationGuides"), true);
   assert.equal(get("files.autoSave"), false);
   assert.equal(get("files.confirmMoveToTrash"), true);
   assert.equal(get("files.confirmPermanentDelete"), true);

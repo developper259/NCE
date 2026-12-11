@@ -91,6 +91,29 @@ test("Files settings expose both persistent confirmation checkboxes", () => {
   );
 });
 
+test("Editor settings expose a default-on persistent indentation guides checkbox", async () => {
+  const { context, writes } = createSettingsViewContext();
+  const setting = context.__SettingsView.getSettings().find(
+    (item) => item.key === "editor.indentationGuides",
+  );
+  assert.equal(setting.category, "Editor");
+  assert.equal(setting.control, "checkbox");
+  assert.equal(setting.label, "Indentation Guides");
+  assert.equal(typeof setting.apply, "function");
+  context.SETTINGS_INITIALIZE({ editor: { indentationGuides: false } });
+  let applied = null;
+  assert.equal(await setting.apply({
+    lineController: {
+      setIndentationGuidesEnabled(enabled) {
+        applied = enabled;
+      },
+    },
+  }, true), true);
+  assert.equal(applied, true);
+  assert.deepEqual(writes, [["editor.indentationGuides", true]]);
+  assert.equal(context.SETTINGS_GET("editor.indentationGuides"), true);
+});
+
 test("checkbox changes persist the selected setting without calling Auto Save for file deletion", async () => {
   const { context, writes } = createSettingsViewContext();
   context.SETTINGS_INITIALIZE({ files: {

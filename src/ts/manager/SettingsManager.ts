@@ -10,7 +10,7 @@ export interface Settings {
       | "Editor" | "Files" | "Shortcuts" | "Agent" | "Terminal" | "Git";
     settingsScrollTop: number;
   };
-  editor: { tabWidth: number };
+  editor: { tabWidth: number; indentationGuides: boolean };
   git: { path: string; mainBranch: string };
   files: {
     autoSave: boolean;
@@ -105,7 +105,7 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, string | null>> =
 
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   ui: Object.freeze({ settingsCategory: "Editor" as const, settingsScrollTop: 0 }),
-  editor: Object.freeze({ tabWidth: 2 }),
+  editor: Object.freeze({ tabWidth: 2, indentationGuides: true }),
   git: Object.freeze({ path: "", mainBranch: "main" }),
   files: Object.freeze({
     autoSave: false,
@@ -139,6 +139,7 @@ const KNOWN_KEYS = new Set([
   "ui.settingsCategory",
   "ui.settingsScrollTop",
   "editor.tabWidth",
+  "editor.indentationGuides",
   "git.path",
   "git.mainBranch",
   "files.autoSave",
@@ -312,7 +313,10 @@ export class SettingsManager {
         settingsCategory: this.settings.ui.settingsCategory,
         settingsScrollTop: this.settings.ui.settingsScrollTop,
       },
-      editor: { tabWidth: this.settings.editor.tabWidth },
+      editor: {
+        tabWidth: this.settings.editor.tabWidth,
+        indentationGuides: this.settings.editor.indentationGuides,
+      },
       git: {
         path: this.settings.git.path,
         mainBranch: this.settings.git.mainBranch,
@@ -459,6 +463,12 @@ export class SettingsManager {
     )
       ? merged.editor.tabWidth
       : fallback.editor.tabWidth;
+    merged.editor.indentationGuides = this.isValid(
+      "editor.indentationGuides",
+      merged.editor.indentationGuides,
+    )
+      ? merged.editor.indentationGuides
+      : fallback.editor.indentationGuides;
     merged.git.path = this.isValid("git.path", merged.git.path)
       ? merged.git.path.trim()
       : fallback.git.path;
@@ -613,6 +623,9 @@ export class SettingsManager {
         (value as number) >= 1 &&
         (value as number) <= 16
       );
+    }
+    if (key === "editor.indentationGuides") {
+      return typeof value === "boolean";
     }
     if (key === "git.path") {
       return typeof value === "string" && value.length <= 2048 && !value.includes("\0");

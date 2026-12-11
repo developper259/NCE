@@ -78,7 +78,7 @@ const DEFAULT_KEYBINDINGS = Object.freeze({
 
 const DEFAULT_RENDERER_SETTINGS = Object.freeze({
   ui: Object.freeze({ settingsCategory: "Editor", settingsScrollTop: 0 }),
-  editor: Object.freeze({ tabWidth: 2 }),
+  editor: Object.freeze({ tabWidth: 2, indentationGuides: true }),
   git: Object.freeze({ path: "", mainBranch: "main" }),
   files: Object.freeze({
     autoSave: false,
@@ -210,6 +210,10 @@ function SETTINGS_INITIALIZE(settings) {
         settings.editor.tabWidth <= 16
           ? settings.editor.tabWidth
           : DEFAULT_RENDERER_SETTINGS.editor.tabWidth,
+      indentationGuides:
+        typeof settings?.editor?.indentationGuides === "boolean"
+          ? settings.editor.indentationGuides
+          : DEFAULT_RENDERER_SETTINGS.editor.indentationGuides,
     },
     git: {
       path:
@@ -372,6 +376,14 @@ async function SETTINGS_SET(key, value) {
         if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(id)) return false;
       }
     }
+  }
+
+  if (
+    section === "editor" &&
+    property === "indentationGuides" &&
+    typeof value !== "boolean"
+  ) {
+    return false;
   }
 
   if (section === "appearance" && property === "theme") {

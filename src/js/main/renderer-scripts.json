@@ -14,6 +14,7 @@
   "js/core/FileOperation.js",
   "js/controller/SelectController.js",
   "js/controller/WriterController.js",
+  "js/controller/IndentationGuideController.js",
   "js/controller/LineController.js",
   "js/highlight/NSHClient.js",
   "js/controller/HighlightController.js",

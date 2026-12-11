@@ -88,6 +88,7 @@ class ThemeManager {
       editorElement.classList.add(`nsh-theme-${definition.syntaxTheme}`);
     }
     this.editor?.bottomPanelManager?.onThemeChanged?.();
+    this.editor?.lineController?.refreshIndentationGuides?.();
     return definition.id;
   }
 

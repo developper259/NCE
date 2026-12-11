@@ -99,6 +99,8 @@
 
   --selection-bg: #25364b;
   --selection-bg-search: rgba(120, 175, 255, 0.28);
+  --editor-indent-guide: rgba(117, 129, 148, 0.22);
+  --editor-indent-guide-active: rgba(120, 175, 255, 0.52);
   --settings-nav-active-bg: var(--bg-active);
   --shadow-color: rgba(0, 0, 0, 0.34);
   --overlay-scrim: rgba(0, 0, 0, 0.56);
@@ -211,6 +213,8 @@
 
   --selection-bg: rgba(40, 108, 182, 0.17);
   --selection-bg-search: rgba(40, 108, 182, 0.23);
+  --editor-indent-guide: rgba(83, 95, 112, 0.2);
+  --editor-indent-guide-active: rgba(49, 104, 173, 0.48);
   --settings-nav-active-bg: #dce8f7;
   --shadow-color: rgba(25, 38, 54, 0.18);
   --overlay-scrim: rgba(20, 30, 44, 0.36);

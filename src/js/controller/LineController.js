@@ -12,6 +12,10 @@ class LineController {
     this.searchOutputFast = wrapFastNode(editor.searchOutput);
     this.highlightOutputFast = wrapFastNode(editor.highlightOutput);
     this.diagnosticsOutputFast = wrapFastNode(editor.diagnosticsOutput);
+    this.indentationGuides = new IndentationGuideController(
+      editor,
+      editor.indentationGuideOutput,
+    );
 
     this.outputWidth = 0;
     this.outputHeight = 0;
@@ -91,6 +95,19 @@ class LineController {
 
   getDisplayLineCount() {
     return this.diffRows?.length || this.lines.length;
+  }
+
+  refreshIndentationGuides() {
+    this.indentationGuides?.refresh?.();
+  }
+
+  setIndentationGuidesEnabled(enabled) {
+    this.indentationGuides?.setEnabled?.(enabled);
+  }
+
+  refreshActiveIndentationGuide() {
+    if (this.dirtyLines?.size) return;
+    this.indentationGuides?.refreshActive?.();
   }
 
   set lines(value) {
@@ -758,6 +775,7 @@ class LineController {
     const textLines = content.split("\n");
 
     this.lines = textLines.map((text) => new LineNode(text));
+    this.indentationGuides?.resetCache?.();
     const activeFile = this.editor.tabManager.activeFile;
     if (activeFile) {
       activeFile._logicalLineLengths = null;
@@ -833,6 +851,7 @@ class LineController {
     this.editor.multiCursorController?.refreshOverlays?.();
     this.editor.searchController?.refreshSelectionDOM?.();
     this.editor.lspController?.refreshDiagnosticsOverlay?.();
+    this.refreshIndentationGuides();
   }
 
   getContent() {
@@ -1018,6 +1037,7 @@ class LineController {
     }
 
     this.setTotalLines(this.lines.length);
+    this.indentationGuides?.invalidateAt?.(dataIndex);
 
     const renderStartIndex = this.renderStartIndex;
     const start = Math.max(dataIndex, renderStartIndex);
@@ -1042,6 +1062,7 @@ class LineController {
     }
 
     this.setTotalLines(this.lines.length);
+    this.indentationGuides?.invalidateAt?.(index);
 
     this.dirtyLines.add(this.lines[index]);
 
@@ -1158,8 +1179,12 @@ class LineController {
   }
 
   refreshForVerticalScroll(previousStartIndex) {
-    if (!this.editor.tabManager.activeFile) return;
+    if (!this.editor.tabManager.activeFile) {
+      this.indentationGuides?.clear?.();
+      return;
+    }
     if (this.editor.tabManager.activeFile.loadError) {
+      this.indentationGuides?.clear?.();
       this.refresh();
       return;
     }
@@ -1279,6 +1304,7 @@ class LineController {
     this.editor.multiCursorController?.refreshOverlays?.();
     this.editor.searchController.refreshSelectionDOM();
     this.editor.lspController?.refreshDiagnosticsOverlay?.();
+    this.refreshIndentationGuides();
 
     if (newlyVisibleDocumentIndexes.length > 0)
       this.editor.highlightController.refreshForVerticalScroll(
@@ -1299,6 +1325,7 @@ class LineController {
     this.editor.multiCursorController?.refreshOverlays?.();
     this.editor.searchController.refreshSelectionDOM();
     this.editor.lspController?.refreshDiagnosticsOverlay?.();
+    this.refreshIndentationGuides();
   }
 
   refreshLineOutput(screenIndex) {
@@ -1885,10 +1912,12 @@ class LineController {
 
   refresh(forcedInit = false, { deferScrollerRefresh = false } = {}) {
     if (!this.editor.tabManager.activeFile) {
+      this.indentationGuides?.clear?.();
       return;
     }
 
     if (this.editor.tabManager.activeFile.loadError) {
+      this.indentationGuides?.clear?.();
       this.renderLoadError();
       return;
     }
@@ -1950,6 +1979,7 @@ class LineController {
     this.editor.lspController?.refreshDiagnosticsOverlay?.();
 
     this.editor.highlightController.refresh();
+    this.refreshIndentationGuides();
   }
 
   onClickNumberLine(e) {
