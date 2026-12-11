@@ -1,5 +1,5 @@
 .nsh-theme-dark.nsh-highlighter {
-  color: #d4d4d4;
+  color: #e7edf5;
 }
 
 .nsh-theme-dark .nsh-line {
@@ -15,7 +15,7 @@
 }
 
 .nsh-theme-dark .nsh-keyword {
-  color: #569cd6;
+  color: #c792ea;
 }
 
 .nsh-theme-dark .nsh-string {
@@ -27,7 +27,7 @@
 }
 
 .nsh-theme-dark .nsh-comment {
-  color: #6a9955;
+  color: #7f9b85;
   font-style: italic;
 }
 

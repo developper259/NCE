@@ -40,7 +40,7 @@
     "chokidar": "^5.0.0",
     "markdown-it": "^15.0.3",
     "node-pty": "1.2.0-beta.15",
-    "nsh": "github:developper259/NSH#bb3edb58835fa79d1ea232a00a702eafb05bed84",
+    "nsh": "github:developper259/NSH#42bd6be23e5bc02845203e3c333dfbab88261e13",
     "tar-stream": "^3.2.2",
     "yauzl": "^3.4.0"
   },
@@ -158,5 +158,8 @@
     "typescript": "^5.2.2",
     "vite": "^8.3.5",
     "yazl": "^3.3.1"
+  },
+  "allowScripts": {
+    "github:developper259/NSH#42bd6be23e5bc02845203e3c333dfbab88261e13": true
   }
 }
