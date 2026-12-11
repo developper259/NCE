@@ -129,7 +129,7 @@ test("uses configured tab columns for mixed spaces and tabs", () => {
   controller.refresh();
 
   assert.deepEqual(Array.from(controller.visibleRows, (row) => row.depth), [0, 1, 1]);
-  assert.equal(strokes[0].lines.length, 4);
+  assert.equal(strokes[0].lines.length, 2);
   assert.ok(strokes[0].lines.every(([x]) => x === 80.5));
 });
 
@@ -138,7 +138,7 @@ test("keeps guide strokes to one physical pixel on Retina displays", () => {
   enabled = true;
   strokes.length = 0;
   const { controller, canvas } = makeFixture(
-    "  child",
+    "    child",
     {},
     RetinaIndentationGuideController,
   );
@@ -171,7 +171,7 @@ test("highlights the guide for the cursor indentation without rebuilding rows", 
     "--editor-indent-guide",
     "--editor-indent-guide-active",
   ]);
-  assert.ok(strokes[1].lines.some(([x]) => x === 120.5));
+  assert.ok(strokes[1].lines.some(([x]) => x === 100.5));
 });
 
 test("active refresh rebuilds its viewport after switching files", () => {
@@ -211,7 +211,7 @@ test("recomputes edited indentation and shifts guides with horizontal scrolling"
   assert.deepEqual(Array.from(controller.visibleRows, (row) => row.depth), [6]);
   assert.ok(strokes[0].lines.every(([x]) => x >= 0 && x <= 240));
 
-  file.lines[0].setText("  deep");
+  file.lines[0].setText("   deep");
   editor.lineController.startIndex = 0;
   controller.invalidateAt(0);
   controller.refresh();
@@ -224,7 +224,7 @@ test("uses only viewport rows and updates vertical scrolling and line geometry",
   enabled = true;
   strokes.length = 0;
   const source = Array.from({ length: 200 }, (_, index) =>
-    index % 2 ? "  child" : "root",
+    index % 2 ? "   child" : "root",
   ).join("\n");
   const { controller, calls, editor } = makeFixture(source, {
     startIndex: 100,

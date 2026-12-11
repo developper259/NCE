@@ -279,6 +279,18 @@ class IndentationGuideController {
     return rows;
   }
 
+  getDrawableGuideDepth(row) {
+    const depth = row?.depth || 0;
+    if (!depth || row.info?.blank) return depth;
+    const step = this.getTabWidth();
+    // Keep only guides whose column is still inside the leading whitespace.
+    const whitespaceDepth = Math.max(
+      0,
+      Math.ceil((row.info?.indentColumns || 0) / step) - 1,
+    );
+    return Math.min(depth, whitespaceDepth);
+  }
+
   getActiveGuideDepth() {
     const cursor = this.editor?.cursorController;
     const lineController = this.getLineController();
@@ -288,15 +300,16 @@ class IndentationGuideController {
     const row = this.visibleRows.find((candidate) =>
       candidate.displayIndex === displayIndex,
     );
-    if (!row || row.depth <= 0) return 0;
-    if (row.info?.blank) return row.depth;
+    const depth = this.getDrawableGuideDepth(row);
+    if (!depth) return 0;
+    if (row.info?.blank) return depth;
     const viewColumn = cursor.getViewPosition?.(cursor.row, cursor.column)?.column ??
       cursor.column ?? 0;
     const step = this.getTabWidth();
     if (viewColumn < (row.info?.indentColumns ?? 0)) {
-      return Math.min(row.depth, Math.max(1, Math.ceil(viewColumn / step)));
+      return Math.min(depth, Math.max(1, Math.ceil(viewColumn / step)));
     }
-    return row.depth;
+    return depth;
   }
 
   getCanvasSize() {
@@ -370,11 +383,12 @@ class IndentationGuideController {
     let hasActive = false;
 
     for (const row of this.visibleRows) {
-      if (!row.depth) continue;
+      const depth = this.getDrawableGuideDepth(row);
+      if (!depth) continue;
       const bottom = row.top + row.lineHeight;
       for (
         let level = minVisibleLevel;
-        level <= Math.min(row.depth, maxVisibleLevel);
+        level <= Math.min(depth, maxVisibleLevel);
         level++
       ) {
         const x = baseX + level * step * letterWidth -
