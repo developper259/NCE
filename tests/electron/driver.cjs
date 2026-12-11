@@ -1860,14 +1860,22 @@ app.whenReady().then(() => {
         })()`);
         await run(`(() => editor.agentSidebar.container.querySelector(".agent-conversation-back").click())()`);
         await waitForCondition(
-          async () => (await run(`editor.agentSidebar.navigationView === "list"`)) === true,
-          { description: "second conversation to return to the session list" },
+          async () => (await run(`editor.agentSidebar.navigationView === "list" &&
+            !editor.agentSidebar.sessionListView.root.hidden &&
+            [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
+              .some(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)})`)) === true,
+          { description: "session list to render after the second conversation" },
         );
         const listScreenshotPath = process.env.NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH;
         if (listScreenshotPath)
           fs.writeFileSync(listScreenshotPath, (await win.capturePage()).toPNG());
-        await run(`(() => [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
-          .find(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)})?.click())()`);
+        assert.equal(await run(`(() => {
+          const button = [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
+            .find(item => item.dataset.sessionId === ${JSON.stringify(firstSessionId)});
+          if (!button) return false;
+          button.click();
+          return true;
+        })()`), true, "the first session button exists before it is clicked");
         await waitForCondition(
           async () => (await run(`editor.agentSidebar.activeSessionId === ${JSON.stringify(firstSessionId)} &&
             editor.agentSidebar.navigationView === "conversation"`)) === true,

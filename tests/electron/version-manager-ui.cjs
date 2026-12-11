@@ -49,13 +49,6 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   const dialog = document.querySelector(".nce-vm-dialog");
   const hostStyle = getComputedStyle(host());
   const dialogStyle = getComputedStyle(dialog);
-  const scrimToken = getComputedStyle(document.documentElement)
-    .getPropertyValue("--overlay-scrim").trim();
-  const scrimProbe = document.createElement("div");
-  scrimProbe.style.backgroundColor = "var(--overlay-scrim)";
-  document.body.appendChild(scrimProbe);
-  const resolvedScrim = getComputedStyle(scrimProbe).backgroundColor;
-  scrimProbe.remove();
   const dialogRect = rectOf(dialog);
   const view = { width: innerWidth, height: innerHeight };
   check(dialog.getAttribute("role") === "dialog", "the popup is a dialog");
