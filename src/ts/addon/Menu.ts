@@ -45,8 +45,16 @@ export class AppMenu {
     go_to_line: ["go-to-line"],
     next_tab: ["next-tab"],
     previous_tab: ["previous-tab"],
+    quick_open: ["go-to-file"],
     kill_terminal: ["kill-terminal"],
     kill_all_terminals: ["kill-all-terminals"],
+    lsp_definition: ["go-to-definition"],
+    lsp_declaration: ["go-to-declaration"],
+    lsp_type_definition: ["go-to-type-definition"],
+    lsp_implementation: ["go-to-implementation"],
+    lsp_references: ["go-to-references"],
+    lsp_document_symbols: ["go-to-document-symbols"],
+    lsp_workspace_symbols: ["go-to-workspace-symbols"],
   };
 
   readonly fileActionIds = [
@@ -425,15 +433,6 @@ export class AppMenu {
           },
 
           {
-            id: "go-to-line",
-            label: "Go to Line...",
-
-            accelerator: this.getAccelerator("go_to_line"),
-
-            click: () => this.goToLine(),
-          },
-
-          {
             type: "separator",
           },
 
@@ -559,14 +558,6 @@ export class AppMenu {
           },
 
           {
-            label: "Quick Open...",
-
-            accelerator: this.getAccelerator("quick_open"),
-
-            click: () => this.quickOpen(),
-          },
-
-          {
             id: "next-tab",
             label: "Next Tab",
 
@@ -610,6 +601,76 @@ export class AppMenu {
             accelerator: this.getAccelerator("reload_window"),
 
             click: () => this.reloadWindow(),
+          },
+        ],
+      }),
+    );
+
+    this.menu.append(
+      new MenuItem({
+        label: "Go",
+        submenu: [
+          {
+            id: "go-to-file",
+            label: "Go to File...",
+            accelerator: this.getAccelerator("quick_open"),
+            click: () => this.executeKeybinding("quick_open"),
+          },
+          {
+            id: "go-to-line",
+            label: "Go to Line...",
+            accelerator: this.getAccelerator("go_to_line"),
+            click: () => this.executeKeybinding("go_to_line"),
+          },
+          {
+            id: "go-to-document-symbols",
+            label: "Go to Symbol in File...",
+            accelerator: this.getAccelerator("lsp_document_symbols"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_document_symbols"),
+          },
+          {
+            id: "go-to-workspace-symbols",
+            label: "Go to Symbol in Workspace...",
+            accelerator: this.getAccelerator("lsp_workspace_symbols"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_workspace_symbols"),
+          },
+          { type: "separator" },
+          {
+            id: "go-to-definition",
+            label: "Go to Definition",
+            accelerator: this.getAccelerator("lsp_definition"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_definition"),
+          },
+          {
+            id: "go-to-declaration",
+            label: "Go to Declaration",
+            accelerator: this.getAccelerator("lsp_declaration"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_declaration"),
+          },
+          {
+            id: "go-to-type-definition",
+            label: "Go to Type Definition",
+            accelerator: this.getAccelerator("lsp_type_definition"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_type_definition"),
+          },
+          {
+            id: "go-to-implementation",
+            label: "Go to Implementation",
+            accelerator: this.getAccelerator("lsp_implementation"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_implementation"),
+          },
+          {
+            id: "go-to-references",
+            label: "Go to References",
+            accelerator: this.getAccelerator("lsp_references"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_references"),
           },
         ],
       }),

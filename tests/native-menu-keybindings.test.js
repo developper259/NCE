@@ -203,7 +203,7 @@ test("Ctrl+Tab tab cycling accelerators stay explicit across platforms", () => {
 test("native menu actions are routed back through the renderer keybinding manager", () => {
   const fixture = createMenuHarness();
 
-  fixture.item("Quick Open...").click();
+  fixture.item("Go to File...").click();
   fixture.item("Next Tab").click();
   fixture.item("Previous Tab").click();
   fixture.item("Save As...").click();
@@ -215,6 +215,57 @@ test("native menu actions are routed back through the renderer keybinding manage
     ["keybinding-action-requested", "previous_tab", {}],
     ["keybinding-action-requested", "save_as", {}],
     ["keybinding-action-requested", "open_settings", {}],
+  ]);
+});
+
+test("native Go menu mirrors the renderer commands, order and dynamic LSP availability", () => {
+  const { appMenu, item, rendererMessages } = createMenuHarness();
+  assert.deepEqual(JSON.parse(JSON.stringify(appMenu.menu.items.map((entry) => entry.label))), [
+    "NCE", "File", "Edit", "View", "Go", "Terminal", "Help",
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(appMenu.menu.items.find((entry) => entry.label === "Go").submenu
+    .map((entry) => entry.type === "separator" ? null : [entry.label, entry.id]))), [
+    ["Go to File...", "go-to-file"],
+    ["Go to Line...", "go-to-line"],
+    ["Go to Symbol in File...", "go-to-document-symbols"],
+    ["Go to Symbol in Workspace...", "go-to-workspace-symbols"],
+    null,
+    ["Go to Definition", "go-to-definition"],
+    ["Go to Declaration", "go-to-declaration"],
+    ["Go to Type Definition", "go-to-type-definition"],
+    ["Go to Implementation", "go-to-implementation"],
+    ["Go to References", "go-to-references"],
+  ]);
+  assert.equal(appMenu.menu.items.find((entry) => entry.label === "Edit").submenu
+    .some((entry) => entry.label === "Go to Line..."), false);
+  assert.equal(appMenu.menu.items.find((entry) => entry.label === "View").submenu
+    .some((entry) => entry.label === "Go to File..."), false);
+
+  appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: {
+      go_to_line: true,
+      quick_open: true,
+      lsp_document_symbols: true,
+      lsp_workspace_symbols: true,
+      lsp_definition: true,
+      lsp_declaration: false,
+      lsp_type_definition: true,
+      lsp_implementation: false,
+      lsp_references: true,
+    },
+  });
+  assert.equal(item("Go to File...").enabled, true);
+  assert.equal(item("Go to Line...").enabled, true);
+  assert.equal(item("Go to Definition").enabled, true);
+  assert.equal(item("Go to Declaration").enabled, false);
+  assert.equal(item("Go to Implementation").enabled, false);
+  item("Go to Symbol in Workspace...").click();
+  item("Go to References").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererMessages.slice(-2))), [
+    ["keybinding-action-requested", "lsp_workspace_symbols", {}],
+    ["keybinding-action-requested", "lsp_references", {}],
   ]);
 });
 
@@ -278,7 +329,7 @@ test("native menu rebuilds from current keybindings and preserves static items",
     "CommandOrControl+Shift+P",
   );
   assert.equal(item("File Explorer").accelerator, "CommandOrControl+B");
-  assert.equal(item("Quick Open...").accelerator, "CommandOrControl+P");
+  assert.equal(item("Go to File...").accelerator, "CommandOrControl+P");
   assert.equal(item("Go to Line...").accelerator, "CommandOrControl+G");
   assert.equal(item("Agent").accelerator, "CommandOrControl+L");
   assert.equal(item("Next Tab").accelerator, "Control+Tab");

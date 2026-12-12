@@ -1113,11 +1113,11 @@ app.whenReady().then(() => {
       if (process.platform === "darwin") {
         const quickOpenMenuItem = findMenuItem(
           nce.window.appMenu.menu,
-          "Quick Open...",
+          "Go to File...",
         );
         assert.ok(
           quickOpenMenuItem,
-          "Quick Open menu item should exist on macOS",
+          "Go to File menu item should exist on macOS",
         );
         quickOpenMenuItem.click(undefined, win, undefined);
       } else {
