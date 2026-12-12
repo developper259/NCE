@@ -260,9 +260,12 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   check(detailViewport().scrollTop > 0, "the detail scroll container responds");
   detailViewport().scrollTop = 0;
   window.resizeTo(1100, 760);
-  // macOS clamps windows to the display work area, so require a viewport
-  // past the narrow layout instead of an exact pixel width.
-  await waitFor(() => innerWidth >= 900, "the window to return to a wide layout");
+  // macOS clamps windows to the display work area. Restore the actual initial
+  // viewport, including its height, before checking that the short detail fits.
+  await waitFor(
+    () => innerWidth >= 900 && innerHeight >= view.height,
+    "the window to return to its initial wide viewport",
+  );
   await nextFrame();
   check(main().scrollWidth <= main().clientWidth, "no horizontal overflow on a large window");
 

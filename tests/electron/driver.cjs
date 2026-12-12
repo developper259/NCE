@@ -1699,7 +1699,8 @@ app.whenReady().then(() => {
         })()`);
         await waitForCondition(
           async () => (await run(`Boolean(editor.agentSidebar?.sessionListView?.root?.isConnected &&
-            !editor.agentSidebar.sessionListView.root.hidden)`)) === true,
+            !editor.agentSidebar.sessionListView.root.hidden &&
+            !editor.agentSidebar.sessionListLoading)`)) === true,
           { timeout: 10000, description: "Agent session list to render on first open" },
         );
         assert.deepEqual(await run(`(() => {
@@ -1846,7 +1847,8 @@ app.whenReady().then(() => {
         })()`);
         await waitForCondition(
           async () => (await run(`editor.agentSidebar.navigationView === "list" &&
-            !editor.agentSidebar.sessionListView.root.hidden`)) === true,
+            !editor.agentSidebar.sessionListView.root.hidden &&
+            !editor.agentSidebar.sessionListLoading`)) === true,
           { description: "Back to sessions to return to the list" },
         );
         assert.equal(await run(`getComputedStyle(editor.agentSidebar.container.querySelector(".agent-sidebar-header")).display !== "none"`), true);
@@ -1862,9 +1864,10 @@ app.whenReady().then(() => {
         await waitForCondition(
           async () => (await run(`editor.agentSidebar.navigationView === "list" &&
             !editor.agentSidebar.sessionListView.root.hidden &&
+            !editor.agentSidebar.sessionListLoading &&
             [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
               .some(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)})`)) === true,
-          { description: "session list to render after the second conversation" },
+          { timeout: 10000, description: "session list to render after the second conversation" },
         );
         const listScreenshotPath = process.env.NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH;
         if (listScreenshotPath)
