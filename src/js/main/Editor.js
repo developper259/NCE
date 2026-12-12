@@ -251,6 +251,7 @@ class Editor {
     this.tabManager.refresh();
     this.refreshMainContent();
     if (!this.tabManager.activeFile) {
+      this.lineController?.refreshIndentationGuides?.();
       this.titleBar?.refresh();
       this.isOnRefresh = false;
       return;

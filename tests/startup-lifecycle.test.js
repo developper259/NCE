@@ -111,6 +111,34 @@ test("startup commit updates only components needed for the active editor", () =
   assert.equal(editor.isOnRefresh, false);
 });
 
+test("refreshAll clears indentation guides when there is no active file", () => {
+  const Editor = loadGlobal("src/js/main/Editor.js", "Editor", {
+    document: { addEventListener() {} },
+    window: {},
+  });
+  const calls = [];
+  const editor = Object.assign(Object.create(Editor.prototype), {
+    isOnRefresh: false,
+    emptyMenu: { refresh() { calls.push("empty-menu"); } },
+    tabManager: {
+      activeFile: null,
+      refresh() { calls.push("tabs"); },
+    },
+    refreshMainContent() { calls.push("main-content"); },
+    lineController: {
+      refreshIndentationGuides() { calls.push("indentation-guides"); },
+    },
+    titleBar: { refresh() { calls.push("titlebar"); } },
+  });
+
+  editor.refreshAll();
+
+  assert.deepEqual(calls, [
+    "empty-menu", "tabs", "main-content", "indentation-guides", "titlebar",
+  ]);
+  assert.equal(editor.isOnRefresh, false);
+});
+
 test("SettingsView initializes only when a Settings tab becomes active", () => {
   let constructions = 0;
   let shows = 0;
