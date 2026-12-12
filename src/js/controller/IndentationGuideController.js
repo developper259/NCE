@@ -12,6 +12,7 @@ class IndentationGuideController {
     this.context = canvas?.getContext?.("2d", { alpha: true }) || null;
     this.lineInfoCache = new WeakMap();
     this.blankRuns = new Set();
+    this.activeGuideBlocks = [];
     this.visibleRows = [];
     this.cacheFile = null;
     this.cacheLineCount = null;
@@ -39,6 +40,7 @@ class IndentationGuideController {
   resetCache() {
     this.lineInfoCache = new WeakMap();
     this.blankRuns.clear();
+    this.activeGuideBlocks = [];
     this.visibleRows = [];
   }
 
@@ -65,7 +67,34 @@ class IndentationGuideController {
       : lineNode || displayRow;
   }
 
+  getCachedRowInfo(displayIndex) {
+    const lineController = this.getLineController();
+    if (!lineController) return null;
+    const diffRows = lineController.diffRows;
+    const displayRow = diffRows?.length ? diffRows[displayIndex] : null;
+    const documentIndex = Number.isInteger(displayRow?.documentIndex)
+      ? displayRow.documentIndex
+      : (diffRows?.length ? null : displayIndex);
+    const lineNode = Number.isInteger(documentIndex) && documentIndex >= 0
+      ? lineController.lines[documentIndex]
+      : null;
+    const key = this.getRowKey(displayIndex, displayRow, lineNode);
+    if (!key) return null;
+    const cached = this.lineInfoCache.get(key);
+    if (!cached) return null;
+    const text = displayRow
+      ? String(displayRow.text ?? "")
+      : String(lineNode?.getText?.() ?? "");
+    const textVersion = lineNode?.textVersion ?? null;
+    return cached.text === text && cached.textVersion === textVersion &&
+      cached.tabWidth === this.getTabWidth()
+      ? cached
+      : null;
+  }
+
   getRowInfo(displayIndex) {
+    const cachedInfo = this.getCachedRowInfo(displayIndex);
+    if (cachedInfo) return cachedInfo;
     const lineController = this.getLineController();
     const displayRow = lineController?.getDisplayRow?.(displayIndex);
     if (!displayRow) return null;
@@ -200,12 +229,21 @@ class IndentationGuideController {
     return run;
   }
 
+  getResolvedBlankDepth(info, run) {
+    const deepestNeighbor = Math.max(run.previousDepth ?? 0, run.nextDepth ?? 0);
+    const explicitDepth = info.depth > 0 && deepestNeighbor > 0
+      ? Math.min(info.depth, deepestNeighbor)
+      : 0;
+    return Math.max(run.depth, explicitDepth);
+  }
+
   invalidateAt(documentIndex) {
     const lineController = this.getLineController();
     if (!Number.isInteger(documentIndex)) return;
     if (lineController?.diffRows?.length) {
       for (const run of this.blankRuns) run.valid = false;
       this.blankRuns.clear();
+      for (const block of this.activeGuideBlocks) block.valid = false;
       return;
     }
 
@@ -214,7 +252,7 @@ class IndentationGuideController {
     if (!previous) return;
     const current = this.getRowInfo(documentIndex);
     const indentationChanged = !current || previous.blank !== current.blank ||
-      (!current.blank && previous.depth !== current.depth);
+      previous.indentColumns !== current.indentColumns;
     if (!indentationChanged) return;
 
     for (const run of this.blankRuns) {
@@ -225,6 +263,101 @@ class IndentationGuideController {
         run.valid = false;
       }
     }
+    for (const block of this.activeGuideBlocks) {
+      if (
+        (documentIndex >= block.startIndex && documentIndex <= block.endIndex) ||
+        documentIndex === block.previousBoundaryIndex ||
+        documentIndex === block.nextBoundaryIndex
+      ) {
+        block.valid = false;
+      }
+    }
+  }
+
+  isActiveGuideBlockValid(block) {
+    if (!block?.valid || block.lineCount !== this.cacheLineCount ||
+        block.diffRows !== this.cacheDiffRows || block.tabWidth !== this.getTabWidth()) {
+      return false;
+    }
+    const threshold = block.depth * block.tabWidth;
+    const isBoundary = (index) => {
+      if (index === null) return true;
+      const info = this.getCachedRowInfo(index) || this.getRowInfo(index);
+      return Boolean(info && !info.blank && info.indentColumns <= threshold);
+    };
+    return isBoundary(block.previousBoundaryIndex) &&
+      isBoundary(block.nextBoundaryIndex);
+  }
+
+  getActiveGuideBlock(displayIndex, depth, activeInfo = null) {
+    const lineController = this.getLineController();
+    const lineCount = lineController?.getDisplayLineCount?.() ?? 0;
+    if (!Number.isInteger(displayIndex) || displayIndex < 0 ||
+        displayIndex >= lineCount || !Number.isInteger(depth) || depth <= 0) {
+      return null;
+    }
+
+    for (let index = this.activeGuideBlocks.length - 1; index >= 0; index--) {
+      const block = this.activeGuideBlocks[index];
+      if (!this.isActiveGuideBlockValid(block)) {
+        block.valid = false;
+        this.activeGuideBlocks.splice(index, 1);
+        continue;
+      }
+      if (block.depth === depth && displayIndex >= block.startIndex &&
+          displayIndex <= block.endIndex) {
+        return block;
+      }
+    }
+
+    const tabWidth = this.getTabWidth();
+    const threshold = depth * tabWidth;
+    activeInfo ||= this.getCachedRowInfo(displayIndex) || this.getRowInfo(displayIndex);
+    if (!activeInfo || (!activeInfo.blank && activeInfo.indentColumns <= threshold))
+      return null;
+
+    let startIndex = displayIndex;
+    let endIndex = displayIndex;
+    let previousBoundaryIndex = null;
+    let nextBoundaryIndex = null;
+    for (let index = displayIndex - 1; index >= 0; index--) {
+      const info = this.getCachedRowInfo(index) || this.getRowInfo(index);
+      if (!info) break;
+      if (info.blank) continue;
+      if (info.indentColumns <= threshold) {
+        previousBoundaryIndex = index;
+        startIndex = index + 1;
+        break;
+      }
+      startIndex = index;
+    }
+    for (let index = displayIndex + 1; index < lineCount; index++) {
+      const info = this.getCachedRowInfo(index) || this.getRowInfo(index);
+      if (!info) break;
+      if (info.blank) continue;
+      if (info.indentColumns <= threshold) {
+        nextBoundaryIndex = index;
+        endIndex = index - 1;
+        break;
+      }
+      endIndex = index;
+    }
+
+    const block = {
+      valid: true,
+      depth,
+      startIndex,
+      endIndex,
+      previousBoundaryIndex,
+      nextBoundaryIndex,
+      lineCount,
+      diffRows: this.cacheDiffRows,
+      tabWidth,
+    };
+    if (this.activeGuideBlocks.length >= INDENTATION_GUIDE_CACHE_LIMIT)
+      this.activeGuideBlocks.shift();
+    this.activeGuideBlocks.push(block);
+    return block;
   }
 
   getVisibleRows() {
@@ -271,7 +404,7 @@ class IndentationGuideController {
         // Whitespace on a blank row is real document content, so use it as
         // context without changing it. The surrounding rows still provide a
         // floor for empty rows that contain no indentation characters.
-        rows[index].depth = Math.max(run.depth, rows[index].info?.depth || 0);
+        rows[index].depth = this.getResolvedBlankDepth(rows[index].info, run);
         const key = rows[index].info?.key;
         const info = key && this.lineInfoCache.get(key);
         if (info) info.blankRun = run;
@@ -297,34 +430,42 @@ class IndentationGuideController {
     return Math.min(depth, whitespaceDepth);
   }
 
-  getActiveGuideDepth() {
+  getActiveGuideContext() {
     const cursor = this.editor?.cursorController;
     const lineController = this.getLineController();
-    if (!cursor || !lineController) return 0;
+    if (!cursor || !lineController) return null;
     const displayIndex = lineController.getDisplayIndexForCursor?.(cursor.row) ??
       cursor.row - 1;
     const visibleRow = this.visibleRows.find((candidate) =>
       candidate.displayIndex === displayIndex,
     );
     const info = visibleRow?.info || this.getRowInfo(displayIndex);
-    if (!info) return 0;
+    if (!info) return null;
     const rowDepth = visibleRow?.depth ?? (info.blank
-      ? Math.max(
-        this.resolveBlankRun(displayIndex, displayIndex).depth,
-        info.depth,
+      ? this.getResolvedBlankDepth(
+        info,
+        this.resolveBlankRun(displayIndex, displayIndex),
       )
       : info.depth);
     const row = visibleRow || { info, depth: rowDepth };
     const depth = this.getDrawableGuideDepth(row);
-    if (!depth) return 0;
-    if (row.info?.blank) return depth;
-    const viewColumn = cursor.getViewPosition?.(cursor.row, cursor.column)?.column ??
-      cursor.column ?? 0;
-    const step = this.getTabWidth();
-    if (viewColumn < (row.info?.indentColumns ?? 0)) {
-      return Math.min(depth, Math.max(1, Math.ceil(viewColumn / step)));
+    if (!depth) return null;
+    let activeDepth = depth;
+    if (!row.info?.blank) {
+      // Cursor position inside leading whitespace selects its parent guide.
+      const viewColumn = cursor.getViewPosition?.(cursor.row, cursor.column)?.column ??
+        cursor.column ?? 0;
+      const step = this.getTabWidth();
+      if (viewColumn < (row.info?.indentColumns ?? 0)) {
+        activeDepth = Math.min(depth, Math.max(1, Math.ceil(viewColumn / step)));
+      }
     }
-    return depth;
+    const block = this.getActiveGuideBlock(displayIndex, activeDepth, row.info);
+    return block ? { depth: activeDepth, ...block } : null;
+  }
+
+  getActiveGuideDepth() {
+    return this.getActiveGuideContext()?.depth ?? 0;
   }
 
   getCanvasSize() {
@@ -374,7 +515,8 @@ class IndentationGuideController {
       this.editor?.letterSize || 8;
     const baseX = this.editor?.baseX || 0;
     const horizontalOffset = lineController?.offsetX || 0;
-    const activeDepth = this.getActiveGuideDepth();
+    const activeBlock = this.getActiveGuideContext();
+    const activeDepth = activeBlock?.depth ?? 0;
     const minVisibleLevel = Math.max(
       1,
       Math.ceil((horizontalOffset * letterWidth - baseX) /
@@ -401,6 +543,9 @@ class IndentationGuideController {
       const depth = this.getDrawableGuideDepth(row);
       if (!depth) continue;
       const bottom = row.top + row.lineHeight;
+      const rowIsInActiveBlock = activeBlock &&
+        row.displayIndex >= activeBlock.startIndex &&
+        row.displayIndex <= activeBlock.endIndex;
       for (
         let level = minVisibleLevel;
         level <= Math.min(depth, maxVisibleLevel);
@@ -410,10 +555,11 @@ class IndentationGuideController {
           horizontalOffset * letterWidth;
         const alignedX =
           (Math.round(x * pixelRatio - 0.5) + 0.5) / pixelRatio;
-        const path = level === activeDepth ? activePath : normalPath;
+        const isActive = rowIsInActiveBlock && level === activeDepth;
+        const path = isActive ? activePath : normalPath;
         path.moveTo(alignedX, row.top);
         path.lineTo(alignedX, bottom);
-        if (level === activeDepth) hasActive = true;
+        if (isActive) hasActive = true;
         else hasNormal = true;
       }
     }

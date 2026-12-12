@@ -218,7 +218,7 @@ test("highlights the guide for the cursor indentation without rebuilding rows", 
   enabled = true;
   strokes.length = 0;
   const { controller, editor, calls } = makeFixture(
-    "root\n  child\n    nested\n      deepest\n        body",
+    "root\n  child\n    nested\n      deepest\n      sibling\n        body",
     { cursorRow: 4, cursorColumn: 7, viewportHeight: 100 },
   );
 
@@ -226,7 +226,7 @@ test("highlights the guide for the cursor indentation without rebuilding rows", 
   const initialReads = calls.length;
   strokes.length = 0;
   editor.cursorController.row = 5;
-  editor.cursorController.column = 8;
+  editor.cursorController.column = 7;
   controller.refreshActive();
 
   assert.equal(calls.length, initialReads);
@@ -234,37 +234,186 @@ test("highlights the guide for the cursor indentation without rebuilding rows", 
     "--editor-indent-guide",
     "--editor-indent-guide-active",
   ]);
-  assert.ok(strokes[1].lines.some(([x]) => x === 100.5));
+  assert.ok(strokes[1].lines.some(([x]) => x === 80.5));
 });
 
-test("keeps the active indentation guide highlighted after its row scrolls away", () => {
+test("highlight stays within one of two independent blocks at the same indentation", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller, editor } = makeFixture(
+    [
+      "for i in range(10):",
+      "    value = i",
+      "    print(value)",
+      "result = 0",
+      "for j in range(10):",
+      "    value = j",
+      "    result += value",
+      "done()",
+    ].join("\n"),
+    { cursorRow: 6, cursorColumn: 12, viewportHeight: 160 },
+  );
+
+  controller.refresh();
+
+  let activeSegments = strokeSegments("--editor-indent-guide-active");
+  assert.deepEqual(activeSegments.map(({ from }) => from[1]), [100, 120]);
+  assert.ok(strokeSegments("--editor-indent-guide")
+    .some(({ from }) => from[1] === 20 && from[0] === 60.5));
+  assert.ok(strokeSegments("--editor-indent-guide")
+    .some(({ from }) => from[1] === 40 && from[0] === 60.5));
+
+  strokes.length = 0;
+  editor.cursorController.row = 2;
+  controller.refreshActive();
+  activeSegments = strokeSegments("--editor-indent-guide-active");
+  assert.deepEqual(activeSegments.map(({ from }) => from[1]), [20, 40]);
+  assert.ok(!activeSegments.some(({ from }) => from[1] === 100 || from[1] === 120));
+});
+
+test("an outer active guide continues through its child block while a child guide stays local", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
   const { controller, editor } = makeFixture(
     [
       "root",
-      "    selected",
-      "    visible",
-      "root",
-      "root",
-      "    visible after scroll",
-      "    another visible row",
+      "    outer statement",
+      "        nested statement",
+      "        nested sibling",
+      "    outer sibling",
+      "root end",
     ].join("\n"),
+    { cursorRow: 2, cursorColumn: 18, viewportHeight: 120 },
+  );
+
+  controller.refresh();
+
+  assert.deepEqual(
+    strokeSegments("--editor-indent-guide-active").map(({ from }) => from[1]),
+    [20, 40, 60, 80],
+    "the parent guide continues through nested rows to the parent's dedent",
+  );
+
+  strokes.length = 0;
+  editor.cursorController.row = 3;
+  editor.cursorController.column = 22;
+  controller.refreshActive();
+  assert.deepEqual(
+    strokeSegments("--editor-indent-guide-active").map(({ from }) => from[1]),
+    [40, 60],
+    "the child guide stops at the nested block's own dedent",
+  );
+  assert.ok(strokeSegments("--editor-indent-guide").some(({ from }) => from[1] === 20));
+  assert.ok(strokeSegments("--editor-indent-guide").some(({ from }) => from[1] === 80));
+});
+
+test("an indented blank cursor row inherits the surrounding block without ending it", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller } = makeFixture(
+    ["root", "for item in items:", "    ", "    first", "", "    second", "after"].join("\n"),
+    { cursorRow: 3, viewportHeight: 140 },
+  );
+
+  controller.refresh();
+
+  assert.deepEqual(
+    strokeSegments("--editor-indent-guide-active").map(({ from }) => from[1]),
+    [40, 60, 80, 100],
+    "the active parent guide crosses both whitespace-only rows",
+  );
+  assert.equal(controller.getActiveGuideDepth(), 1);
+});
+
+test("editing an indentation boundary invalidates the cached active block", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller, editor, file } = makeFixture(
+    ["root", "    first", "    second", "root", "    next block"].join("\n"),
+    { cursorRow: 2, cursorColumn: 10, viewportHeight: 100 },
+  );
+
+  controller.refresh();
+  assert.deepEqual(
+    strokeSegments("--editor-indent-guide-active").map(({ from }) => from[1]),
+    [20, 40],
+  );
+
+  file.lines[3].setText("    joined to the first block");
+  controller.invalidateAt(3);
+  strokes.length = 0;
+  controller.refresh();
+
+  assert.deepEqual(
+    strokeSegments("--editor-indent-guide-active").map(({ from }) => from[1]),
+    [20, 40, 60, 80],
+    "the newly indented former boundary joins the active block",
+  );
+});
+
+test("active guide levels follow a dynamic tab-width change", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller } = makeFixture(
+    ["root", " \t    first", " \t    second", "root"].join("\n"),
+    { cursorRow: 2, cursorColumn: 12, viewportHeight: 80 },
+  );
+
+  controller.refresh();
+  assert.ok(strokeSegments("--editor-indent-guide-active")
+    .some(({ from }) => from[0] === 100.5));
+
+  tabWidth = 4;
+  strokes.length = 0;
+  controller.refresh();
+  assert.ok(strokeSegments("--editor-indent-guide-active")
+    .some(({ from }) => from[0] === 120.5));
+  assert.ok(!strokeSegments("--editor-indent-guide-active")
+    .some(({ from }) => from[0] === 100.5));
+});
+
+test("keeps the active block highlighted after its cursor row scrolls away, not in another block", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const lines = [
+    "root",
+    "    selected",
+    ...Array.from({ length: 10 }, (_, index) => `    same block ${index}`),
+    "root",
+    "    independent block",
+    "    another independent row",
+  ];
+  const { controller, editor } = makeFixture(
+    lines.join("\n"),
     { cursorRow: 2, cursorColumn: 1, viewportHeight: 40, lineHeight: 20 },
   );
 
   controller.refresh();
   assert.ok(controller.visibleRows.some((row) => row.displayIndex === 1));
 
-  editor.lineController.startIndex = 5;
+  editor.lineController.startIndex = 6;
+  editor.lineController.offsetX = 1;
   strokes.length = 0;
   controller.refresh();
 
   assert.ok(controller.visibleRows.every((row) => row.displayIndex !== 1));
   const activeStroke = strokes.find((stroke) => stroke.color === "--editor-indent-guide-active");
   assert.ok(activeStroke, "visible guides retain the cursor's active depth");
-  assert.ok(activeStroke.lines.some(([x]) => x === 60.5));
+  assert.ok(activeStroke.lines.some(([x]) => x === 50.5),
+    "the active guide follows horizontal scrolling while the cursor is offscreen");
+
+  editor.lineController.startIndex = lines.length - 2;
+  strokes.length = 0;
+  controller.refresh();
+  assert.ok(controller.visibleRows.some((row) => row.displayIndex === lines.length - 2));
+  assert.ok(!strokes.some((stroke) => stroke.color === "--editor-indent-guide-active"),
+    "a different block at the same indentation stays in the normal color");
 });
 
 test("active refresh rebuilds its viewport after switching files", () => {
@@ -330,7 +479,9 @@ test("uses only viewport rows and updates vertical scrolling and line geometry",
   controller.refresh();
 
   assert.deepEqual(Array.from(controller.visibleRows, (row) => row.displayIndex), [100, 101, 102]);
-  assert.ok(calls.length <= 3);
+  assert.deepEqual([100, 101, 102].map((index) => controller.lineInfoCache.has(editor.lineController.lines[index])),
+    [true, true, true], "visible indentation metrics stay cached by their LineNodes");
+  assert.ok(calls.length <= 3, `expected viewport-only reads, saw ${calls.length}: ${calls.join(",")}`);
   assert.equal(controller.visibleRows[1].top, 30);
   assert.ok(strokes[0].lines.every(([x]) => x === 64.5));
   assert.equal(editor.cursorController.row, 102);
