@@ -119,7 +119,7 @@ test("clicking below the final line works after vertical scrolling", () => {
 
 test("caret viewport geometry includes the overscan window offset", () => {
   const lineHeight = 23;
-  const { cursor } = createCursor("one\ntwo\nthree\nfour", {
+  const { cursor, editor } = createCursor("one\ntwo\nthree\nfour", {
     scrollStart: 2,
     scrollOffset: 4,
     renderStart: 0,
@@ -139,6 +139,14 @@ test("caret viewport geometry includes the overscan window offset", () => {
     3 * lineHeight + (0 - 2) * lineHeight - 4,
     "the caret follows the translated overscan window",
   );
+  assert.equal(position.layerTop, 3 * lineHeight);
+  const outputTranslation = (0 - 2) * lineHeight - 4;
+  assert.equal(position.layerTop + outputTranslation, position.top);
+
+  cursor.row = 4;
+  cursor.column = 0;
+  cursor.updateCaretPosition();
+  assert.equal(editor.cD.style.top, `${position.layerTop}px`);
 });
 
 test("clicking below an empty document stays on its single empty line", () => {

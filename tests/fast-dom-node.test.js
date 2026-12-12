@@ -297,14 +297,16 @@ test("renderer manifest loads FastDOMNode before DOMManager", () => {
   );
 });
 
-test("Output transform layers skip repeated height and transform mutations", () => {
+test("the primary caret shares the output scroll transform", () => {
   const LineController = loadGlobal("src/js/controller/LineController.js", "LineController", {
     OutputScroller: class {}, SETTINGS_GET: () => 4, getOccurrence: () => 0,
   });
   const layers = [createElement(), createElement(), createElement(), createElement()];
+  const primaryCaret = createElement();
   const controller = Object.create(LineController.prototype);
   const lines = Array.from({ length: 100 }, () => ({ getText: () => "" }));
   controller.editor = {
+    cD: primaryCaret,
     output: layers[0], lineNumberOutput: layers[1], selectOutput: layers[2], searchOutput: layers[3],
     posY: 22,
     domManager: { getLineHeight: () => 22 },
@@ -312,6 +314,7 @@ test("Output transform layers skip repeated height and transform mutations", () 
   };
   ["outputFast", "lineNumberFast", "selectOutputFast", "searchOutputFast"]
     .forEach((property, index) => { controller[property] = new FastDOMNode(layers[index]); });
+  controller.primaryCaretFast = new FastDOMNode(primaryCaret);
   controller.outputHeight = 198;
   controller.offsetY = 4;
 
@@ -326,6 +329,8 @@ test("Output transform layers skip repeated height and transform mutations", () 
     assert.equal(layer.styleWrites.get("height"), 1);
     assert.equal(layer.styleWrites.get("transform"), 1);
   }
+  assert.equal(primaryCaret.style.transform, "translate(0px, -4px)");
+  assert.equal(primaryCaret.styleWrites.get("transform"), 1);
 });
 
 test("Scroller thumb size and position use cached FastDOMNode setters", () => {
