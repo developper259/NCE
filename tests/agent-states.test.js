@@ -443,6 +443,37 @@ test("Conversation load failure is explicit, retryable, and keeps the active id"
   assert.equal(sidebar.conversationLoadError.reason, "INSECURE_STORAGE_BACKEND");
 });
 
+test("Agent session loading settles with a visible error when conversation storage is unavailable or rejects", async () => {
+  for (const outcome of [
+    { status: { available: false, reason: "ENCRYPTION_UNAVAILABLE" } },
+    new Error("IPC unavailable"),
+  ]) {
+    const { sidebar } = createSidebarHarness();
+    const rendered = [];
+    sidebar.renderSessionList = () => rendered.push({
+      loading: sidebar.sessionListLoading,
+      error: sidebar.sessionListError?.reason || null,
+    });
+    sidebar.editor.api.listAgentConversations = async () => {
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    };
+
+    await sidebar.initializeConversationPersistence();
+
+    assert.equal(sidebar.conversationPersistenceReady, true,
+      "the UI becomes operational even when optional persistence is unavailable");
+    assert.equal(sidebar.sessionListLoading, false,
+      "a terminal persistence result never leaves the list loading");
+    assert.equal(sidebar.sessionListError.reason,
+      outcome instanceof Error ? "STORE_ERROR" : "ENCRYPTION_UNAVAILABLE");
+    assert.deepEqual(rendered.at(-1), {
+      loading: false,
+      error: outcome instanceof Error ? "STORE_ERROR" : "ENCRYPTION_UNAVAILABLE",
+    }, "the error state is rendered after loading ends");
+  }
+});
+
 test("conversation restore keeps a session created while stored summaries are loading", async () => {
   const { sidebar } = createSidebarHarness();
   sidebar.sessions = [];

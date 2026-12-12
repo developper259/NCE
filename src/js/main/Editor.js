@@ -136,6 +136,7 @@ class Editor {
     this.searchSidebar = new SearchSidebar(this);
     this.gitSidebar = new GitSidebar(this);
     this.agentSidebar = new LazyAgentSidebar(this);
+    this.agentSidebarInitializationPromise = null;
 
     this.sidebarManager.registerMenu(this.fileExplorer);
     this.sidebarManager.registerMenu(this.searchSidebar);
@@ -438,12 +439,41 @@ class Editor {
     return this.getVersionManager().show();
   }
 
-  async ensureAgentSidebar() {
+  hasLoadedAgentSidebar() {
+    return typeof AgentSidebar === "function" &&
+      this.agentSidebar instanceof AgentSidebar;
+  }
+
+  ensureAgentSidebar() {
+    if (this.hasLoadedAgentSidebar())
+      return Promise.resolve(this.agentSidebar);
+    if (this.agentSidebarInitializationPromise)
+      return this.agentSidebarInitializationPromise;
+
+    const pending = this.initializeAgentSidebar();
+    this.agentSidebarInitializationPromise = pending;
+    const clearPending = () => {
+      if (this.agentSidebarInitializationPromise === pending)
+        this.agentSidebarInitializationPromise = null;
+    };
+    pending.then(clearPending, clearPending);
+    return pending;
+  }
+
+  async initializeAgentSidebar() {
     await ensureAgentBundle();
-    if (this.agentSidebar instanceof AgentSidebar) return this.agentSidebar;
+    if (this.hasLoadedAgentSidebar()) return this.agentSidebar;
 
     const lazySidebar = this.agentSidebar;
     const sidebar = new AgentSidebar(this);
+    if (lazySidebar?.pendingConfigState)
+      await sidebar.loadConfigState(lazySidebar.pendingConfigState);
+    if (lazySidebar?.pendingScrollState) sidebar.restoreScrollState();
+
+    // Keep the lazy instance registered until restoration is complete. A
+    // second caller must never observe a real sidebar before it can render.
+    if (this.agentSidebar !== lazySidebar && this.hasLoadedAgentSidebar())
+      return this.agentSidebar;
     const wasOpen = lazySidebar?.isOpen === true;
     this.agentSidebar = sidebar;
     this.sidebarManager.registerMenu(sidebar);
@@ -454,9 +484,6 @@ class Editor {
     if (this.sidebarManager.activeMenu === lazySidebar)
       this.sidebarManager.activeMenu = sidebar;
 
-    if (lazySidebar?.pendingConfigState)
-      await sidebar.loadConfigState(lazySidebar.pendingConfigState);
-    if (lazySidebar?.pendingScrollState) sidebar.restoreScrollState();
     if (wasOpen) {
       sidebar.open();
       this.sidebarManager.renderMenuContent(sidebar);

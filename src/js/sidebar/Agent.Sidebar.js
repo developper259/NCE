@@ -371,6 +371,8 @@ class AgentSidebar extends Sidebar {
         this.conversationPersistenceAvailable = false;
         this.conversationLoadError = { reason: status.reason || "STORE_ERROR" };
         this.sessionListError = this.conversationLoadError;
+        this.sessionListLoading = false;
+        this.renderSessionList();
         return false;
       }
       this.conversationPersistenceAvailable = true;

@@ -1684,6 +1684,65 @@ app.whenReady().then(() => {
         traceStep("editor UI and Save As checks passed");
       } else if (phase === "agent-navigation") {
         traceStep("Agent session navigation checks started");
+        const agentDiagnosticHooks = await run(`(() => {
+          window.__nceAgentRendererErrors = [];
+          window.__nceAgentPersistenceCalls = [];
+          window.addEventListener("error", (event) => {
+            window.__nceAgentRendererErrors.push({
+              kind: "error",
+              name: event.error?.name || "Error",
+              source: event.filename || "",
+              line: Number(event.lineno) || 0,
+            });
+          });
+          window.addEventListener("unhandledrejection", (event) => {
+            window.__nceAgentRendererErrors.push({
+              kind: "unhandledrejection",
+              name: event.reason?.name || "Error",
+              code: typeof event.reason?.code === "string" ? event.reason.code : null,
+            });
+          });
+          const instrumented = [];
+          for (const method of ["listAgentConversations", "loadAgentConversations"]) {
+            const original = window.api?.[method];
+            if (typeof original !== "function") continue;
+            try {
+              const wrapped = (...args) => {
+                const call = { method, state: "pending" };
+                window.__nceAgentPersistenceCalls.push(call);
+                let result;
+                try {
+                  result = Reflect.apply(original, window.api, args);
+                } catch (error) {
+                  call.state = "rejected";
+                  call.errorName = error?.name || "Error";
+                  call.errorCode = typeof error?.code === "string" ? error.code : null;
+                  throw error;
+                }
+                return Promise.resolve(result).then((value) => {
+                  call.state = "resolved";
+                  call.available = value?.status?.available === true;
+                  call.reason = typeof value?.status?.reason === "string"
+                    ? value.status.reason : null;
+                  call.summaryCount = Array.isArray(value?.summaries)
+                    ? value.summaries.length : null;
+                  return value;
+                }, (error) => {
+                  call.state = "rejected";
+                  call.errorName = error?.name || "Error";
+                  call.errorCode = typeof error?.code === "string" ? error.code : null;
+                  throw error;
+                });
+              };
+              window.api[method] = wrapped;
+              if (window.api[method] === wrapped) instrumented.push(method);
+              else window.__nceAgentPersistenceCalls.push({ method, state: "not-instrumentable" });
+            } catch {
+              window.__nceAgentPersistenceCalls.push({ method, state: "not-instrumentable" });
+            }
+          }
+          return instrumented;
+        })()`);
         if (win.isFullScreen()) win.setFullScreen(false);
         if (win.isMaximized()) win.unmaximize();
         win.webContents.setBackgroundThrottling?.(false);
@@ -1697,12 +1756,81 @@ app.whenReady().then(() => {
           if (!sidebar.isOpen) editor.sidebarManager.openMenu("agent");
           return true;
         })()`);
-        await waitForCondition(
-          async () => (await run(`Boolean(editor.agentSidebar?.sessionListView?.root?.isConnected &&
-            !editor.agentSidebar.sessionListView.root.hidden &&
-            !editor.agentSidebar.sessionListLoading)`)) === true,
-          { timeout: 10000, description: "Agent session list to render on first open" },
-        );
+        try {
+          await waitForCondition(
+            async () => (await run(`Boolean(editor.agentSidebar?.sessionListView?.root?.isConnected &&
+              !editor.agentSidebar.sessionListView.root.hidden &&
+              !editor.agentSidebar.sessionListLoading)`)) === true,
+            { timeout: 10000, description: "Agent session list to render on first open" },
+          );
+        } catch (error) {
+          const diagnostics = await run(`(async () => {
+            const sidebar = editor.agentSidebar;
+            const menuState = menu => menu ? {
+              id: menu.id || null,
+              type: menu.constructor?.name || null,
+              isOpen: menu.isOpen === true,
+              elementConnected: menu.element?.isConnected === true,
+            } : null;
+            let storageStatus = null;
+            let storageStatusError = null;
+            if (typeof window.api?.getAgentConversationStorageStatus === "function") {
+              try {
+                const status = await Promise.race([
+                  window.api.getAgentConversationStorageStatus(),
+                  new Promise(resolve => setTimeout(() => resolve({ pending: true }), 750)),
+                ]);
+                storageStatus = status?.pending ? { pending: true } : {
+                  available: status?.available === true,
+                  reason: typeof status?.reason === "string" ? status.reason : null,
+                };
+              } catch (statusError) {
+                storageStatusError = {
+                  name: statusError?.name || "Error",
+                  code: typeof statusError?.code === "string" ? statusError.code : null,
+                };
+              }
+            }
+            const root = sidebar?.sessionListView?.root;
+            const manager = editor.sidebarManager;
+            const menuContainer = document.querySelector(".sidebar-right .sidebar-menu");
+            return {
+              sidebar: {
+                type: sidebar?.constructor?.name || null,
+                isOpen: sidebar?.isOpen === true,
+                navigationView: sidebar?.navigationView || null,
+                hasSessionListView: Boolean(sidebar?.sessionListView),
+                rootConnected: root?.isConnected === true,
+                rootHidden: root?.hidden ?? null,
+                sessionListLoading: sidebar?.sessionListLoading ?? null,
+                sessionListError: sidebar?.sessionListError?.reason || null,
+                conversationPersistenceReady: sidebar?.conversationPersistenceReady ?? null,
+                conversationPersistenceAvailable: sidebar?.conversationPersistenceAvailable ?? null,
+                summaryCount: Array.isArray(sidebar?.sessionSummaries) ? sidebar.sessionSummaries.length : null,
+              },
+              manager: {
+                activeMenu: menuState(manager?.activeMenu),
+                rightActiveMenu: menuState(manager?.rightActiveMenu),
+                registeredAgentMenu: menuState(manager?.menus?.get("agent")),
+              },
+              dom: {
+                rightSidebarOpen: document.querySelector(".sidebar-right")?.classList.contains("open") === true,
+                menuContainerConnected: menuContainer?.isConnected === true,
+                menuContainerChildCount: menuContainer?.childElementCount ?? null,
+                menuContainerFirstClass: menuContainer?.firstElementChild?.className || null,
+                agentRoots: document.querySelectorAll(".agent-sidebar-container").length,
+              },
+              persistenceCalls: window.__nceAgentPersistenceCalls || [],
+              persistenceStorageStatus: storageStatus,
+              persistenceStorageStatusError: storageStatusError,
+              rendererErrors: window.__nceAgentRendererErrors || [],
+            };
+          })()`);
+          throw new Error(`${error.message}; Agent first-open diagnostics: ${JSON.stringify({
+            ...diagnostics,
+            diagnosticHooks: agentDiagnosticHooks,
+          })}`);
+        }
         assert.deepEqual(await run(`(() => {
           const sidebar = editor.agentSidebar;
           return {
