@@ -1,3 +1,28 @@
+const MENU_CONTEXT_ACTIONS = Object.freeze([
+  "save", "save_as", "close_file", "close_all_file", "find", "go_to_line",
+  "select_all", "unselect_all", "delete_line", "next_tab", "previous_tab",
+  "quick_open", "lsp_definition", "lsp_declaration", "lsp_type_definition",
+  "lsp_implementation", "lsp_references", "lsp_document_symbols",
+  "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
+  "lsp_code_action", "lsp_show_problems", "run", "run-in-terminal",
+  "run-with-arguments", "stop", "restart", "restart-in-terminal",
+  "run_file", "stop_run", "run_in_terminal", "kill_terminal",
+  "kill_all_terminals", "git_open_source_control", "toggle_output",
+]);
+
+const LSP_MENU_CAPABILITIES = Object.freeze({
+  lsp_definition: "lsp_definition",
+  lsp_declaration: "lsp_declaration",
+  lsp_type_definition: "lsp_type_definition",
+  lsp_implementation: "lsp_implementation",
+  lsp_references: "lsp_references",
+  lsp_document_symbols: "lsp_document_symbols",
+  lsp_workspace_symbols: "lsp_workspace_symbols",
+  lsp_rename: "lsp_rename",
+  lsp_format_document: "lsp_format_document",
+  lsp_code_action: "lsp_code_action",
+});
+
 class KeyBinding {
   constructor(e) {
     this.editor = e;
@@ -126,8 +151,44 @@ class KeyBinding {
     }
     if (action === "next_tab" || action === "previous_tab")
       return tabManager.canCycleTabs === true;
+    if (action === "lsp_show_problems")
+      return typeof this.editor.lspController?.showProblems === "function";
+    if (LSP_MENU_CAPABILITIES[action]) {
+      return this.editor.lspController?.getMenuCapabilities?.()[action] === true;
+    }
+    if ([
+      "run", "run-in-terminal", "run-with-arguments", "stop", "restart",
+      "restart-in-terminal", "run_file", "stop_run", "run_in_terminal",
+    ].includes(action)) {
+      const command = ({
+        run_file: "run_file",
+        stop_run: "stop_run",
+        run_in_terminal: "run-in-terminal",
+      })[action] || action;
+      return this.editor.executionButton?.isActionAvailable?.(command) === true;
+    }
+    if (action === "kill_terminal")
+      return Boolean(this.editor.terminalPanel?.getActiveSession?.());
+    if (action === "kill_all_terminals")
+      return (this.editor.terminalPanel?.sessions?.size || 0) > 0;
+    if (action === "git_open_source_control")
+      return typeof this.editor.sidebarManager?.openMenu === "function";
+    if (action === "toggle_output")
+      return typeof this.editor.bottomPanelManager?.togglePanel === "function";
     if (this.fileActions.has(action)) return Boolean(tabManager.activeFile);
     return true;
+  }
+
+  getMenuContext() {
+    const activeTab = this.editor.tabManager?.activeTab;
+    return {
+      hasActiveFile: activeTab?.type === "file" && Boolean(this.editor.tabManager?.activeFile),
+      canCycleTabs: this.editor.tabManager?.canCycleTabs === true,
+      actions: Object.fromEntries(MENU_CONTEXT_ACTIONS.map((action) => [
+        action,
+        this.isActionEnabled(action),
+      ])),
+    };
   }
 
   hasNoOpenTabs() {

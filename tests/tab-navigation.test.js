@@ -74,9 +74,18 @@ test("next and previous tab actions share the configured availability and dispat
 function createFocusHarness(tabs, { pathStatus } = {}) {
   const calls = { contexts: [], focusedPaths: [], refreshes: 0, refreshAlls: 0, viewTypes: [] };
   let manager;
+  let lastContext = null;
   const editor = {
-    api: {
-      setActiveFileContext: (...context) => calls.contexts.push(context),
+    refreshMenuContext() {
+      const context = [
+        Boolean(manager.activeFile) && manager.activeTab?.type === "file",
+        manager.canCycleTabs,
+      ];
+      if (JSON.stringify(context) !== lastContext) {
+        calls.contexts.push(context);
+        lastContext = JSON.stringify(context);
+      }
+      return true;
     },
     fileExplorer: {
       activeFilePath: null,
@@ -113,10 +122,9 @@ function createFocusHarness(tabs, { pathStatus } = {}) {
     activeTab: tabs[0] || null,
     activeTabListeners: new Set(),
     focusGeneration: 0,
-    lastNativeTabContext: null,
     refresh() {
       calls.refreshes++;
-      this.syncNativeTabContext();
+      this.syncMenuContext();
     },
   });
   editor.tabManager = manager;

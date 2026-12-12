@@ -408,7 +408,7 @@ test("tab and titlebar propagate the active file context to both menus", () => {
 
   assert.match(
     tabManager,
-    /setActiveFileContext\(\s*context\.hasActiveFile,\s*context\.canCycleTabs,\s*\)/,
+    /syncMenuContext\(\)\s*\{\s*return this\.editor\.refreshMenuContext\?\.\(\) === true;/,
   );
   assert.match(
     titleBar,
@@ -461,10 +461,16 @@ test("the command palette exposes only the useful language server actions", () =
     USERCONFIG_KEYBINDING: lspBindings,
     CONFIG_KEYBINDING_DISPLAY: (key) => key,
   });
+  const capabilities = Object.fromEntries(registered
+    .map(([action]) => action)
+    .filter((action) => !excluded.includes(action) && action !== "lsp_show_problems")
+    .map((action) => [action, true]));
   const keyBinding = new KeyBinding({
     tabManager: { activeFile: { path: "/workspace/main.ts" }, tabs: [] },
     lspController: new Proxy({}, {
-      get: (_target, property) => () => calls.push(String(property)),
+      get: (_target, property) => property === "getMenuCapabilities"
+        ? () => capabilities
+        : () => calls.push(String(property)),
     }),
     quickPanel: {
       isOpen: () => false,

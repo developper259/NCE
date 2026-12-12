@@ -693,6 +693,7 @@ export class TerminalPanel {
     if (workspaceKey === this.currentWorkspaceKey) {
       this.renderTabs();
       this.editor.bottomPanelManager?.syncControls?.();
+      this.editor.refreshMenuContext?.();
     }
     this.editor.statesManager?.scheduleBottomPanelStateSave?.(workspaceKey);
   }

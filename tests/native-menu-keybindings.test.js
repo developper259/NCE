@@ -218,6 +218,37 @@ test("native menu actions are routed back through the renderer keybinding manage
   ]);
 });
 
+test("native menu context is validated and updates only the current window menu state", () => {
+  const { appMenu, item } = createMenuHarness();
+  assert.equal(item("Kill Terminal").enabled, false);
+  assert.equal(item("Kill All Terminals").enabled, false);
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: true,
+    actions: {
+      kill_terminal: true,
+      kill_all_terminals: false,
+      go_to_line: true,
+    },
+  }), true);
+  assert.equal(item("Kill Terminal").enabled, true);
+  assert.equal(item("Kill All Terminals").enabled, false);
+  assert.equal(item("Go to Line...").enabled, true);
+  assert.equal(item("Next Tab").enabled, true);
+
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: false,
+    canCycleTabs: false,
+    actions: { kill_terminal: "yes" },
+  }), false);
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: false,
+    canCycleTabs: false,
+    actions: { unknown_action: true },
+  }), false);
+  assert.equal(item("Kill Terminal").enabled, true, "invalid updates leave the last valid context intact");
+});
+
 test("native edit menu actions defer xterm textareas to terminal keybindings", async () => {
   const { appMenu, rendererMessages, rendererScripts } = createMenuHarness();
 
@@ -337,7 +368,7 @@ test("Window refreshes the native menu only after a persisted keybinding change"
   let refreshes = 0;
   let autoSaveUpdates = 0;
   const fileContextUpdates = [];
-  const tabCycleUpdates = [];
+  const menuContexts = [];
   const { Window } = loadMain("dist/ts/Window.js", {
     electron: {},
     "./addon/FileManager": { FileManager: class {} },
@@ -359,8 +390,14 @@ test("Window refreshes the native menu only after a persisted keybinding change"
   window.appMenu = {
     refreshKeybindings: () => refreshes++,
     setAutoSaveState: () => autoSaveUpdates++,
-    setFileActionsEnabled: (enabled) => fileContextUpdates.push(enabled),
-    setTabCyclingEnabled: (enabled) => tabCycleUpdates.push(enabled),
+    setMenuContext: (context) => {
+      if (typeof context?.hasActiveFile !== "boolean" ||
+          typeof context?.canCycleTabs !== "boolean" ||
+          !context?.actions || typeof context.actions !== "object") return false;
+      menuContexts.push(context);
+      fileContextUpdates.push(context.hasActiveFile);
+      return true;
+    },
   };
 
   assert.equal(await window.setSetting("keybindings.find", "Mod+L"), true);
@@ -377,10 +414,10 @@ test("Window refreshes the native menu only after a persisted keybinding change"
     "editor.tabWidth",
     "files.autoSave",
   ]);
-  assert.equal(window.setActiveFileContext(true, false), true);
-  assert.equal(window.setActiveFileContext(false, true), true);
-  assert.equal(window.setActiveFileContext(true), true);
-  assert.equal(window.setActiveFileContext("false"), false);
-  assert.deepEqual(fileContextUpdates, [true, false, true]);
-  assert.deepEqual(tabCycleUpdates, [false, true]);
+  assert.equal(window.setMenuContext({ hasActiveFile: true, canCycleTabs: false, actions: {} }), true);
+  assert.equal(window.setMenuContext({ hasActiveFile: false, canCycleTabs: true, actions: {} }), true);
+  assert.equal(window.setMenuContext({ hasActiveFile: true, actions: {} }), false);
+  assert.equal(window.setMenuContext("false"), false);
+  assert.deepEqual(fileContextUpdates, [true, false]);
+  assert.equal(menuContexts.length, 2);
 });

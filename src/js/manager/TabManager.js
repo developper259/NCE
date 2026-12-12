@@ -9,7 +9,6 @@ class tabManager {
 
     this.idCounter = 0;
     this.focusGeneration = 0;
-    this.lastNativeTabContext = null;
     this.focusResyncTimer = null;
     this.pendingCloseOperations = new Map();
     this.pendingSaveOperations = new Map();
@@ -60,24 +59,8 @@ class tabManager {
     return this.tabs.length > 1;
   }
 
-  syncNativeTabContext() {
-    const setActiveFileContext = this.editor.api?.setActiveFileContext;
-    if (typeof setActiveFileContext !== "function") return false;
-
-    const context = {
-      hasActiveFile: Boolean(this.activeFile) && this.activeTab?.type === TAB_TYPES.FILE,
-      canCycleTabs: this.canCycleTabs,
-    };
-    if (this.lastNativeTabContext &&
-        this.lastNativeTabContext.hasActiveFile === context.hasActiveFile &&
-        this.lastNativeTabContext.canCycleTabs === context.canCycleTabs) return false;
-
-    this.lastNativeTabContext = context;
-    void this.editor.api.setActiveFileContext(
-      context.hasActiveFile,
-      context.canCycleTabs,
-    );
-    return true;
+  syncMenuContext() {
+    return this.editor.refreshMenuContext?.() === true;
   }
 
   getNextID() {
@@ -702,7 +685,7 @@ class tabManager {
     }
     this.activeTab = tab;
     this.notifyActiveTabChange(tab);
-    this.syncNativeTabContext();
+    this.syncMenuContext();
     if (tab.type === TAB_TYPES.GIT_DIFF) {
       const file = tab.textTab;
       if (!file) return;
@@ -1178,7 +1161,7 @@ class tabManager {
       this.tabScroller?.refresh();
     }
 
-    this.syncNativeTabContext();
+    this.syncMenuContext();
     if (refreshTitle) this.editor.titleBar?.refresh();
 
     if (this.tabs.length === 0) {

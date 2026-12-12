@@ -6,6 +6,84 @@ const { loadGlobal } = require("./helpers/runtime");
 
 const LspPositions = loadGlobal("src/js/lsp/LspPositions.js", "LspPositions");
 
+test("menu LSP availability follows only ready capabilities for the active document routes", () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const firstFile = { id: 1, path: "/workspace/a.ts", contentGeneration: 3 };
+  const secondFile = { id: 2, path: "/workspace/b.ts", contentGeneration: 1 };
+  const firstRecord = {
+    filePath: firstFile.path,
+    generation: firstFile.contentGeneration,
+    servers: [
+      { serverId: "typescript", root: "/workspace" },
+      { serverId: "eslint", root: "/workspace" },
+    ],
+  };
+  const controller = Object.assign(Object.create(LspController.prototype), {
+    api: { openDocument() { assert.fail("menu state must not request LSP data"); } },
+    editor: { tabManager: { activeFile: firstFile } },
+    documents: new Map([[firstFile.id, firstRecord]]),
+    status: {
+      enabled: true,
+      sessions: [
+        {
+          serverId: "typescript", root: "/workspace", state: "ready",
+          capabilities: { definition: true, declaration: false, implementation: false },
+        },
+        {
+          serverId: "eslint", root: "/workspace", state: "initializing",
+          capabilities: { definition: true, declaration: true, implementation: true },
+        },
+        {
+          serverId: "other-workspace", root: "/elsewhere", state: "ready",
+          capabilities: { implementation: true },
+        },
+      ],
+    },
+  });
+
+  let availability = controller.getMenuCapabilities();
+  assert.equal(availability.lsp_definition, true);
+  assert.equal(availability.lsp_declaration, false);
+  assert.equal(availability.lsp_implementation, false);
+
+  controller.status.sessions[1].state = "ready";
+  availability = controller.getMenuCapabilities();
+  assert.equal(availability.lsp_declaration, true);
+  assert.equal(availability.lsp_implementation, true);
+
+  controller.editor.tabManager.activeFile = secondFile;
+  assert.equal(controller.getMenuCapabilities().lsp_definition, false);
+  controller.editor.tabManager.activeFile = firstFile;
+  firstRecord.generation += 1;
+  assert.equal(controller.getMenuCapabilities().lsp_definition, false);
+});
+
+test("menu LSP availability is disabled without an enabled ready service", () => {
+  const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
+  const file = { id: 1, path: "/workspace/a.py", contentGeneration: 1 };
+  const record = {
+    filePath: file.path,
+    generation: 1,
+    servers: [{ serverId: "python", root: "/workspace" }],
+  };
+  const controller = Object.assign(Object.create(LspController.prototype), {
+    api: {},
+    editor: { tabManager: { activeFile: file } },
+    documents: new Map([[file.id, record]]),
+    status: {
+      enabled: false,
+      sessions: [{
+        serverId: "python", root: "/workspace", state: "ready",
+        capabilities: { definition: true },
+      }],
+    },
+  });
+  assert.equal(controller.getMenuCapabilities().lsp_definition, false);
+  controller.status.enabled = true;
+  controller.status.sessions[0].state = "starting";
+  assert.equal(controller.getMenuCapabilities().lsp_definition, false);
+});
+
 test("LSP popup placement stays inside the visible editor and flips above near its bottom", () => {
   const LspPopover = loadGlobal("src/js/lsp/LspPopover.js", "LspPopover");
   const root = { left: 0, top: 0, right: 1000, bottom: 800 };

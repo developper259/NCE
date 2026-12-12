@@ -446,6 +446,7 @@ class LspController {
       servers: result.servers || [],
       lastVersion: 1,
     });
+    this.editor.refreshMenuContext?.();
     this.scheduleDiagnosticsOverlay();
   }
 
@@ -472,6 +473,7 @@ class LspController {
     } catch {}
     this.refreshProblems();
     this.scheduleDiagnosticsOverlay();
+    this.editor.refreshMenuContext?.();
   }
 
   buildChanges(file, payload) {
@@ -493,6 +495,54 @@ class LspController {
     if (this.documents.get(file.id) !== record) return false;
     if (record.filePath !== file.path) return false;
     return record.generation === file.contentGeneration;
+  }
+
+  /**
+   * Capabilities available to menu and shortcut consumers for the active file.
+   * This reads established document routes and the latest status snapshot; it
+   * never sends an LSP request just to paint a menu.
+   */
+  getMenuCapabilities() {
+    const available = {
+      lsp_definition: false,
+      lsp_declaration: false,
+      lsp_type_definition: false,
+      lsp_implementation: false,
+      lsp_references: false,
+      lsp_rename: false,
+      lsp_format_document: false,
+      lsp_code_action: false,
+      lsp_document_symbols: false,
+      lsp_workspace_symbols: false,
+    };
+    const file = this.editor.tabManager?.activeFile;
+    const record = file && this.documents.get(file.id);
+    if (!this.api || this.status?.enabled !== true ||
+        !this.isRecordCurrent(file, record) || !Array.isArray(record.servers))
+      return available;
+
+    const routes = new Set(record.servers.map((route) =>
+      `${route.serverId}\u0000${route.root || ""}`));
+    const sessions = (Array.isArray(this.status.sessions) ? this.status.sessions : [])
+      .filter((session) => session?.state === "ready" && routes.has(
+        `${session.serverId}\u0000${session.root || ""}`));
+    const capabilities = {
+      lsp_definition: "definition",
+      lsp_declaration: "declaration",
+      lsp_type_definition: "typeDefinition",
+      lsp_implementation: "implementation",
+      lsp_references: "references",
+      lsp_rename: "rename",
+      lsp_format_document: "formatting",
+      lsp_code_action: "codeAction",
+      lsp_document_symbols: "documentSymbols",
+      lsp_workspace_symbols: "workspaceSymbols",
+    };
+    for (const [action, capability] of Object.entries(capabilities)) {
+      available[action] = sessions.some((session) =>
+        session.capabilities?.[capability] === true);
+    }
+    return available;
   }
 
   queueChange(file, record, payload) {
@@ -538,6 +588,7 @@ class LspController {
     this.status = status;
     this.updateDefinitionIndicator();
     this.updateProblemsStatus();
+    this.editor.refreshMenuContext?.();
   }
 
   handleReset() {
@@ -555,6 +606,7 @@ class LspController {
     this.clearInlayHints();
     this.refreshProblems();
     this.refreshDiagnosticsOverlay();
+    this.editor.refreshMenuContext?.();
     const activeFile = this.editor.tabManager?.activeFile;
     const files = [...(this.editor.tabManager?.files || [])];
     if (activeFile && !files.includes(activeFile)) files.push(activeFile);

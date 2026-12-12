@@ -108,12 +108,19 @@ test("LSP manager runs several servers for one document and routes features", { 
       return status.success && status.sessions.length === 2 &&
         status.sessions.every((session) => session.state === "ready") && status;
     });
+    assert.ok(opened.servers.every((route) => ready.sessions.some((session) =>
+      session.serverId === route.serverId && session.root === route.root)));
     assert.equal(ready.servers.find((server) => server.id === "typescript-language-server").available, true);
     const readyServer = ready.servers.find((server) => server.id === "typescript-language-server");
     assert.equal(readyServer.source, "configured");
     assert.equal(readyServer.executable, process.execPath);
     assert.deepEqual(readyServer.args, [fakeServer, "typescript-language-server", "normal"]);
     assert.equal(readyServer.requiresConfiguration, false);
+    const activeSession = ready.sessions.find((session) =>
+      session.serverId === "typescript-language-server");
+    for (const capability of [
+      "definition", "declaration", "implementation", "typeDefinition",
+    ]) assert.equal(activeSession.capabilities[capability], true);
     const needsConfiguration = ready.servers.find((server) => server.id === "eclipse-jdtls");
     assert.equal(needsConfiguration.requiresConfiguration, true);
     assert.equal(needsConfiguration.available, false);

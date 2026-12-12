@@ -15,12 +15,7 @@ contextBridge.exposeInMainWorld("api", {
   writeClipboardText: (text) => ipcRenderer.invoke("Clipboard:writeText", text),
   setMenuShortcutsIgnored: (ignored) =>
     ipcRenderer.invoke("App:setIgnoreMenuShortcuts", ignored === true),
-  setActiveFileContext: (hasActiveFile, canCycleTabs) =>
-    ipcRenderer.invoke(
-      "App:setActiveFileContext",
-      hasActiveFile === true,
-      canCycleTabs === true,
-    ),
+  setMenuContext: (context) => ipcRenderer.invoke("App:setMenuContext", context),
   setAutoSaveState: (enabled) =>
     ipcRenderer.invoke("App:setAutoSaveState", enabled === true),
   getSettings: () => ipcRenderer.invoke("Settings:getAll"),

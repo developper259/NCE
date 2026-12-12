@@ -105,6 +105,9 @@ export interface LspServerSessionView {
     completionResolve: boolean;
     hover: boolean;
     definition: boolean;
+    declaration: boolean;
+    implementation: boolean;
+    typeDefinition: boolean;
     references: boolean;
     rename: boolean;
     codeAction: boolean;
@@ -257,6 +260,7 @@ export interface LspServerRoute {
   serverId: string;
   serverName: string;
   priority: number;
+  root?: string;
 }
 
 export interface LspDocumentInfo {

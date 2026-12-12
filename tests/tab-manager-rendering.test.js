@@ -87,7 +87,7 @@ test("TabManager refresh preserves tab DOM identity and updates only changed sta
   const a = { id: 1, type: "file", name: "a.js", dirty: false, isVisuallyDirty() { return this.dirty; } };
   const b = { id: 2, type: "file", name: "b.js", dirty: false, isVisuallyDirty() { return this.dirty; } };
   const editor = {
-    api: { setActiveFileContext() {} },
+    refreshMenuContext() {},
     titleBar: { refresh() {} },
     isOnInit: false,
     isActive: true,
@@ -164,7 +164,7 @@ test("TabManager refreshes only the changed tab dirty marker", () => {
   };
   const manager = Object.assign(Object.create(TabManager.prototype), {
     editor: {
-      api: { setActiveFileContext() { stateCalls.contexts++; } },
+      refreshMenuContext() { stateCalls.contexts++; },
       titleBar: { refresh() {} },
       isOnInit: false,
       isActive: true,
@@ -221,7 +221,7 @@ test("TabManager batches dirty-state changes across tabs into one visibility ref
   }));
   const manager = Object.assign(Object.create(TabManager.prototype), {
     editor: {
-      api: { setActiveFileContext() {} },
+      refreshMenuContext() {},
       titleBar: { refresh() {} },
       isOnInit: false,
       isActive: true,
@@ -288,7 +288,7 @@ test("TabManager delegates active-tab visibility to its tab scroller", () => {
   const tabs = [0, 1, 2].map((id) => ({ id, type: "settings", name: `tab-${id}` }));
   const manager = Object.assign(Object.create(TabManager.prototype), {
     editor: {
-      api: { setActiveFileContext() {} },
+      refreshMenuContext() {},
       titleBar: { refresh() {} },
       isOnInit: false,
       isActive: true,
@@ -339,7 +339,7 @@ test("TabManager rechecks active-tab visibility after preceding tabs are removed
   const tabs = [0, 1, 2].map((id) => ({ id, type: "settings", name: `tab-${id}` }));
   const manager = Object.assign(Object.create(TabManager.prototype), {
     editor: {
-      api: { setActiveFileContext() {} },
+      refreshMenuContext() {},
       titleBar: { refresh() {} },
       isOnInit: false,
       isActive: true,
@@ -391,7 +391,7 @@ test("TabManager openSettings always pins the Settings tab to the leftmost slot"
   const b = { id: 2, type: "file", name: "b.js", dirty: false, isVisuallyDirty() { return this.dirty; } };
   const manager = Object.assign(Object.create(TabManager.prototype), {
     editor: {
-      api: { setActiveFileContext() {} },
+      refreshMenuContext() {},
       titleBar: { refresh() {} },
       isOnInit: false,
       isActive: true,
@@ -440,7 +440,10 @@ test("closing the last file tab resets the editor without a global refresh", asy
   const editor = {
     isOnInit: false,
     isActive: true,
-    api: { setActiveFileContext(active) { calls.contexts.push(active); } },
+    refreshMenuContext() {
+      calls.contexts.push({ hasActiveFile: Boolean(editor.tabManager?.activeFile) });
+      return true;
+    },
     titleBar: { refresh() { calls.titles++; } },
     bottomBar: { refresh() {} },
     statesManager: { save() {} },
@@ -482,7 +485,7 @@ test("closing the last file tab resets the editor without a global refresh", asy
   assert.equal(calls.resets, 1);
   assert.equal(calls.mainContent, 1);
   assert.equal(calls.refreshAll, 0);
-  assert.equal(calls.contexts.at(-1), false);
+  assert.equal(calls.contexts.at(-1).hasActiveFile, false);
   assert.equal(calls.titles, 1);
   assert.equal(calls.closed, 2);
 });
@@ -502,7 +505,10 @@ test("closing the last non-file tab clears active tab state through the fast pat
   const editor = {
     isOnInit: false,
     isActive: true,
-    api: { setActiveFileContext(active) { calls.contexts.push(active); } },
+    refreshMenuContext() {
+      calls.contexts.push({ hasActiveFile: Boolean(editor.tabManager?.activeFile) });
+      return true;
+    },
     titleBar: { refresh() { calls.titles++; } },
     bottomBar: { refresh() {} },
     statesManager: { save() {} },
@@ -534,10 +540,6 @@ test("closing the last non-file tab clears active tab state through the fast pat
   assert.equal(calls.resets, 1);
   assert.equal(calls.mainContent, 1);
   assert.equal(calls.refreshAll, 0);
-  assert.equal(calls.contexts.length, 0);
-  assert.equal(JSON.stringify(manager.lastNativeTabContext), JSON.stringify({
-    hasActiveFile: false,
-    canCycleTabs: false,
-  }));
+  assert.equal(calls.contexts.at(-1).hasActiveFile, false);
   assert.equal(calls.titles, 1);
 });

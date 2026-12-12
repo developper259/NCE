@@ -15,7 +15,7 @@ test("TabManager construction keeps state without touching the DOM", () => {
   const manager = new TabManager({
     isOnInit: true,
     api: {
-      setActiveFileContext() {
+      setMenuContext() {
         activeFileContextUpdates++;
       },
     },

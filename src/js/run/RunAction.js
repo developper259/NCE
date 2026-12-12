@@ -147,12 +147,20 @@ class RunAction {
           available: result?.available === true,
           reason: result?.reason || null,
         });
-        if (this.runtimeKey === key) this.render();
+        if (this.runtimeKey === key) {
+          this.render();
+          this.editor.executionButton?.refresh?.();
+          this.editor.refreshMenuContext?.();
+        }
       })
       .catch(() => {
         // A probe that could not answer is not proof the runtime is missing.
         this.runtimeAnswers.set(key, { available: true, reason: null });
-        if (this.runtimeKey === key) this.render();
+        if (this.runtimeKey === key) {
+          this.render();
+          this.editor.executionButton?.refresh?.();
+          this.editor.refreshMenuContext?.();
+        }
       });
   }
 

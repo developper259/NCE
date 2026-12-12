@@ -3,6 +3,26 @@ import { Menu, MenuItem, BrowserWindow, dialog } from "electron";
 import { Window } from "../Window";
 import { toElectronAccelerator } from "../keybindings/ElectronAccelerator";
 
+const MENU_CONTEXT_ACTION_IDS = [
+  "save", "save_as", "close_file", "close_all_file", "find", "go_to_line",
+  "select_all", "unselect_all", "delete_line", "next_tab", "previous_tab",
+  "quick_open", "lsp_definition", "lsp_declaration", "lsp_type_definition",
+  "lsp_implementation", "lsp_references", "lsp_document_symbols",
+  "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
+  "lsp_code_action", "lsp_show_problems", "run", "run-in-terminal",
+  "run-with-arguments", "stop", "restart", "restart-in-terminal",
+  "run_file", "stop_run", "run_in_terminal", "kill_terminal",
+  "kill_all_terminals", "git_open_source_control", "toggle_output",
+] as const;
+const MENU_CONTEXT_ACTIONS = new Set<string>(MENU_CONTEXT_ACTION_IDS);
+export type MenuContextAction = (typeof MENU_CONTEXT_ACTION_IDS)[number];
+
+export interface AppMenuContext {
+  hasActiveFile: boolean;
+  canCycleTabs: boolean;
+  actions: Partial<Record<MenuContextAction, boolean>>;
+}
+
 export class AppMenu {
   menu: InstanceType<typeof Menu> | null;
   window: BrowserWindow;
@@ -11,6 +31,23 @@ export class AppMenu {
   private active = false;
   hasActiveFile = false;
   canCycleTabs = false;
+  private menuContext: AppMenuContext = {
+    hasActiveFile: false,
+    canCycleTabs: false,
+    actions: {},
+  };
+
+  private readonly actionItemIds: Record<string, string[]> = {
+    save: ["save"],
+    save_as: ["save-as"],
+    close_file: ["close-file"],
+    close_all_file: ["close-all-files"],
+    go_to_line: ["go-to-line"],
+    next_tab: ["next-tab"],
+    previous_tab: ["previous-tab"],
+    kill_terminal: ["kill-terminal"],
+    kill_all_terminals: ["kill-all-terminals"],
+  };
 
   readonly fileActionIds = [
     "save",
@@ -73,8 +110,7 @@ export class AppMenu {
     this.setAutoSaveState(
       this.WinAPP.app.settings?.get?.("files.autoSave") === true,
     );
-    this.setFileActionsEnabled(this.hasActiveFile);
-    this.setTabCyclingEnabled(this.canCycleTabs);
+    this.setMenuContext(this.menuContext);
     if (this.active) Menu.setApplicationMenu(this.menu);
   }
 
@@ -90,6 +126,7 @@ export class AppMenu {
 
   setFileActionsEnabled(enabled: boolean) {
     this.hasActiveFile = enabled === true;
+    this.menuContext = { ...this.menuContext, hasActiveFile: this.hasActiveFile };
     for (const id of this.fileActionIds) {
       const item = this.menu?.getMenuItemById?.(id);
       if (item) item.enabled = this.hasActiveFile;
@@ -98,10 +135,40 @@ export class AppMenu {
 
   setTabCyclingEnabled(enabled: boolean) {
     this.canCycleTabs = enabled === true;
+    this.menuContext = { ...this.menuContext, canCycleTabs: this.canCycleTabs };
     for (const id of ["next-tab", "previous-tab"]) {
       const item = this.menu?.getMenuItemById?.(id);
       if (item) item.enabled = this.canCycleTabs;
     }
+  }
+
+  setMenuContext(value: unknown): boolean {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const candidate = value as Record<string, unknown>;
+    if (typeof candidate.hasActiveFile !== "boolean" ||
+        typeof candidate.canCycleTabs !== "boolean" ||
+        !candidate.actions || typeof candidate.actions !== "object" ||
+        Array.isArray(candidate.actions)) return false;
+    const actions = candidate.actions as Record<string, unknown>;
+    if (Object.entries(actions).some(([action, enabled]) =>
+      !MENU_CONTEXT_ACTIONS.has(action) || typeof enabled !== "boolean")) return false;
+
+    this.menuContext = {
+      hasActiveFile: candidate.hasActiveFile,
+      canCycleTabs: candidate.canCycleTabs,
+      actions: { ...actions } as Partial<Record<MenuContextAction, boolean>>,
+    };
+    this.setFileActionsEnabled(this.menuContext.hasActiveFile);
+    this.setTabCyclingEnabled(this.menuContext.canCycleTabs);
+    for (const [action, ids] of Object.entries(this.actionItemIds)) {
+      const enabled = this.menuContext.actions[action as MenuContextAction];
+      if (typeof enabled !== "boolean") continue;
+      for (const id of ids) {
+        const item = this.menu?.getMenuItemById?.(id);
+        if (item) item.enabled = enabled;
+      }
+    }
+    return true;
   }
 
   getRecentFolderItems() {
@@ -568,7 +635,9 @@ export class AppMenu {
           },
 
           {
+            id: "kill-terminal",
             label: "Kill Terminal",
+            enabled: false,
 
             accelerator: this.getAccelerator("kill_terminal"),
 
@@ -576,7 +645,9 @@ export class AppMenu {
           },
 
           {
+            id: "kill-all-terminals",
             label: "Kill All Terminals",
+            enabled: false,
 
             accelerator: this.getAccelerator("kill_all_terminals"),
 

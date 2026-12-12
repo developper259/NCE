@@ -406,6 +406,7 @@ export class LspManager {
           serverId: definition.id,
           serverName: definition.name,
           priority: definition.priority,
+          root,
         });
       }
       if (this.isSuperseded(generation)) {
@@ -978,6 +979,7 @@ export class LspManager {
           documents: 0,
           capabilities: {
             completion: false, completionResolve: false, hover: false, definition: false, references: false,
+            declaration: false, implementation: false, typeDefinition: false,
             rename: false, codeAction: false, formatting: false, rangeFormatting: false,
             documentSymbols: false, workspaceSymbols: false, signatureHelp: false,
             documentHighlight: false, inlayHints: false,
@@ -1013,6 +1015,9 @@ export class LspManager {
         completionResolve: capabilities.completionResolve,
         hover: capabilities.hover,
         definition: capabilities.definition,
+        declaration: capabilities.declaration,
+        implementation: capabilities.implementation,
+        typeDefinition: capabilities.typeDefinition,
         references: capabilities.references,
         rename: capabilities.rename,
         codeAction: capabilities.codeAction,

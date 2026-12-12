@@ -41,6 +41,7 @@ class Editor {
     this.letterSize = 8.4;
 
     this.api = window.api;
+    this.lastMenuContextSignature = null;
     this.windowActive = document.hasFocus();
     this.windowActivityUnsubscribe = this.api.onWindowActivityChanged?.((active) => {
       this.windowActive = active === true;
@@ -229,6 +230,10 @@ class Editor {
     this.api.onSettingsChanged?.((settings) =>
       this.applySettingsSnapshot(settings),
     );
+    this.menuExecutionUnsubscribe = this.executionManager?.onChange?.(() =>
+      this.refreshMenuContext(),
+    ) || null;
+    this.refreshMenuContext();
     const rendererReadyMeasure = this.performanceMetrics?.begin("startup.rendererReady");
     Promise.resolve(this.initLoadState()).then(() => this.api.rendererReady?.()).then(() => {
       this.performanceMetrics?.end(rendererReadyMeasure);
@@ -347,6 +352,7 @@ class Editor {
     this._settingsView?.sync?.("agent.hiddenModels");
     this._settingsView?.sync?.("lsp.enabled");
     this.lspController?.refreshStatus?.();
+    this.refreshMenuContext();
     void this.refreshSettingsJsonTab();
   }
 
@@ -503,6 +509,8 @@ class Editor {
   }
 
   destroy() {
+    this.menuExecutionUnsubscribe?.();
+    this.menuExecutionUnsubscribe = null;
     this.windowActivityUnsubscribe?.();
     this.windowActivityUnsubscribe = null;
     this.notificationCenterView?.destroy?.();
@@ -552,6 +560,7 @@ class Editor {
     // from one place instead of at each call site.
     this.runAction?.refresh();
     this.executionButton?.refresh();
+    this.refreshMenuContext();
     const type = this.tabManager.activeTab?.type;
     const settingsActive = type === TAB_TYPES.SETTINGS;
     const pictureActive = type === TAB_TYPES.PICTURE;
@@ -598,6 +607,19 @@ class Editor {
       if (gitDiffActive) this.bottomBar?.hide();
       else if (this.tabManager.activeFile) this.bottomBar?.show();
     }
+  }
+
+  /** Publish the small renderer state consumed by the native menu. */
+  refreshMenuContext() {
+    const context = this.keyBinding?.getMenuContext?.();
+    if (!context) return false;
+    this.titleBar?.refreshDisabledItems?.();
+    const signature = JSON.stringify(context);
+    if (signature === this.lastMenuContextSignature) return false;
+    this.lastMenuContextSignature = signature;
+    if (typeof this.api?.setMenuContext === "function")
+      void this.api.setMenuContext(context);
+    return true;
   }
 
   hideAll() {
