@@ -212,10 +212,10 @@ class ExecutionButton {
   }
 
   openMenu() {
-    const { mode, record } = this.resolveMode();
+    const { mode } = this.resolveMode();
     if (mode === "hidden") return false;
 
-    this.menu.setItems(this.buildMenuItems(mode, record));
+    this.menu.setItems(this.buildMenuItems(mode));
     this.menu.anchor = this.toggleButton;
     this.menu.open(this.toggleButton);
     this.menuOpen = true;
@@ -239,15 +239,15 @@ class ExecutionButton {
   /**
    * The menu for the current state.
    *
-   * A live run offers stopping and restarting; an idle file offers starting.
-   * Build and Build & Run are always present and always disabled: they are
-   * shown so the shape of the menu is stable, not because they do anything.
+   * A live panel run offers stopping and restarting. A terminal run leaves
+   * the dropdown in its idle state, like the main Run button. Build and Build
+   * & Run are always present and always disabled: they are shown so the shape
+   * of the menu is stable, not because they do anything.
    */
-  buildMenuItems(mode, record = null) {
+  buildMenuItems(mode) {
     const live =
-      mode === "stop" || mode === "stopping" || mode === "starting" || mode === "terminal";
-    const busy = mode === "stopping" || mode === "starting" ||
-      (mode === "terminal" && record?.state === ExecutionManager.STATES.STOPPING);
+      mode === "stop" || mode === "stopping" || mode === "starting";
+    const busy = mode === "stopping" || mode === "starting";
     const items = [];
 
     if (live) {
