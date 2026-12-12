@@ -297,12 +297,15 @@ class IndentationGuideController {
     if (!cursor || !lineController) return 0;
     const displayIndex = lineController.getDisplayIndexForCursor?.(cursor.row) ??
       cursor.row - 1;
-    const info = this.getRowInfo(displayIndex);
+    const visibleRow = this.visibleRows.find((candidate) =>
+      candidate.displayIndex === displayIndex,
+    );
+    const info = visibleRow?.info || this.getRowInfo(displayIndex);
     if (!info) return 0;
-    const rowDepth = info.blank
+    const rowDepth = visibleRow?.depth ?? (info.blank
       ? this.resolveBlankRun(displayIndex, displayIndex).depth
-      : info.depth;
-    const row = { info, depth: rowDepth };
+      : info.depth);
+    const row = visibleRow || { info, depth: rowDepth };
     const depth = this.getDrawableGuideDepth(row);
     if (!depth) return 0;
     if (row.info?.blank) return depth;

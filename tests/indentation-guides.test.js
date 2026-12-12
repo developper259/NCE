@@ -174,6 +174,36 @@ test("highlights the guide for the cursor indentation without rebuilding rows", 
   assert.ok(strokes[1].lines.some(([x]) => x === 100.5));
 });
 
+test("keeps the active indentation guide highlighted after its row scrolls away", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller, editor } = makeFixture(
+    [
+      "root",
+      "    selected",
+      "    visible",
+      "root",
+      "root",
+      "    visible after scroll",
+      "    another visible row",
+    ].join("\n"),
+    { cursorRow: 2, cursorColumn: 1, viewportHeight: 40, lineHeight: 20 },
+  );
+
+  controller.refresh();
+  assert.ok(controller.visibleRows.some((row) => row.displayIndex === 1));
+
+  editor.lineController.startIndex = 5;
+  strokes.length = 0;
+  controller.refresh();
+
+  assert.ok(controller.visibleRows.every((row) => row.displayIndex !== 1));
+  const activeStroke = strokes.find((stroke) => stroke.color === "--editor-indent-guide-active");
+  assert.ok(activeStroke, "visible guides retain the cursor's active depth");
+  assert.ok(activeStroke.lines.some(([x]) => x === 60.5));
+});
+
 test("active refresh rebuilds its viewport after switching files", () => {
   tabWidth = 2;
   enabled = true;
@@ -227,6 +257,7 @@ test("uses only viewport rows and updates vertical scrolling and line geometry",
     index % 2 ? "   child" : "root",
   ).join("\n");
   const { controller, calls, editor } = makeFixture(source, {
+    cursorRow: 102,
     startIndex: 100,
     viewportHeight: 40,
     lineHeight: 30,
@@ -239,7 +270,7 @@ test("uses only viewport rows and updates vertical scrolling and line geometry",
   assert.ok(calls.length <= 3);
   assert.equal(controller.visibleRows[1].top, 30);
   assert.ok(strokes[0].lines.every(([x]) => x === 64.5));
-  assert.equal(editor.cursorController.row, 1);
+  assert.equal(editor.cursorController.row, 102);
 
   editor.lineController.startIndex = 101;
   editor.lineController.offsetX = 1;
