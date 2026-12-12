@@ -119,6 +119,16 @@ class ExecutionButton {
     const record = manager?.activeRecord?.();
     const state = record?.state;
 
+    // A terminal command is running in the terminal session, so the main
+    // Run button must not turn into a Stop control for it. The terminal can
+    // still be managed from the options menu.
+    if (
+      record?.mode === ExecutionManager.MODES.TERMINAL &&
+      [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.STOPPING].includes(state)
+    ) {
+      return { mode: "terminal", record };
+    }
+
     if (state === ExecutionManager.STATES.STOPPING) return { mode: "stopping", record };
     if (state === ExecutionManager.STATES.RESOLVING || state === ExecutionManager.STATES.STARTING)
       return { mode: "starting", record };
@@ -179,11 +189,16 @@ class ExecutionButton {
     }
 
     this.icon.className = "fi fi-rr-play execution-button-icon";
-    this.mainButton.title = "Run";
-    this.mainButton.setAttribute("aria-label", `Run ${this.file?.name || "the active file"}`);
+    this.mainButton.title = mode === "terminal" ? "Running in Terminal" : "Run";
+    this.mainButton.setAttribute(
+      "aria-label",
+      mode === "terminal"
+        ? `Running ${this.file?.name || "the active file"} in Terminal`
+        : `Run ${this.file?.name || "the active file"}`,
+    );
   }
 
-  /** The main icon: run when idle, stop when live. */
+  /** The main icon: Run for idle or terminal runs, Stop for panel runs. */
   async onMainClick() {
     const { mode } = this.resolveMode();
     if (mode === "run") return this.runAction("run");
@@ -197,10 +212,10 @@ class ExecutionButton {
   }
 
   openMenu() {
-    const { mode } = this.resolveMode();
+    const { mode, record } = this.resolveMode();
     if (mode === "hidden") return false;
 
-    this.menu.setItems(this.buildMenuItems(mode));
+    this.menu.setItems(this.buildMenuItems(mode, record));
     this.menu.anchor = this.toggleButton;
     this.menu.open(this.toggleButton);
     this.menuOpen = true;
@@ -228,9 +243,11 @@ class ExecutionButton {
    * Build and Build & Run are always present and always disabled: they are
    * shown so the shape of the menu is stable, not because they do anything.
    */
-  buildMenuItems(mode) {
-    const live = mode === "stop" || mode === "stopping" || mode === "starting";
-    const busy = mode === "stopping" || mode === "starting";
+  buildMenuItems(mode, record = null) {
+    const live =
+      mode === "stop" || mode === "stopping" || mode === "starting" || mode === "terminal";
+    const busy = mode === "stopping" || mode === "starting" ||
+      (mode === "terminal" && record?.state === ExecutionManager.STATES.STOPPING);
     const items = [];
 
     if (live) {
@@ -239,8 +256,8 @@ class ExecutionButton {
           id: "stop",
           label: "Stop",
           icon: "fi-rr-stop",
-          disabled: mode === "stopping",
-          hint: mode === "stopping" ? "Wait for the program to exit first." : "Stop the program.",
+          disabled: busy,
+          hint: busy ? "Wait for the program to exit first." : "Stop the program.",
         },
         {
           id: "restart",
