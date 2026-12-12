@@ -294,12 +294,15 @@ class IndentationGuideController {
   getActiveGuideDepth() {
     const cursor = this.editor?.cursorController;
     const lineController = this.getLineController();
-    if (!cursor || !lineController || this.visibleRows.length === 0) return 0;
+    if (!cursor || !lineController) return 0;
     const displayIndex = lineController.getDisplayIndexForCursor?.(cursor.row) ??
       cursor.row - 1;
-    const row = this.visibleRows.find((candidate) =>
-      candidate.displayIndex === displayIndex,
-    );
+    const info = this.getRowInfo(displayIndex);
+    if (!info) return 0;
+    const rowDepth = info.blank
+      ? this.resolveBlankRun(displayIndex, displayIndex).depth
+      : info.depth;
+    const row = { info, depth: rowDepth };
     const depth = this.getDrawableGuideDepth(row);
     if (!depth) return 0;
     if (row.info?.blank) return depth;
