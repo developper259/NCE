@@ -9,9 +9,9 @@ const MENU_CONTEXT_ACTION_IDS = [
   "quick_open", "lsp_definition", "lsp_declaration", "lsp_type_definition",
   "lsp_implementation", "lsp_references", "lsp_document_symbols",
   "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
-  "lsp_code_action", "lsp_show_problems", "run", "run-in-terminal",
-  "run-with-arguments", "stop", "restart", "restart-in-terminal",
-  "run_file", "stop_run", "run_in_terminal", "kill_terminal",
+  "lsp_code_action", "lsp_show_problems", "run", "run_in_terminal",
+  "run_with_arguments", "stop", "restart", "restart_in_terminal",
+  "run_file", "stop_run", "reload_window", "kill_terminal",
   "kill_all_terminals", "git_open_source_control", "toggle_output",
 ] as const;
 const MENU_CONTEXT_ACTIONS = new Set<string>(MENU_CONTEXT_ACTION_IDS);
@@ -55,6 +55,12 @@ export class AppMenu {
     lsp_references: ["go-to-references"],
     lsp_document_symbols: ["go-to-document-symbols"],
     lsp_workspace_symbols: ["go-to-workspace-symbols"],
+    run: ["run-file"],
+    run_in_terminal: ["run-in-terminal"],
+    run_with_arguments: ["run-with-arguments"],
+    stop: ["run-stop"],
+    restart: ["run-restart"],
+    restart_in_terminal: ["run-restart-terminal"],
   };
 
   readonly fileActionIds = [
@@ -175,6 +181,26 @@ export class AppMenu {
         const item = this.menu?.getMenuItemById?.(id);
         if (item) item.enabled = enabled;
       }
+    }
+    const runItem = this.menu?.getMenuItemById?.("run-file");
+    if (runItem && typeof this.menuContext.actions.run === "boolean" &&
+        typeof this.menuContext.actions.run_file === "boolean") {
+      runItem.accelerator = this.menuContext.actions.run === true &&
+        this.menuContext.actions.run_file === true
+        ? this.getAccelerator("run_file") ?? null
+        : null;
+    }
+    const stopItem = this.menu?.getMenuItemById?.("run-stop");
+    if (stopItem && typeof this.menuContext.actions.stop_run === "boolean") {
+      stopItem.accelerator = this.menuContext.actions.stop_run === true
+        ? this.getAccelerator("stop_run") ?? null
+        : null;
+    }
+    const reloadItem = this.menu?.getMenuItemById?.("reload-window");
+    if (reloadItem && typeof this.menuContext.actions.reload_window === "boolean") {
+      reloadItem.accelerator = this.menuContext.actions.reload_window === true
+        ? this.getAccelerator("reload_window") ?? null
+        : null;
     }
     return true;
   }
@@ -596,6 +622,7 @@ export class AppMenu {
           },
 
           {
+            id: "reload-window",
             label: "Reload Window",
 
             accelerator: this.getAccelerator("reload_window"),
@@ -671,6 +698,54 @@ export class AppMenu {
             accelerator: this.getAccelerator("lsp_references"),
             enabled: false,
             click: () => this.executeKeybinding("lsp_references"),
+          },
+        ],
+      }),
+    );
+
+    this.menu.append(
+      new MenuItem({
+        label: "Run",
+        submenu: [
+          {
+            id: "run-file",
+            label: "Run File",
+            accelerator: this.getAccelerator("run_file"),
+            enabled: false,
+            click: () => this.executeKeybinding("run"),
+          },
+          {
+            id: "run-in-terminal",
+            label: "Run in Terminal",
+            accelerator: this.getAccelerator("run_in_terminal"),
+            enabled: false,
+            click: () => this.executeKeybinding("run_in_terminal"),
+          },
+          {
+            id: "run-with-arguments",
+            label: "Run with Arguments...",
+            enabled: false,
+            click: () => this.executeKeybinding("run_with_arguments"),
+          },
+          { type: "separator" },
+          {
+            id: "run-stop",
+            label: "Stop",
+            accelerator: this.getAccelerator("stop_run"),
+            enabled: false,
+            click: () => this.executeKeybinding("stop"),
+          },
+          {
+            id: "run-restart",
+            label: "Restart",
+            enabled: false,
+            click: () => this.executeKeybinding("restart"),
+          },
+          {
+            id: "run-restart-terminal",
+            label: "Restart in Terminal",
+            enabled: false,
+            click: () => this.executeKeybinding("restart_in_terminal"),
           },
         ],
       }),

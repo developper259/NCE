@@ -177,6 +177,13 @@ class ExecutionManager {
   /** True when the active file has a process. */
   isActiveLive() {
     const record = this.activeRecord();
+    return this.isPathLive(record?.path);
+  }
+
+  /** True when a specific file has an execution in a live or transitional state. */
+  isPathLive(path) {
+    if (typeof path !== "string" || !path) return false;
+    const record = this.records.get(path);
     return Boolean(record && EXECUTION_LIVE_STATES.has(record.state));
   }
 

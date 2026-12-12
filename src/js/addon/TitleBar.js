@@ -111,6 +111,19 @@ class TitleBar {
         ],
       },
       {
+        id: "run",
+        label: "Run",
+        items: [
+          ["Run File", "run", { shortcutAction: "run_file" }],
+          ["Run in Terminal", "run_in_terminal", { shortcutAction: "run_in_terminal" }],
+          ["Run with Arguments...", "run_with_arguments"],
+          null,
+          ["Stop", "stop", { shortcutAction: "stop_run" }],
+          ["Restart", "restart"],
+          ["Restart in Terminal", "restart_in_terminal"],
+        ],
+      },
+      {
         id: "terminal",
         label: "Terminal",
         items: [
@@ -182,6 +195,7 @@ class TitleBar {
       button.dataset.command = command;
       button.dataset.needsFile = String(Boolean(options.needsFile));
       button.dataset.checkbox = String(Boolean(options.checkbox));
+      button.dataset.shortcutAction = options.shortcutAction || command;
       button.setAttribute(
         "role",
         options.checkbox ? "menuitemcheckbox" : "menuitem",
@@ -195,7 +209,7 @@ class TitleBar {
       text.textContent = label;
       const shortcut = document.createElement("span");
       shortcut.className = "nce-titlebar-shortcut";
-      shortcut.textContent = this.getShortcut(command);
+      shortcut.textContent = this.getShortcut(command, options);
       button.append(text, shortcut);
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", () => this.execute(command));
@@ -364,10 +378,22 @@ class TitleBar {
       .forEach((submenu) => this.populateRecentSubmenu(submenu));
   }
 
-  getShortcut(command) {
+  getShortcut(command, options = {}) {
     if (command === "view.fullscreen") return "F11";
+    const shortcutAction = options.shortcutAction || command;
+    if (command === "run" && !this.editor.executionButton?.isActionAvailable?.("run"))
+      return "";
+    if (command === "stop") {
+      if (!this.editor.executionButton?.isActionAvailable?.("stop")) return "";
+      const effective = this.editor.keyBindingManager?.getEffectiveShortcut?.(shortcutAction);
+      return effective ? CONFIG_KEYBINDING_DISPLAY(effective) : "";
+    }
+    const effective = this.editor.keyBindingManager?.getEffectiveShortcut?.(shortcutAction);
+    if (effective) return CONFIG_KEYBINDING_DISPLAY(effective);
+    if (typeof this.editor.keyBindingManager?.getEffectiveShortcut === "function")
+      return "";
     const binding = USERCONFIG_KEYBINDING.find(
-      (item) => item.action === command,
+      (item) => item.action === shortcutAction,
     );
     return binding ? CONFIG_KEYBINDING_DISPLAY(binding.key) : "";
   }
@@ -427,7 +453,18 @@ class TitleBar {
         else if (item.dataset.needsFile === "true") item.disabled = !hasFile;
       }
     });
+    this.refreshShortcuts();
     this.refreshAutoSaveState();
+  }
+
+  refreshShortcuts() {
+    this.root?.querySelectorAll(".nce-titlebar-menu-item").forEach((item) => {
+      const command = item.dataset.command;
+      if (!command || command.includes(".")) return;
+      const options = { shortcutAction: item.dataset.shortcutAction };
+      const shortcut = item.querySelector?.(".nce-titlebar-shortcut");
+      if (shortcut) shortcut.textContent = this.getShortcut(command, options);
+    });
   }
 
   refreshAutoSaveState() {

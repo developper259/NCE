@@ -105,6 +105,25 @@ function writeProgram(dir, name, source) {
   return file;
 }
 
+test("Run argument IPC uses the shared main-process parser and validator", async () => {
+  const handlers = new Map();
+  const Supervisor = loadSupervisor();
+  const supervisor = new Supervisor(
+    { window: null, watcher: { getWatchedPath: () => "/unused" } },
+    { handle: (channel, handler) => handlers.set(channel, handler) },
+    runtimeOptions(),
+  );
+  supervisor.handleIPC();
+
+  assert.deepEqual(await handlers.get("Run:parseArguments")({}, '--name "Ada Lovelace"'), {
+    ok: true,
+    args: ["--name", "Ada Lovelace"],
+  });
+  assert.equal((await handlers.get("Run:parseArguments")({}, '--name "Ada')).code,
+    "UNTERMINATED_QUOTE");
+  supervisor.dispose();
+});
+
 const hasNode = (() => {
   try {
     return require("node:child_process").spawnSync("node", ["--version"], { timeout: 5000 }).status === 0;

@@ -16,7 +16,11 @@ import {
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
 import { buildShellCommandLine } from "./ShellCommand";
-import { MAX_ARGUMENTS, MAX_ARGUMENT_BYTES } from "./RunArguments";
+import {
+  MAX_ARGUMENTS,
+  MAX_ARGUMENT_BYTES,
+  parseProgramArguments,
+} from "./RunArguments";
 
 /**
  * Run: execute one file and stream what it prints.
@@ -160,6 +164,9 @@ export class RunProcessSupervisor {
   }
 
   handleIPC(): void {
+    this.ipc.handle("Run:parseArguments", async (_event, input: unknown) =>
+      parseProgramArguments(input),
+    );
     this.ipc.handle("Run:start", async (_event, request: unknown) =>
       this.start(request),
     );

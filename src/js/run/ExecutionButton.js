@@ -106,6 +106,52 @@ class ExecutionButton {
   }
 
   /**
+   * Whether a Run menu or shortcut action can act on its current file.
+   * Execution state remains per path, and runtime availability comes from the
+   * existing cached RunAction probe rather than an extra request from menus.
+   */
+  isActionAvailable(action, file = this.file) {
+    if (!file?.path) return false;
+    const manager = this.manager;
+    if (!manager) return false;
+    const record = manager?.records?.get(file.path) || null;
+    const state = record?.state || ExecutionManager.STATES.IDLE;
+    const live = Boolean(record && manager?.isPathLive?.(file.path));
+    const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
+    const answer = this.editor.runAction?.getRuntimeAnswer?.(file, target) ||
+      (file === this.file
+        ? this.editor.runAction?.runtimeAnswers?.get(this.editor.runAction?.runtimeKey)
+        : null);
+    const canStart = target.runnable && answer?.available === true && !live;
+    const canReserveRunShortcut = target.runnable && answer?.available !== false;
+    const running = state === ExecutionManager.STATES.RUNNING;
+
+    switch (action) {
+      case "run":
+      case "run-in-terminal":
+      case "run-with-arguments":
+      case "run_with_arguments":
+        return canStart;
+      case "run_file":
+        // This is the legacy Run/Stop shortcut. Keep it reserved during
+        // transitions so a collision cannot fall through to Reload Window.
+        return live || canReserveRunShortcut;
+      case "run_in_terminal":
+        return canStart;
+      case "stop":
+        return running;
+      case "stop_run":
+        return running && record?.mode !== ExecutionManager.MODES.TERMINAL;
+      case "restart":
+      case "restart_in_terminal":
+      case "restart-in-terminal":
+        return running;
+      default:
+        return false;
+    }
+  }
+
+  /**
    * What the button should show and do right now.
    *
    * `mode` is one of: run, starting, stop, stopping, hidden. Only a file that
@@ -143,6 +189,8 @@ class ExecutionButton {
         mode: "hidden",
         reason: answer.reason || `The ${target.label} runtime is not installed.`,
       };
+    if (answer?.available !== true)
+      return { mode: "checking", target };
 
     return { mode: "run", target };
   }
@@ -160,7 +208,7 @@ class ExecutionButton {
 
     // Starting and Stopping are transient: the click is already in flight, so a
     // second one would either be refused or start a second process.
-    const busy = mode === "starting" || mode === "stopping";
+    const busy = mode === "checking" || mode === "starting" || mode === "stopping";
     this.mainButton.disabled = busy;
     this.mainButton.setAttribute("aria-disabled", String(busy));
 
@@ -171,10 +219,13 @@ class ExecutionButton {
       return;
     }
 
-    if (mode === "starting") {
+    if (mode === "checking" || mode === "starting") {
       this.icon.className = "fi fi-rr-play execution-button-icon execution-button-busy";
-      this.mainButton.title = "Starting…";
-      this.mainButton.setAttribute("aria-label", "Starting the program");
+      this.mainButton.title = mode === "checking" ? "Checking runtime…" : "Starting…";
+      this.mainButton.setAttribute(
+        "aria-label",
+        mode === "checking" ? "Checking whether this file can run" : "Starting the program",
+      );
       return;
     }
 
@@ -278,8 +329,18 @@ class ExecutionButton {
       );
     } else {
       items.push(
-        { id: "run", label: "Run", icon: "fi-rr-play" },
-        { id: "run-in-terminal", label: "Run in Terminal", icon: "fi-rr-terminal" },
+        {
+          id: "run",
+          label: "Run",
+          icon: "fi-rr-play",
+          disabled: !this.isActionAvailable("run"),
+        },
+        {
+          id: "run-in-terminal",
+          label: "Run in Terminal",
+          icon: "fi-rr-terminal",
+          disabled: !this.isActionAvailable("run-in-terminal"),
+        },
       );
     }
 
@@ -307,6 +368,7 @@ class ExecutionButton {
         label: "Run with Arguments…",
         icon: "fi-rr-edit",
         separatorBefore: true,
+        disabled: !this.isActionAvailable("run-with-arguments"),
       });
     }
 
@@ -320,29 +382,47 @@ class ExecutionButton {
 
     switch (id) {
       case "run":
-        return this.startRun({ mode: ExecutionManager.MODES.PANEL });
+        return this.startRun({ file, mode: ExecutionManager.MODES.PANEL });
       case "run-in-terminal":
-        return this.startRun({ mode: ExecutionManager.MODES.TERMINAL });
+        return this.startRun({ file, mode: ExecutionManager.MODES.TERMINAL });
       case "stop":
-        return this.stopRun();
+        return this.stopRun(file);
       case "restart":
-        return this.restart({ mode: null });
+        return this.restart({ mode: null, file });
       case "restart-in-terminal":
-        return this.restart({ mode: ExecutionManager.MODES.TERMINAL });
-      case "run-with-arguments":
-        return this.editor.runArgumentsDialog?.open?.() || false;
+        return this.restart({ mode: ExecutionManager.MODES.TERMINAL, file });
+      case "run-with-arguments": {
+        if (!this.isActionAvailable(id, file)) return false;
+        const text = await this.editor.runArgumentsDialog?.open?.({ file });
+        if (typeof text !== "string") return false;
+        const parsed = await this.editor.api?.parseRunArguments?.(text);
+        if (!parsed?.ok || !Array.isArray(parsed.args)) {
+          this.editor.notificationManager?.error?.(
+            "Invalid program arguments",
+            parsed?.message || "The arguments could not be parsed.",
+          );
+          return false;
+        }
+        return this.startRun({
+          file,
+          mode: ExecutionManager.MODES.PANEL,
+          args: parsed.args,
+        });
+      }
       default:
         return false;
     }
   }
 
-  /** Start the active file, in the panel or in the terminal. */
-  async startRun({ mode, args = [] }) {
-    const file = this.file;
+  /** Start one captured file in the panel or terminal. */
+  async startRun({ mode, args = [], file = this.file }) {
     if (!file?.path) return false;
     const manager = this.manager;
     if (!manager) return false;
-    if (manager.isActiveLive()) return false;
+    const action = mode === ExecutionManager.MODES.TERMINAL
+      ? "run-in-terminal"
+      : "run";
+    if (!this.isActionAvailable(action, file)) return false;
 
     // Claim the file before the first await, so a second click cannot start a
     // second process while this one is still being prepared.
@@ -396,6 +476,13 @@ class ExecutionButton {
     await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
     this.refresh();
     const result = await this.panel?.run?.({ args, path: file.path });
+    if (result?.success === false) {
+      manager.fail(file.path, {
+        code: result.code || "RUN_FAILED",
+        message: result.reason || "The file could not be started.",
+        title: "Cannot run this file",
+      });
+    }
     // The manager tracks this file by run id. Without adopting it here the
     // record keeps the null id claim() left behind, every event from the main
     // process is dropped as unknown, and the button stays on Starting forever.
@@ -405,24 +492,24 @@ class ExecutionButton {
     return result;
   }
 
-  async stopRun() {
-    const file = this.file;
-    const record = this.manager?.activeRecord?.();
-    if (!record) return false;
+  async stopRun(file = this.file) {
+    if (!file?.path) return false;
+    const record = this.manager?.records?.get(file.path);
+    if (!record || record.state !== ExecutionManager.STATES.RUNNING) return false;
 
     // A terminal run is stopped by closing its session, not by the supervisor.
     if (record.mode === ExecutionManager.MODES.TERMINAL) {
-      this.manager.markStopping(file?.path || record.path);
+      this.manager.markStopping(record.path);
       const terminal = this.editor.terminalPanel;
       const closed = await terminal?.closeSession?.(record.runId);
       if (closed === false) {
-        this.manager.markRunning(file?.path || record.path);
+        this.manager.markRunning(record.path);
         return false;
       }
       return true;
     }
 
-    const result = await this.panel?.stop?.({ path: file?.path || record.path });
+    const result = await this.panel?.stop?.({ path: record.path });
     this.refresh();
     return result;
   }
@@ -434,21 +521,26 @@ class ExecutionButton {
    * refused as ALREADY_RUNNING or, worse, leave two processes on one file. The
    * wait is bounded so a process that refuses to die does not hang the button.
    */
-  async restart({ mode = null }) {
+  async restart({ mode = null, file = this.file, timeoutMs = 5000 }) {
+    if (!file?.path || !this.isActionAvailable(
+      mode === ExecutionManager.MODES.TERMINAL ? "restart_in_terminal" : "restart",
+      file,
+    )) return false;
     const manager = this.manager;
-    const record = manager?.activeRecord?.();
+    const record = manager?.records?.get(file.path);
     if (!record) return false;
 
     const previousMode = mode || record.mode || ExecutionManager.MODES.PANEL;
     const previousArgs = [...(record.args || [])];
 
-    if (manager.isActiveLive()) {
-      await this.stopRun();
-      const exited = await this.waitForExit(record.path, 5000);
+    if (manager.isPathLive(record.path)) {
+      if (record.state !== ExecutionManager.STATES.RUNNING) return false;
+      await this.stopRun(file);
+      const exited = await this.waitForExit(record.path, timeoutMs);
       if (!exited) return false;
     }
 
-    return this.startRun({ mode: previousMode, args: previousArgs });
+    return this.startRun({ file, mode: previousMode, args: previousArgs });
   }
 
   /** Wait until a file's run is no longer live. Resolves false on timeout. */
@@ -456,7 +548,7 @@ class ExecutionButton {
     const manager = this.manager;
     if (!manager) return Promise.resolve(false);
     const record = manager.records.get(path);
-    if (!record || !manager.isActiveLive()) return Promise.resolve(true);
+    if (!record || !manager.isPathLive(path)) return Promise.resolve(true);
 
     return new Promise((resolve) => {
       let settled = false;

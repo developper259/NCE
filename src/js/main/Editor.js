@@ -328,6 +328,7 @@ class Editor {
   applySettingsSnapshot(settings) {
     const autoSaveEnabled = this.getAutoSaveState();
     const gitPath = SETTINGS_GET("git.path");
+    const runSettings = JSON.stringify(SETTINGS_GET("run"));
     SETTINGS_INITIALIZE(settings);
     const nextAutoSaveEnabled = SETTINGS_GET("files.autoSave");
     if (autoSaveEnabled !== nextAutoSaveEnabled) {
@@ -349,6 +350,8 @@ class Editor {
     if (SETTINGS_GET("git.path") !== gitPath) {
       this.gitSidebar?.refresh?.({ reason: "settings" });
     }
+    if (JSON.stringify(SETTINGS_GET("run")) !== runSettings)
+      this.runAction?.invalidateRuntimeAnswers?.();
     this._settingsView?.sync?.("agent.hiddenModels");
     this._settingsView?.sync?.("lsp.enabled");
     this.lspController?.refreshStatus?.();
@@ -516,6 +519,9 @@ class Editor {
     this.notificationCenterView?.destroy?.();
     this.notificationToastView?.destroy?.();
     this.notificationManager?.destroy?.();
+    this.runAction?.destroy?.();
+    this.executionButton?.destroy?.();
+    this.executionManager?.destroy?.();
     this.lspController?.destroy?.();
     this.externalFileDropController?.destroy?.();
     document.documentElement.classList.remove("nce-window-inactive");

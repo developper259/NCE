@@ -4,9 +4,9 @@ const MENU_CONTEXT_ACTIONS = Object.freeze([
   "quick_open", "lsp_definition", "lsp_declaration", "lsp_type_definition",
   "lsp_implementation", "lsp_references", "lsp_document_symbols",
   "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
-  "lsp_code_action", "lsp_show_problems", "run", "run-in-terminal",
-  "run-with-arguments", "stop", "restart", "restart-in-terminal",
-  "run_file", "stop_run", "run_in_terminal", "kill_terminal",
+  "lsp_code_action", "lsp_show_problems", "run", "stop", "restart",
+  "run_file", "stop_run", "run_in_terminal", "run_with_arguments",
+  "restart_in_terminal", "reload_window", "kill_terminal",
   "kill_all_terminals", "git_open_source_control", "toggle_output",
 ]);
 
@@ -62,6 +62,11 @@ class KeyBinding {
       run_file: this.control_run_file,
       stop_run: this.control_stop_run,
       run_in_terminal: this.control_run_in_terminal,
+      run: this.control_run,
+      run_with_arguments: this.control_run_with_arguments,
+      stop: this.control_stop,
+      restart: this.control_restart,
+      restart_in_terminal: this.control_restart_in_terminal,
       kill_terminal: this.control_kill_terminal,
       kill_all_terminals: this.control_kill_all_terminals,
       close_file: this.control_close_file,
@@ -157,15 +162,10 @@ class KeyBinding {
       return this.editor.lspController?.getMenuCapabilities?.()[action] === true;
     }
     if ([
-      "run", "run-in-terminal", "run-with-arguments", "stop", "restart",
-      "restart-in-terminal", "run_file", "stop_run", "run_in_terminal",
+      "run", "stop", "restart", "run_file", "stop_run", "run_in_terminal",
+      "run_with_arguments", "restart_in_terminal",
     ].includes(action)) {
-      const command = ({
-        run_file: "run_file",
-        stop_run: "stop_run",
-        run_in_terminal: "run-in-terminal",
-      })[action] || action;
-      return this.editor.executionButton?.isActionAvailable?.(command) === true;
+      return this.editor.executionButton?.isActionAvailable?.(action) === true;
     }
     if (action === "kill_terminal")
       return Boolean(this.editor.terminalPanel?.getActiveSession?.());
@@ -181,13 +181,21 @@ class KeyBinding {
 
   getMenuContext() {
     const activeTab = this.editor.tabManager?.activeTab;
+    const actions = Object.fromEntries(MENU_CONTEXT_ACTIONS.map((action) => [
+      action,
+      this.isActionEnabled(action),
+    ]));
+    const keybindingManager = this.editor.keyBindingManager;
+    for (const action of ["run_file", "stop_run", "reload_window"]) {
+      if (typeof keybindingManager?.getEffectiveShortcut === "function") {
+        actions[action] = actions[action] === true &&
+          Boolean(keybindingManager.getEffectiveShortcut(action));
+      }
+    }
     return {
       hasActiveFile: activeTab?.type === "file" && Boolean(this.editor.tabManager?.activeFile),
       canCycleTabs: this.editor.tabManager?.canCycleTabs === true,
-      actions: Object.fromEntries(MENU_CONTEXT_ACTIONS.map((action) => [
-        action,
-        this.isActionEnabled(action),
-      ])),
+      actions,
     };
   }
 
@@ -300,6 +308,27 @@ class KeyBinding {
     if (mode === "run") return button.runAction("run");
     if (mode === "stop") return button.runAction("stop");
     return false;
+  }
+
+  /** Explicit menu/palette action: always starts and never toggles to Stop. */
+  control_run() {
+    return this.editor.executionButton?.runAction?.("run") || false;
+  }
+
+  control_run_with_arguments() {
+    return this.editor.executionButton?.runAction?.("run-with-arguments") || false;
+  }
+
+  control_stop() {
+    return this.editor.executionButton?.runAction?.("stop") || false;
+  }
+
+  control_restart() {
+    return this.editor.executionButton?.runAction?.("restart") || false;
+  }
+
+  control_restart_in_terminal() {
+    return this.editor.executionButton?.runAction?.("restart-in-terminal") || false;
   }
 
   control_stop_run() {

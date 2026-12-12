@@ -21,6 +21,31 @@ class KeyBindingManager {
     ]);
   }
 
+  /**
+   * Resolve a configured accelerator against the live command state. Legacy
+   * defaults contain two collisions (Run/Reload and Stop/Code Actions); an
+   * enabled command wins, with configuration order breaking any remaining tie.
+   */
+  resolveBinding(shortcut) {
+    const normalized = CONFIG_KEYBINDING_NORMALIZE(shortcut);
+    const candidates = (USERCONFIG_KEYBINDING || []).filter((item) =>
+      typeof item.key === "string" &&
+      CONFIG_KEYBINDING_NORMALIZE(item.key) === normalized,
+    );
+    if (!candidates.length) return null;
+    if (candidates.length === 1) return candidates[0];
+    return candidates.find((item) =>
+      this.editor.keyBinding?.isActionEnabled?.(item.action) === true,
+    ) || candidates[0];
+  }
+
+  /** The configured shortcut only when this action currently owns its key. */
+  getEffectiveShortcut(action) {
+    const binding = (USERCONFIG_KEYBINDING || []).find((item) => item.action === action);
+    if (!binding || typeof binding.key !== "string") return null;
+    return this.resolveBinding(binding.key)?.action === action ? binding.key : null;
+  }
+
   isNativeInputTarget(target) {
     if (!target) return false;
 
@@ -111,7 +136,7 @@ class KeyBindingManager {
         }
       }
     } else if (CONFIG_KEYBINDING_CONTAINSKEY(key)) {
-      this.editor.keyBinding.exec(CONFIG_KEYBINDING_GET_KEY(key), e);
+      this.editor.keyBinding.exec(this.resolveBinding(key), e);
     } else if (
       e.shiftKey &&
       !e.ctrlKey &&
@@ -120,7 +145,7 @@ class KeyBindingManager {
       ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) &&
       CONFIG_KEYBINDING_CONTAINSKEY(e.key)
     ) {
-      this.editor.keyBinding.exec(CONFIG_KEYBINDING_GET_KEY(e.key), e);
+      this.editor.keyBinding.exec(this.resolveBinding(e.key), e);
     } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       if (
         this.editor.tabManager.activeFile &&
@@ -142,9 +167,9 @@ class KeyBindingManager {
 
   bind(key, e) {
     if (CONFIG_KEYBINDING_CONTAINSKEY(key)) {
-      const item = CONFIG_KEYBINDING_GET_KEY(key);
+      const item = this.resolveBinding(key);
 
-      if (item.in_editor == false) {
+      if (item?.in_editor === false) {
         this.editor.keyBinding.exec(item, e);
       }
 
@@ -248,7 +273,7 @@ class KeyBindingManager {
       return false;
     }
     if (!CONFIG_KEYBINDING_CONTAINSKEY(key)) return false;
-    const item = CONFIG_KEYBINDING_GET_KEY(key);
+    const item = this.resolveBinding(key);
     if (item?.in_editor !== false) {
       if (!this.executeNativeInputAction(item?.action, e.target)) return false;
       e.preventDefault();
@@ -609,7 +634,7 @@ class KeyBindingManager {
 
     const shortcutKey = this.getShortcutKey(eventKey, e);
     const binding = CONFIG_KEYBINDING_CONTAINSKEY(shortcutKey)
-      ? CONFIG_KEYBINDING_GET_KEY(shortcutKey)
+      ? this.resolveBinding(shortcutKey)
       : null;
 
     const terminalContext = this.isTerminalContext(e.target);

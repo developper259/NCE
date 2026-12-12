@@ -14,7 +14,7 @@ function configurableActions() {
   vm.runInContext(
     `${fs.readFileSync(path.join(root, "src/config/Application.js"), "utf8")}
      this.actions = USERCONFIG_KEYBINDING
-       .filter((binding) => binding.description)
+       .filter((binding) => binding.description && binding.palette !== false)
        .map((binding) => binding.action);`,
     context,
   );
@@ -37,12 +37,12 @@ test("renderer and native application menus expose every user-facing action", ()
     path.join(root, "src/ts/addon/Menu.ts"),
     "utf8",
   );
-  const nativeActions = [
+  const nativeActions = Array.from(new Set([
     ...nativeMenuSource.matchAll(/this\.getAccelerator\("([^"]+)"\)/g),
   ]
     .map((match) => match[1])
     .filter((action) => expected.includes(action))
-    .sort();
+    .sort()));
 
   assert.deepEqual(titleBarActions, expected);
   assert.deepEqual(nativeActions, expected);
@@ -55,7 +55,7 @@ test("the renderer Go menu owns each navigation command exactly once", () => {
   const menus = Object.fromEntries(
     Object.create(TitleBar.prototype).menuDefinitions.map((menu) => [menu.id, menu]),
   );
-  assert.deepEqual(Object.keys(menus), ["file", "edit", "view", "go", "terminal", "help"]);
+  assert.deepEqual(Object.keys(menus), ["file", "edit", "view", "go", "run", "terminal", "help"]);
   const entries = menus.go.items;
   assert.deepEqual(JSON.parse(JSON.stringify(entries.filter(Boolean).map(([label, action]) => [label, action]))), [
     ["Go to File...", "quick_open"],
@@ -75,6 +75,48 @@ test("the renderer Go menu owns each navigation command exactly once", () => {
   for (const action of ["quick_open", "go_to_line"]) {
     assert.equal(flattened.filter((item) => item[1] === action).length, 1);
   }
+});
+
+test("renderer Run menu exposes only the implemented per-file execution actions", () => {
+  const TitleBar = loadGlobal("src/js/addon/TitleBar.js", "TitleBar");
+  const menus = Object.fromEntries(
+    Object.create(TitleBar.prototype).menuDefinitions.map((menu) => [menu.id, menu]),
+  );
+  const rows = menus.run.items;
+  assert.deepEqual(JSON.parse(JSON.stringify(rows.filter(Boolean).map(([label, action]) => [label, action]))), [
+    ["Run File", "run"],
+    ["Run in Terminal", "run_in_terminal"],
+    ["Run with Arguments...", "run_with_arguments"],
+    ["Stop", "stop"],
+    ["Restart", "restart"],
+    ["Restart in Terminal", "restart_in_terminal"],
+  ]);
+  assert.equal(rows.filter((item) => item === null).length, 1);
+  assert.deepEqual(Object.keys(menus).slice(3, 6), ["go", "run", "terminal"]);
+  assert.equal(rows.some((item) => item?.[1] === "run_file"), false,
+    "the toggle shortcut is not mislabeled as explicit Run File");
+  assert.equal(rows.some((item) => /build|debug|test/i.test(item?.[0] || "")), false);
+});
+
+test("renderer Run commands route through the existing execution handlers", () => {
+  const TitleBar = loadGlobal("src/js/addon/TitleBar.js", "TitleBar");
+  const calls = [];
+  const titleBar = Object.assign(Object.create(TitleBar.prototype), {
+    editor: {
+      keyBinding: new Proxy({}, {
+        get: (_target, property) => () => calls.push(String(property)),
+      }),
+    },
+    closeMenus() {},
+  });
+  for (const action of [
+    "run", "run_in_terminal", "run_with_arguments", "stop", "restart",
+    "restart_in_terminal",
+  ]) titleBar.execute(action);
+  assert.deepEqual(calls, [
+    "control_run", "control_run_in_terminal", "control_run_with_arguments",
+    "control_stop", "control_restart", "control_restart_in_terminal",
+  ]);
 });
 
 test("renderer Go items dispatch through the existing KeyBinding handlers", () => {

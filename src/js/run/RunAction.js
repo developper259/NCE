@@ -30,8 +30,15 @@ class RunAction {
      * would have worked.
      */
     this.runtimeAnswers = new Map();
+    this.pendingRuntimeRequests = new Map();
+    this.runtimeRequestId = 0;
     /** The key the control is currently showing an answer for. */
     this.runtimeKey = null;
+    this.unsubscribeRuntimeInventory =
+      this.editor.api?.versionManager?.onEvent?.((event) => {
+        if (event?.type === "inventory-changed")
+          this.invalidateRuntimeAnswers();
+      }) || null;
 
     this.element = document.createElement("div");
     this.element.className = "run-action";
@@ -104,15 +111,14 @@ class RunAction {
    * probe each time.
    */
   syncRuntime(file, target) {
-    const root = this.editor.fileExplorer?.rootPath;
-    const workspace = typeof root === "string" ? root.trim() : "";
+    const workspace = this.workspaceRoot();
     // The workspace root is part of the key because the probe resolves the
     // runtime against it. A file restored before its folder is open has to be
     // asked about again once the folder arrives, not answered from a cache
     // entry that was recorded when there was no workspace at all.
-    const key = [workspace, file.path, target.language, target.strategy].join("\u0000");
+    const key = this.getRuntimeKey(file, target, workspace);
     this.runtimeKey = key;
-    if (this.runtimeAnswers.has(key)) return;
+    if (this.runtimeAnswers.has(key) || this.pendingRuntimeRequests.has(key)) return;
 
     const api = this.editor.api;
     if (typeof api?.resolveRun !== "function") {
@@ -140,9 +146,13 @@ class RunAction {
       language: target.language,
       name: file.name,
     };
+    const requestId = ++this.runtimeRequestId;
+    this.pendingRuntimeRequests.set(key, requestId);
 
     Promise.resolve(api.resolveRun(request))
       .then((result) => {
+        if (this.pendingRuntimeRequests.get(key) !== requestId) return;
+        this.pendingRuntimeRequests.delete(key);
         this.runtimeAnswers.set(key, {
           available: result?.available === true,
           reason: result?.reason || null,
@@ -154,6 +164,8 @@ class RunAction {
         }
       })
       .catch(() => {
+        if (this.pendingRuntimeRequests.get(key) !== requestId) return;
+        this.pendingRuntimeRequests.delete(key);
         // A probe that could not answer is not proof the runtime is missing.
         this.runtimeAnswers.set(key, { available: true, reason: null });
         if (this.runtimeKey === key) {
@@ -162,6 +174,37 @@ class RunAction {
           this.editor.refreshMenuContext?.();
         }
       });
+  }
+
+  workspaceRoot() {
+    const root = this.editor.fileExplorer?.rootPath;
+    return typeof root === "string" ? root.trim() : "";
+  }
+
+  /** The cache key shared by runtime probing and command availability. */
+  getRuntimeKey(file, target, workspace = this.workspaceRoot()) {
+    if (!file?.path || !target?.language || !target?.strategy) return null;
+    return [workspace, file.path, target.language, target.strategy].join("\u0000");
+  }
+
+  getRuntimeAnswer(file, target) {
+    const key = this.getRuntimeKey(file, target);
+    return key ? this.runtimeAnswers.get(key) || null : null;
+  }
+
+  /**
+   * Runtime inventory and configured interpreter changes invalidate cached
+   * answers. The next render performs one fresh probe for the active file.
+   */
+  invalidateRuntimeAnswers() {
+    this.runtimeAnswers.clear();
+    this.pendingRuntimeRequests.clear();
+    this.runtimeRequestId += 1;
+    this.runtimeKey = null;
+    this.render();
+    this.editor.executionButton?.refresh?.();
+    this.editor.refreshMenuContext?.();
+    return true;
   }
 
   /**
@@ -255,6 +298,18 @@ class RunAction {
   /** Called when the active file changes, or a run changes state. */
   refresh() {
     this.render();
+  }
+
+  destroy() {
+    if (typeof this.unsubscribeActiveTab === "function")
+      this.unsubscribeActiveTab();
+    if (typeof this.unsubscribeRuntimeInventory === "function")
+      this.unsubscribeRuntimeInventory();
+    this.unsubscribeActiveTab = null;
+    this.unsubscribeRuntimeInventory = null;
+    this.runtimeAnswers.clear();
+    this.pendingRuntimeRequests.clear();
+    this.runtimeKey = null;
   }
 }
 

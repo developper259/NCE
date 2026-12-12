@@ -48,6 +48,9 @@ function createMenuHarness(overrides = {}) {
   const values = new Map([
     ["files.autoSave", false],
     ["keybindings.new_file", "Mod+N"],
+    ["keybindings.run_file", "Mod+R"],
+    ["keybindings.run_in_terminal", "Mod+Shift+R"],
+    ["keybindings.stop_run", "Mod+."],
     ["keybindings.open_file", "Mod+O"],
     ["keybindings.quick_open", "Mod+P"],
     ["keybindings.go_to_line", "Mod+G"],
@@ -221,7 +224,7 @@ test("native menu actions are routed back through the renderer keybinding manage
 test("native Go menu mirrors the renderer commands, order and dynamic LSP availability", () => {
   const { appMenu, item, rendererMessages } = createMenuHarness();
   assert.deepEqual(JSON.parse(JSON.stringify(appMenu.menu.items.map((entry) => entry.label))), [
-    "NCE", "File", "Edit", "View", "Go", "Terminal", "Help",
+    "NCE", "File", "Edit", "View", "Go", "Run", "Terminal", "Help",
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(appMenu.menu.items.find((entry) => entry.label === "Go").submenu
     .map((entry) => entry.type === "separator" ? null : [entry.label, entry.id]))), [
@@ -266,6 +269,79 @@ test("native Go menu mirrors the renderer commands, order and dynamic LSP availa
   assert.deepEqual(JSON.parse(JSON.stringify(rendererMessages.slice(-2))), [
     ["keybinding-action-requested", "lsp_workspace_symbols", {}],
     ["keybinding-action-requested", "lsp_references", {}],
+  ]);
+});
+
+test("native Run menu mirrors the renderer and follows per-file action state", () => {
+  const { appMenu, item, rendererMessages } = createMenuHarness();
+  const runMenu = appMenu.menu.items.find((entry) => entry.label === "Run").submenu;
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.map((entry) =>
+    entry.type === "separator" ? null : [entry.label, entry.id]))), [
+    ["Run File", "run-file"],
+    ["Run in Terminal", "run-in-terminal"],
+    ["Run with Arguments...", "run-with-arguments"],
+    null,
+    ["Stop", "run-stop"],
+    ["Restart", "run-restart"],
+    ["Restart in Terminal", "run-restart-terminal"],
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(4).map((entry) => entry.enabled))), [false, false, false]);
+
+  appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: {
+      run: true,
+      run_in_terminal: true,
+      run_with_arguments: true,
+      stop: false,
+      restart: false,
+      restart_in_terminal: false,
+      run_file: true,
+      stop_run: false,
+      reload_window: false,
+    },
+  });
+  assert.equal(item("Run File").enabled, true);
+  assert.equal(item("Run File").accelerator, "CommandOrControl+R");
+  assert.equal(item("Reload Window").accelerator, null);
+  assert.equal(item("Run in Terminal").enabled, true);
+  assert.equal(item("Run with Arguments...").enabled, true);
+
+  item("Run File").click();
+  item("Run in Terminal").click();
+  item("Run with Arguments...").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererMessages.slice(-3))), [
+    ["keybinding-action-requested", "run", {}],
+    ["keybinding-action-requested", "run_in_terminal", {}],
+    ["keybinding-action-requested", "run_with_arguments", {}],
+  ]);
+
+  appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: {
+      run: false,
+      run_in_terminal: false,
+      run_with_arguments: false,
+      stop: true,
+      restart: true,
+      restart_in_terminal: true,
+      run_file: true,
+      stop_run: true,
+      reload_window: false,
+    },
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(4).map((entry) => entry.enabled))), [true, true, true]);
+  assert.equal(item("Run File").accelerator, null);
+  assert.equal(item("Reload Window").accelerator, null,
+    "the Run/Stop shortcut remains assigned to the live file");
+  assert.equal(item("Stop").accelerator, "CommandOrControl+.");
+  item("Stop").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererMessages.at(-1))), [
+    "keybinding-action-requested", "stop", {},
   ]);
 });
 

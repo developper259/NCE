@@ -45,21 +45,31 @@ function makeEditor({ active = fileNode(), runs = [], runtime = { available: tru
   const tabListeners = new Set();
 
   const editor = {
-    api: {},
+    api: {
+      async parseRunArguments(text) {
+        calls.push(["parse.arguments", text]);
+        if (text === '--name "Ada Lovelace"')
+          return { ok: true, args: ["--name", "Ada Lovelace"] };
+        return { ok: true, args: String(text || "").trim().split(/\s+/).filter(Boolean) };
+      },
+    },
     tabManager: {
       activeFile: active,
+      tabs: active ? [active] : [],
       onActiveTabChange(callback) {
         tabListeners.add(callback);
         return () => tabListeners.delete(callback);
       },
       setActiveFile(file) {
         editor.tabManager.activeFile = file;
+        if (file && !editor.tabManager.tabs.includes(file)) editor.tabManager.tabs.push(file);
         for (const callback of tabListeners) callback(file);
       },
     },
     runAction: {
       runtimeAnswers: new Map(),
       runtimeKey: "key",
+      getRuntimeAnswer() { return runtime; },
       render() {
         calls.push(["runAction.render"]);
       },
@@ -89,7 +99,7 @@ function makeEditor({ active = fileNode(), runs = [], runtime = { available: tru
     runArgumentsDialog: {
       open() {
         calls.push(["arguments.open"]);
-        return true;
+        return '--name "Ada Lovelace"';
       },
     },
   };
@@ -433,7 +443,7 @@ test("a terminal run with no session id is a failure, not an unstoppable Stop", 
   assert.equal(button.element.dataset.mode, "run");
 });
 
-test("Run with Arguments opens the dialog instead of starting a run", async () => {
+test("Run with Arguments parses through the existing validator and starts the captured file", async () => {
   const { ExecutionButton } = load();
   const { editor, calls } = makeEditor();
   const button = new ExecutionButton(editor);
@@ -441,7 +451,150 @@ test("Run with Arguments opens the dialog instead of starting a run", async () =
   await button.runAction("run-with-arguments");
 
   assert.equal(calls.some(([name]) => name === "arguments.open"), true);
+  assert.deepEqual(calls.find(([name]) => name === "parse.arguments"), [
+    "parse.arguments", '--name "Ada Lovelace"',
+  ]);
+  assert.deepEqual(calls.find(([name]) => name === "panel.run"), [
+    "panel.run",
+    { args: ["--name", "Ada Lovelace"], path: "/project/main.py" },
+  ]);
+});
+
+test("Run File is an explicit start and cannot toggle a live run into Stop", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls } = makeEditor({
+    runs: [{ path: "/project/main.py", state: "running" }],
+  });
+  const button = new ExecutionButton(editor);
+
+  assert.equal(button.isActionAvailable("run"), false);
+  await button.runAction("run");
+  assert.equal(calls.some(([name]) => name === "panel.stop"), false);
   assert.equal(calls.some(([name]) => name === "panel.run"), false);
+  assert.equal(button.isActionAvailable("stop"), true);
+});
+
+test("runtime resolution keeps the menu stable but disables starts until confirmed", () => {
+  const { ExecutionButton } = load();
+  const { editor } = makeEditor({ runtime: { available: null } });
+  const button = new ExecutionButton(editor);
+
+  assert.equal(button.element.hidden, false);
+  assert.equal(button.element.dataset.mode, "checking");
+  assert.equal(button.mainButton.disabled, true);
+  button.openMenu();
+  const items = Object.fromEntries(button.menu.items.map((item) => [item.id, item]));
+  assert.equal(items.run.disabled, true);
+  assert.equal(items["run-in-terminal"].disabled, true);
+  assert.equal(items["run-with-arguments"].disabled, true);
+});
+
+test("an invalid Run with Arguments entry never starts a process", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls } = makeEditor();
+  editor.runArgumentsDialog.open = async () => '--name "Ada';
+  editor.api.parseRunArguments = async () => ({
+    ok: false,
+    code: "UNTERMINATED_QUOTE",
+    message: "A quote is not closed.",
+  });
+  editor.notificationManager = {
+    error: (...args) => calls.push(["notification.error", ...args]),
+  };
+  const button = new ExecutionButton(editor);
+
+  assert.equal(await button.runAction("run-with-arguments"), false);
+  assert.equal(calls.some(([name]) => name === "panel.run"), false);
+  assert.equal(calls.some(([name]) => name === "notification.error"), true);
+});
+
+test("an async start stays bound to its original file after the active tab changes", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls, manager } = makeEditor();
+  const first = editor.tabManager.activeFile;
+  const second = fileNode({ id: 2, name: "index.js", path: "/project/index.js", language: "javascript" });
+  let releasePanel;
+  editor.bottomPanelManager.openPanel = () => new Promise((resolve) => { releasePanel = resolve; });
+  const button = new ExecutionButton(editor);
+
+  const starting = button.runAction("run");
+  assert.equal(manager.records.get(first.path).state, "resolving");
+  editor.tabManager.setActiveFile(second);
+  releasePanel(true);
+  await starting;
+
+  assert.deepEqual(calls.find(([name]) => name === "panel.run"), [
+    "panel.run", { args: [], path: first.path },
+  ]);
+  assert.equal(manager.records.get(first.path).state, "resolving");
+  assert.equal(manager.records.has(second.path), false);
+});
+
+test("restart stays bound to the stopped file across an asynchronous exit and tab switch", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls, manager } = makeEditor({
+    runs: [{ path: "/project/main.py", state: "running", args: ["--keep"] }],
+  });
+  const first = editor.tabManager.activeFile;
+  const second = fileNode({ id: 2, name: "index.js", path: "/project/index.js", language: "javascript" });
+  let releaseExit;
+  const button = new ExecutionButton(editor);
+  button.waitForExit = () => new Promise((resolve) => { releaseExit = resolve; });
+
+  const restarting = button.restart({ mode: "terminal", file: first });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  editor.executionManager.reset(first.path);
+  editor.tabManager.setActiveFile(second);
+  releaseExit(true);
+  await restarting;
+
+  const launch = calls.find(([name]) => name === "terminal.launch");
+  assert.equal(launch[1].file.path, first.path);
+  assert.deepEqual(launch[1].args, ["--keep"]);
+  assert.equal(manager.records.get(second.path), undefined);
+});
+
+test("Stop closes the captured terminal session without changing the button's idle appearance", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager, calls } = makeEditor({
+    runs: [{ path: "/project/main.py", state: "running", mode: "terminal", runId: "term-1" }],
+  });
+  editor.terminalPanel = {
+    async closeSession(runId) {
+      calls.push(["terminal.close", runId]);
+      return true;
+    },
+  };
+  const button = new ExecutionButton(editor);
+
+  assert.equal(button.resolveMode().mode, "terminal");
+  await button.runAction("stop");
+  assert.deepEqual(calls.find(([name]) => name === "terminal.close"), [
+    "terminal.close", "term-1",
+  ]);
+  assert.equal(manager.record("/project/main.py").state, "stopping");
+  assert.equal(button.resolveMode().mode, "terminal");
+});
+
+test("Run actions use each file's own execution and runtime state", () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor({ runtime: { available: true } });
+  const first = editor.tabManager.activeFile;
+  const second = fileNode({ id: 2, name: "index.js", path: "/project/index.js", language: "javascript" });
+  editor.tabManager.setActiveFile(second);
+  const button = new ExecutionButton(editor);
+
+  manager.record(first.path).state = "running";
+  manager.record(first.path).mode = "terminal";
+  assert.equal(button.isActionAvailable("run"), true, "the other file can run independently");
+  assert.equal(button.isActionAvailable("stop"), false);
+
+  manager.record(second.path).state = "running";
+  manager.record(second.path).mode = "terminal";
+  assert.equal(button.isActionAvailable("run"), false);
+  assert.equal(button.isActionAvailable("stop"), true, "terminal Stop closes its session");
+  assert.equal(button.isActionAvailable("restart_in_terminal"), true);
+  assert.equal(button.isActionAvailable("stop_run"), false, "legacy supervised Stop shortcut stays scoped");
 });
 
 test("Stop from the menu stops the process", async () => {

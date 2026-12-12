@@ -753,8 +753,7 @@ class RunPanel {
 
   async startRun({ args = [], path = null } = {}) {
     const file = path
-      ? this.editor.tabManager?.tabs?.find((tab) => tab.path === path) ||
-        this.editor.tabManager?.activeFile
+      ? this.editor.tabManager?.tabs?.find((tab) => tab.path === path)
       : this.editor.tabManager?.activeFile;
     const controller = this.controllerFor(file?.path || path);
     // Run saves the file before starting, so an unsaved file is still runnable.
