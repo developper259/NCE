@@ -80,6 +80,7 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, string | null>> =
     toggle_search: "Mod+Shift+F",
     toggle_agent: "Mod+L",
     toggle_terminal: "Mod+J",
+    toggle_output: null,
     open_settings: "Mod+,",
     quit_app: "Mod+Q",
     reload_window: "Mod+R",
@@ -110,6 +111,11 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, string | null>> =
     lsp_workspace_symbols: "Mod+T",
     lsp_show_problems: "Mod+Shift+M",
   });
+
+const INTENTIONAL_DEFAULT_SHORTCUT_COLLISIONS = new Set([
+  "reload_window:run_file",
+  "lsp_code_action:stop_run",
+]);
 
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   ui: Object.freeze({ settingsCategory: "Editor" as const, settingsScrollTop: 0 }),
@@ -582,6 +588,23 @@ export class SettingsManager {
     for (const action of Object.keys(DEFAULT_KEYBINDINGS)) {
       const key = `keybindings.${action}`;
       const candidate = merged.keybindings[action];
+      const normalizedCandidate = typeof candidate === "string"
+        ? normalizeKeybinding(candidate)
+        : "";
+      const conflictingAction = seenShortcuts.get(normalizedCandidate);
+      if (
+        conflictingAction &&
+        this.isIntentionalDefaultShortcutCollision(
+          action,
+          conflictingAction,
+          candidate,
+          merged.keybindings[conflictingAction],
+          fallback,
+        )
+      ) {
+        merged.keybindings[action] = candidate;
+        continue;
+      }
       if (candidate === null) {
         merged.keybindings[action] = null;
       } else if (this.isValid(key, candidate)) {
@@ -606,6 +629,20 @@ export class SettingsManager {
         const fallbackNorm = fallbackShortcut
           ? normalizeKeybinding(fallbackShortcut)
           : "";
+        const fallbackConflict = seenShortcuts.get(fallbackNorm);
+        if (
+          fallbackConflict &&
+          this.isIntentionalDefaultShortcutCollision(
+            action,
+            fallbackConflict,
+            fallbackShortcut,
+            merged.keybindings[fallbackConflict],
+            fallback,
+          )
+        ) {
+          merged.keybindings[action] = fallbackShortcut;
+          continue;
+        }
         if (fallbackShortcut && !seenShortcuts.has(fallbackNorm)) {
           merged.keybindings[action] = fallbackShortcut;
           if (fallbackNorm) seenShortcuts.set(fallbackNorm, action);
@@ -615,6 +652,25 @@ export class SettingsManager {
       }
     }
     return merged;
+  }
+
+  private isIntentionalDefaultShortcutCollision(
+    action: string,
+    conflictingAction: string,
+    candidate: unknown,
+    conflictingShortcut: unknown,
+    fallback: Settings,
+  ): boolean {
+    const pair = [action, conflictingAction].sort().join(":");
+    if (!INTENTIONAL_DEFAULT_SHORTCUT_COLLISIONS.has(pair)) return false;
+    const shortcut = DEFAULT_KEYBINDINGS[action];
+    return Boolean(
+      shortcut &&
+      candidate === shortcut &&
+      conflictingShortcut === shortcut &&
+      fallback.keybindings[action] === shortcut &&
+      fallback.keybindings[conflictingAction] === shortcut,
+    );
   }
 
   private isValid(key: string, value: unknown): boolean {

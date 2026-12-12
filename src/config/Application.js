@@ -174,6 +174,12 @@ const USERCONFIG_KEYBINDING = [
     in_editor: false,
   },
   {
+    action: "toggle_output",
+    label: "View: Output",
+    keywords: ["output", "run", "panel"],
+    in_editor: false,
+  },
+  {
     action: "git_open_source_control",
     label: "Git: Open Source Control",
     keywords: ["git", "source control", "scm", "sidebar"],

@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { loadGlobal } = require("./helpers/runtime");
+const normalizeKeybinding = loadGlobal(
+  "src/config/Application.js",
+  "CONFIG_KEYBINDING_NORMALIZE",
+);
 
 class Element {
   constructor() {
@@ -148,6 +152,8 @@ function fixture(binding, options = {}, mappedShortcut = "Meta+p") {
       CONFIG_KEYBINDING_CONTAINSKEY: (key) => key === mappedShortcut,
       CONFIG_KEYBINDING_GET_KEY: () => binding,
       CONFIG_KEYBINDING_GET_ACTION: (action) => ({ action }),
+      CONFIG_KEYBINDING_NORMALIZE: normalizeKeybinding,
+      USERCONFIG_KEYBINDING: [{ ...binding, key: mappedShortcut }],
     },
   );
   const editor = {

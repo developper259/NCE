@@ -42,6 +42,7 @@ test("the command palette exposes the Git commands", () => {
   });
   const keyBinding = new KeyBinding({
     tabManager: { activeFile: null },
+    sidebarManager: { openMenu: () => true },
     quickPanel: {
       isOpen: () => false,
       open: (options) => { panelOptions = options; },

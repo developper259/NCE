@@ -38,7 +38,7 @@ test("renderer and native application menus expose every user-facing action", ()
     "utf8",
   );
   const nativeActions = Array.from(new Set([
-    ...nativeMenuSource.matchAll(/this\.getAccelerator\("([^"]+)"\)/g),
+    ...nativeMenuSource.matchAll(/this\.get(?:Contextual)?Accelerator\("([^"]+)"\)/g),
   ]
     .map((match) => match[1])
     .filter((action) => expected.includes(action))
@@ -103,9 +103,7 @@ test("renderer Run commands route through the existing execution handlers", () =
   const calls = [];
   const titleBar = Object.assign(Object.create(TitleBar.prototype), {
     editor: {
-      keyBinding: new Proxy({}, {
-        get: (_target, property) => () => calls.push(String(property)),
-      }),
+      keyBindingManager: { executeAction: (action) => calls.push(action) },
     },
     closeMenus() {},
   });
@@ -114,8 +112,8 @@ test("renderer Run commands route through the existing execution handlers", () =
     "restart_in_terminal",
   ]) titleBar.execute(action);
   assert.deepEqual(calls, [
-    "control_run", "control_run_in_terminal", "control_run_with_arguments",
-    "control_stop", "control_restart", "control_restart_in_terminal",
+    "run", "run_in_terminal", "run_with_arguments",
+    "stop", "restart", "restart_in_terminal",
   ]);
 });
 
@@ -124,9 +122,7 @@ test("renderer Go items dispatch through the existing KeyBinding handlers", () =
   const calls = [];
   const titleBar = Object.assign(Object.create(TitleBar.prototype), {
     editor: {
-      keyBinding: new Proxy({}, {
-        get: (_target, property) => () => calls.push(String(property)),
-      }),
+      keyBindingManager: { executeAction: (action) => calls.push(action) },
     },
     closeMenus() {},
   });
@@ -136,9 +132,85 @@ test("renderer Go items dispatch through the existing KeyBinding handlers", () =
     "lsp_implementation", "lsp_references",
   ]) titleBar.execute(action);
   assert.deepEqual(calls, [
-    "control_quick_open", "control_go_to_line", "control_lsp_document_symbols",
-    "control_lsp_workspace_symbols", "control_lsp_definition",
-    "control_lsp_declaration", "control_lsp_type_definition",
-    "control_lsp_implementation", "control_lsp_references",
+    "quick_open", "go_to_line", "lsp_document_symbols",
+    "lsp_workspace_symbols", "lsp_definition",
+    "lsp_declaration", "lsp_type_definition",
+    "lsp_implementation", "lsp_references",
+  ]);
+});
+
+test("renderer Edit and View menus expose the implemented LSP and panel commands once", () => {
+  const TitleBar = loadGlobal("src/js/addon/TitleBar.js", "TitleBar");
+  const menus = Object.fromEntries(
+    Object.create(TitleBar.prototype).menuDefinitions.map((menu) => [menu.id, menu]),
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(menus.edit.items.filter(Boolean).map(([label, action]) => [label, action]).slice(-5))), [
+    ["Delete Line", "delete_line"],
+    ["Rename Symbol", "lsp_rename"],
+    ["Format Document", "lsp_format_document"],
+    ["Show Code Actions", "lsp_code_action"],
+    ["Settings", "open_settings"],
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(menus.view.items.filter(Boolean).map(([label, action]) => [label, action]))), [
+    ["File Explorer", "toggle_file_explorer"],
+    ["Search", "toggle_search"],
+    ["Source Control", "git_open_source_control"],
+    ["Agent", "toggle_agent"],
+    ["Output", "toggle_output"],
+    ["Problems", "lsp_show_problems"],
+    ["Next Tab", "next_tab"],
+    ["Previous Tab", "previous_tab"],
+    ["Command Palette", "open_command"],
+    ["Toggle Fullscreen", "view.fullscreen"],
+    ["Reload Window", "reload_window"],
+  ]);
+  const actions = Object.values(menus).flatMap((menu) => menu.items.filter(Boolean).map((item) => item[1]));
+  for (const action of ["lsp_rename", "lsp_format_document", "lsp_code_action", "lsp_show_problems", "git_open_source_control", "toggle_output"]) {
+    assert.equal(actions.filter((candidate) => candidate === action).length, 1, `${action} appears once`);
+  }
+});
+
+test("renderer File menu groups window, file, save and close actions consistently", () => {
+  const TitleBar = loadGlobal("src/js/addon/TitleBar.js", "TitleBar");
+  const file = Object.create(TitleBar.prototype).menuDefinitions
+    .find((menu) => menu.id === "file");
+  assert.deepEqual(JSON.parse(JSON.stringify(file.items)), [
+    ["New Window", "new_window"],
+    ["Open Folder in New Window...", "open_folder_in_new_window"],
+    null,
+    ["New File", "new_file"],
+    null,
+    ["Open File...", "open_file"],
+    ["Open Folder...", "open_folder"],
+    ["Open Recent", "open_recent_menu", { recentSubmenu: true }],
+    null,
+    ["Save", "save", { needsFile: true }],
+    ["Save As...", "save_as", { needsFile: true }],
+    null,
+    ["Auto Save", "auto_save", { checkbox: true }],
+    null,
+    ["Close File", "close_file", { needsFile: true }],
+    ["Close All Files", "close_all_file", { needsFile: true }],
+    null,
+    ["Close Window", "close_window"],
+    null,
+    ["Exit NCE", "quit_app"],
+  ]);
+});
+
+test("renderer menus dispatch all non-UI commands through KeyBindingManager", () => {
+  const TitleBar = loadGlobal("src/js/addon/TitleBar.js", "TitleBar");
+  const calls = [];
+  const titleBar = Object.assign(Object.create(TitleBar.prototype), {
+    editor: { keyBindingManager: { executeAction: (action) => calls.push(action) } },
+    closeMenus() {},
+  });
+  for (const action of [
+    "lsp_rename", "lsp_format_document", "lsp_code_action", "lsp_show_problems",
+    "git_open_source_control", "toggle_output", "newline",
+  ]) titleBar.execute(action);
+  assert.deepEqual(calls, [
+    "lsp_rename", "lsp_format_document", "lsp_code_action", "lsp_show_problems",
+    "git_open_source_control", "toggle_output", "newline",
   ]);
 });

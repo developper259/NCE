@@ -160,10 +160,19 @@ function setup({ file, root = "/project", api = {} } = {}) {
     "RunPanel",
     { document, window: {} },
   );
+  const tabs = file ? [file] : [];
+  let activeFile = file;
   const editor = {
     api,
     fileExplorer: { rootPath: root },
-    tabManager: { activeFile: file },
+    tabManager: {
+      tabs,
+      get activeFile() { return activeFile; },
+      set activeFile(next) {
+        activeFile = next;
+        if (next && !tabs.includes(next)) tabs.push(next);
+      },
+    },
     openVersionManager() {
       editor.versionManagerOpened = (editor.versionManagerOpened || 0) + 1;
     },
@@ -1190,7 +1199,9 @@ test("destroying the panel drops held events, which nothing could claim", async 
 /** A tab manager that can broadcast an active-file change, as the real one does. */
 function tabManagerWith(file) {
   const listeners = new Set();
+  const tabs = file ? [file] : [];
   return {
+    tabs,
     activeFile: file,
     onActiveTabChange(listener) {
       listeners.add(listener);
@@ -1198,6 +1209,7 @@ function tabManagerWith(file) {
     },
     switchTo(next) {
       this.activeFile = next;
+      if (next && !tabs.includes(next)) tabs.push(next);
       for (const listener of [...listeners]) listener(next);
     },
     get listenerCount() {
@@ -1274,7 +1286,7 @@ test("switching to a file whose run has finished leaves the output alone", async
 
   h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
 
-  // Output is shared, not per file: it stays exactly as the run left it.
+  // The panel keeps the output the user was already reading during a tab switch.
   assert.match(h.panel.log.renderedText, /from python/);
   assert.doesNotMatch(h.panel.log.renderedText, /Press Run to execute/);
 });

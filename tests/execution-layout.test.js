@@ -131,7 +131,11 @@ function makeEditor({ active = fileNode(), tabs = null } = {}) {
         for (const callback of tabListeners) callback(file);
       },
     },
-    runAction: { runtimeAnswers: new Map(), runtimeKey: "key", render() {} },
+    runAction: {
+      runtimeAnswers: new Map([["key", { available: true }]]),
+      runtimeKey: "key",
+      render() {},
+    },
     runPanel: {
       async run(options) {
         calls.push(["panel.run", options]);

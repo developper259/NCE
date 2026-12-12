@@ -35,9 +35,9 @@ class TitleBar {
         items: [
           ["New Window", "new_window"],
           ["Open Folder in New Window...", "open_folder_in_new_window"],
-          ["Close Window", "close_window"],
           null,
           ["New File", "new_file"],
+          null,
           ["Open File...", "open_file"],
           ["Open Folder...", "open_folder"],
           ["Open Recent", "open_recent_menu", { recentSubmenu: true }],
@@ -49,6 +49,8 @@ class TitleBar {
           null,
           ["Close File", "close_file", { needsFile: true }],
           ["Close All Files", "close_all_file", { needsFile: true }],
+          null,
+          ["Close Window", "close_window"],
           null,
           ["Exit NCE", "quit_app"],
         ],
@@ -73,7 +75,12 @@ class TitleBar {
           ["Select All Occurrences", "select_all_occurrences", { needsFile: true }],
           ["Remove Secondary Cursors", "remove_secondary_cursors", { needsFile: true }],
           ["Unselect All", "unselect_all", { needsFile: true }],
+          ["New Line", "newline", { needsFile: true, hideShortcut: true }],
           ["Delete Line", "delete_line", { needsFile: true }],
+          null,
+          ["Rename Symbol", "lsp_rename"],
+          ["Format Document", "lsp_format_document"],
+          ["Show Code Actions", "lsp_code_action"],
           null,
           ["Settings", "open_settings"],
         ],
@@ -84,7 +91,11 @@ class TitleBar {
         items: [
           ["File Explorer", "toggle_file_explorer"],
           ["Search", "toggle_search"],
+          ["Source Control", "git_open_source_control"],
           ["Agent", "toggle_agent"],
+          ["Output", "toggle_output"],
+          ["Problems", "lsp_show_problems"],
+          null,
           ["Next Tab", "next_tab"],
           ["Previous Tab", "previous_tab"],
           null,
@@ -196,6 +207,7 @@ class TitleBar {
       button.dataset.needsFile = String(Boolean(options.needsFile));
       button.dataset.checkbox = String(Boolean(options.checkbox));
       button.dataset.shortcutAction = options.shortcutAction || command;
+      button.dataset.hideShortcut = String(Boolean(options.hideShortcut));
       button.setAttribute(
         "role",
         options.checkbox ? "menuitemcheckbox" : "menuitem",
@@ -209,7 +221,7 @@ class TitleBar {
       text.textContent = label;
       const shortcut = document.createElement("span");
       shortcut.className = "nce-titlebar-shortcut";
-      shortcut.textContent = this.getShortcut(command, options);
+      shortcut.textContent = options.hideShortcut ? "" : this.getShortcut(command, options);
       button.append(text, shortcut);
       button.addEventListener("mousedown", (event) => event.preventDefault());
       button.addEventListener("click", () => this.execute(command));
@@ -446,9 +458,9 @@ class TitleBar {
       if (item.dataset.staticDisabled === "true") item.disabled = true;
       else if (item.dataset.staticEnabled === "true") item.disabled = false;
       else {
-        const enabled = this.editor.keyBinding?.isActionEnabled?.(
+        const enabled = this.editor.keyBinding?.isMenuActionEnabled?.(
           item.dataset.command,
-        );
+        ) ?? this.editor.keyBinding?.isActionEnabled?.(item.dataset.command);
         if (typeof enabled === "boolean") item.disabled = !enabled;
         else if (item.dataset.needsFile === "true") item.disabled = !hasFile;
       }
@@ -460,7 +472,7 @@ class TitleBar {
   refreshShortcuts() {
     this.root?.querySelectorAll(".nce-titlebar-menu-item").forEach((item) => {
       const command = item.dataset.command;
-      if (!command || command.includes(".")) return;
+      if (!command || command.includes(".") || item.dataset.hideShortcut === "true") return;
       const options = { shortcutAction: item.dataset.shortcutAction };
       const shortcut = item.querySelector?.(".nce-titlebar-shortcut");
       if (shortcut) shortcut.textContent = this.getShortcut(command, options);
@@ -480,11 +492,7 @@ class TitleBar {
     this.closeMenus({ restoreFocus: false });
     if (command === "auto_save") return this.editor.toggleAutoSave?.();
     if (command.includes(".")) return this.editor.api.appCommand(command);
-    const method = `control_${command}`;
-    const action = this.editor.keyBinding?.[method];
-    if (typeof action === "function") {
-      return action.call(this.editor.keyBinding);
-    }
+    return this.editor.keyBindingManager?.executeAction?.(command) ?? false;
   }
 
   getOpenItems() {

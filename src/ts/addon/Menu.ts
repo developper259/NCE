@@ -16,11 +16,13 @@ const MENU_CONTEXT_ACTION_IDS = [
 ] as const;
 const MENU_CONTEXT_ACTIONS = new Set<string>(MENU_CONTEXT_ACTION_IDS);
 export type MenuContextAction = (typeof MENU_CONTEXT_ACTION_IDS)[number];
+type MenuShortcutAction = "run_file" | "stop_run" | "reload_window" | "lsp_code_action";
 
 export interface AppMenuContext {
   hasActiveFile: boolean;
   canCycleTabs: boolean;
   actions: Partial<Record<MenuContextAction, boolean>>;
+  effectiveShortcuts?: Partial<Record<MenuShortcutAction, boolean>>;
 }
 
 export class AppMenu {
@@ -34,8 +36,10 @@ export class AppMenu {
   private menuContext: AppMenuContext = {
     hasActiveFile: false,
     canCycleTabs: false,
-    actions: {},
+    actions: { reload_window: true },
+    effectiveShortcuts: { reload_window: true },
   };
+  private menuShortcutSignature: string | null = null;
 
   private readonly actionItemIds: Record<string, string[]> = {
     save: ["save"],
@@ -46,8 +50,12 @@ export class AppMenu {
     next_tab: ["next-tab"],
     previous_tab: ["previous-tab"],
     quick_open: ["go-to-file"],
+    newline: ["new-line"],
     kill_terminal: ["kill-terminal"],
     kill_all_terminals: ["kill-all-terminals"],
+    git_open_source_control: ["source-control"],
+    toggle_output: ["view-output"],
+    lsp_show_problems: ["show-problems"],
     lsp_definition: ["go-to-definition"],
     lsp_declaration: ["go-to-declaration"],
     lsp_type_definition: ["go-to-type-definition"],
@@ -55,6 +63,9 @@ export class AppMenu {
     lsp_references: ["go-to-references"],
     lsp_document_symbols: ["go-to-document-symbols"],
     lsp_workspace_symbols: ["go-to-workspace-symbols"],
+    lsp_rename: ["rename-symbol"],
+    lsp_format_document: ["format-document"],
+    lsp_code_action: ["show-code-actions"],
     run: ["run-file"],
     run_in_terminal: ["run-in-terminal"],
     run_with_arguments: ["run-with-arguments"],
@@ -74,10 +85,10 @@ export class AppMenu {
     "copy",
     "paste",
     "find",
+    "new-line",
     "go-to-line",
     "select-all",
     "unselect-all",
-    "new-line",
     "delete-line",
   ];
 
@@ -124,7 +135,8 @@ export class AppMenu {
     this.setAutoSaveState(
       this.WinAPP.app.settings?.get?.("files.autoSave") === true,
     );
-    this.setMenuContext(this.menuContext);
+    this.applyMenuContext();
+    this.menuShortcutSignature = this.getMenuShortcutSignature();
     if (this.active) Menu.setApplicationMenu(this.menu);
   }
 
@@ -166,12 +178,36 @@ export class AppMenu {
     const actions = candidate.actions as Record<string, unknown>;
     if (Object.entries(actions).some(([action, enabled]) =>
       !MENU_CONTEXT_ACTIONS.has(action) || typeof enabled !== "boolean")) return false;
+    const effectiveShortcuts = candidate.effectiveShortcuts;
+    if (effectiveShortcuts !== undefined &&
+        (!effectiveShortcuts || typeof effectiveShortcuts !== "object" ||
+         Array.isArray(effectiveShortcuts) ||
+         Object.entries(effectiveShortcuts as Record<string, unknown>).some(([action, enabled]) =>
+           !["run_file", "stop_run", "reload_window", "lsp_code_action"].includes(action) ||
+           typeof enabled !== "boolean"))) return false;
 
     this.menuContext = {
       hasActiveFile: candidate.hasActiveFile,
       canCycleTabs: candidate.canCycleTabs,
       actions: { ...actions } as Partial<Record<MenuContextAction, boolean>>,
+      effectiveShortcuts: effectiveShortcuts
+        ? { ...effectiveShortcuts as Partial<Record<MenuShortcutAction, boolean>> }
+        : {},
     };
+    const shortcutSignature = this.getMenuShortcutSignature();
+    if (shortcutSignature !== this.menuShortcutSignature) {
+      // Electron exposes MenuItem.accelerator as read-only, and Menu cannot
+      // remove items after construction. Rebuild only when ownership of one of
+      // the conflicting accelerators changes; ordinary context changes update
+      // enabled flags in place below.
+      this.refreshKeybindings();
+      return true;
+    }
+    this.applyMenuContext();
+    return true;
+  }
+
+  private applyMenuContext(): void {
     this.setFileActionsEnabled(this.menuContext.hasActiveFile);
     this.setTabCyclingEnabled(this.menuContext.canCycleTabs);
     for (const [action, ids] of Object.entries(this.actionItemIds)) {
@@ -182,27 +218,22 @@ export class AppMenu {
         if (item) item.enabled = enabled;
       }
     }
-    const runItem = this.menu?.getMenuItemById?.("run-file");
-    if (runItem && typeof this.menuContext.actions.run === "boolean" &&
-        typeof this.menuContext.actions.run_file === "boolean") {
-      runItem.accelerator = this.menuContext.actions.run === true &&
-        this.menuContext.actions.run_file === true
-        ? this.getAccelerator("run_file") ?? null
-        : null;
-    }
-    const stopItem = this.menu?.getMenuItemById?.("run-stop");
-    if (stopItem && typeof this.menuContext.actions.stop_run === "boolean") {
-      stopItem.accelerator = this.menuContext.actions.stop_run === true
-        ? this.getAccelerator("stop_run") ?? null
-        : null;
-    }
-    const reloadItem = this.menu?.getMenuItemById?.("reload-window");
-    if (reloadItem && typeof this.menuContext.actions.reload_window === "boolean") {
-      reloadItem.accelerator = this.menuContext.actions.reload_window === true
-        ? this.getAccelerator("reload_window") ?? null
-        : null;
-    }
-    return true;
+  }
+
+  private getMenuShortcutSignature(): string {
+    return JSON.stringify([
+      this.getContextualAccelerator("run_file") ?? null,
+      this.getContextualAccelerator("stop_run") ?? null,
+      this.getContextualAccelerator("reload_window") ?? null,
+      this.getContextualAccelerator("lsp_code_action") ?? null,
+    ]);
+  }
+
+  private getContextualAccelerator(
+    action: "run_file" | "stop_run" | "reload_window" | "lsp_code_action",
+  ): string | undefined {
+    const enabled = this.menuContext.effectiveShortcuts?.[action] === true;
+    return enabled ? this.getAccelerator(action) : undefined;
   }
 
   getRecentFolderItems() {
@@ -268,6 +299,8 @@ export class AppMenu {
             accelerator: this.getAccelerator("open_folder_in_new_window"),
             click: () => this.WinAPP.app.openFolderInNewWindow(),
           },
+
+          { type: "separator" },
 
           {
             label: "New File",
@@ -520,8 +553,8 @@ export class AppMenu {
           {
             id: "new-line",
             label: "New Line",
-
-            click: () => this.newLine(),
+            enabled: false,
+            click: () => this.executeKeybinding("newline"),
           },
 
           {
@@ -531,6 +564,28 @@ export class AppMenu {
             accelerator: this.getAccelerator("delete_line"),
 
             click: () => this.deleteLine(),
+          },
+          { type: "separator" },
+          {
+            id: "rename-symbol",
+            label: "Rename Symbol",
+            accelerator: this.getAccelerator("lsp_rename"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_rename"),
+          },
+          {
+            id: "format-document",
+            label: "Format Document",
+            accelerator: this.getAccelerator("lsp_format_document"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_format_document"),
+          },
+          {
+            id: "show-code-actions",
+            label: "Show Code Actions",
+            accelerator: this.getContextualAccelerator("lsp_code_action"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_code_action"),
           },
           { type: "separator" },
           {
@@ -556,10 +611,6 @@ export class AppMenu {
 
         submenu: [
           {
-            type: "separator",
-          },
-
-          {
             label: "File Explorer",
 
             accelerator: this.getAccelerator("toggle_file_explorer"),
@@ -576,12 +627,38 @@ export class AppMenu {
           },
 
           {
+            id: "source-control",
+            label: "Source Control",
+            accelerator: this.getAccelerator("git_open_source_control"),
+            enabled: false,
+            click: () => this.executeKeybinding("git_open_source_control"),
+          },
+
+          {
             label: "Agent",
 
             accelerator: this.getAccelerator("toggle_agent"),
 
             click: () => this.toggleAgent(),
           },
+
+          {
+            id: "view-output",
+            label: "Output",
+            accelerator: this.getAccelerator("toggle_output"),
+            enabled: false,
+            click: () => this.executeKeybinding("toggle_output"),
+          },
+
+          {
+            id: "show-problems",
+            label: "Problems",
+            accelerator: this.getAccelerator("lsp_show_problems"),
+            enabled: false,
+            click: () => this.executeKeybinding("lsp_show_problems"),
+          },
+
+          { type: "separator" },
 
           {
             id: "next-tab",
@@ -600,6 +677,8 @@ export class AppMenu {
 
             click: () => this.executeKeybinding("previous_tab"),
           },
+
+          { type: "separator" },
 
           {
             label: "Command Palette",
@@ -625,7 +704,7 @@ export class AppMenu {
             id: "reload-window",
             label: "Reload Window",
 
-            accelerator: this.getAccelerator("reload_window"),
+            accelerator: this.getContextualAccelerator("reload_window"),
 
             click: () => this.reloadWindow(),
           },
@@ -710,7 +789,7 @@ export class AppMenu {
           {
             id: "run-file",
             label: "Run File",
-            accelerator: this.getAccelerator("run_file"),
+            accelerator: this.getContextualAccelerator("run_file"),
             enabled: false,
             click: () => this.executeKeybinding("run"),
           },
@@ -731,7 +810,7 @@ export class AppMenu {
           {
             id: "run-stop",
             label: "Stop",
-            accelerator: this.getAccelerator("stop_run"),
+            accelerator: this.getContextualAccelerator("stop_run"),
             enabled: false,
             click: () => this.executeKeybinding("stop"),
           },
@@ -1142,10 +1221,6 @@ export class AppMenu {
         }
       `,
     );
-  }
-
-  newLine() {
-    this.executeEditor("key_enter");
   }
 
   deleteLine() {

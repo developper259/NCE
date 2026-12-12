@@ -163,7 +163,7 @@ test("reload is keybinding-backed while DevTools remain unavailable", () => {
   assert.doesNotMatch(activeLines(windowTs), /before-input-event|case "view\.devtools"|\.openDevTools\(\)|\.closeDevTools\(\)/);
   assert.match(activeLines(keybindings), /action:\s*"reload_window"/);
   assert.match(activeLines(titlebar), /\["Reload Window", "reload_window"\]/);
-  assert.match(activeLines(menu), /this\.getAccelerator\("reload_window"\)/);
+  assert.match(activeLines(menu), /this\.getContextualAccelerator\("reload_window"\)/);
   assert.match(activeLines(windowTs), /case "view\.reload"/);
   assert.match(activeLines(titlebar), /view\.fullscreen/);
   assert.match(activeLines(windowTs), /case "view\.fullscreen"/);

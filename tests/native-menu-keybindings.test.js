@@ -26,12 +26,32 @@ function createMenuHarness(overrides = {}) {
       this.items.push(item);
     }
 
+    insert(index, item) {
+      this.items.splice(index, 0, item);
+    }
+
+    removeAt(index) {
+      this.items.splice(index, 1);
+    }
+
+    find(predicate) {
+      return this.items.find(predicate);
+    }
+
+    map(callback) {
+      return this.items.map(callback);
+    }
+
     getMenuItemById(id) {
-      for (const topLevel of this.items) {
-        const item = topLevel.submenu?.find?.((child) => child.id === id);
-        if (item) return item;
-      }
-      return null;
+      const find = (items) => {
+        for (const item of items || []) {
+          if (item.id === id) return item;
+          const nested = find(item.submenu);
+          if (nested) return nested;
+        }
+        return null;
+      };
+      return find(this.items);
     }
 
     static setApplicationMenu(menu) {
@@ -41,7 +61,16 @@ function createMenuHarness(overrides = {}) {
 
   class MenuItem {
     constructor(options) {
-      Object.assign(this, options);
+      const { accelerator, submenu, ...properties } = options;
+      Object.assign(this, properties);
+      Object.defineProperty(this, "accelerator", {
+        configurable: false,
+        enumerable: true,
+        value: accelerator,
+        writable: false,
+      });
+      if (Array.isArray(submenu)) this.submenu = submenu;
+      else if (submenu) this.submenu = submenu;
     }
   }
 
@@ -67,6 +96,10 @@ function createMenuHarness(overrides = {}) {
     ["keybindings.copy", "Mod+C"],
     ["keybindings.paste", "Mod+V"],
     ["keybindings.find", "Mod+F"],
+    ["keybindings.lsp_rename", "F2"],
+    ["keybindings.lsp_format_document", "Alt+Shift+F"],
+    ["keybindings.lsp_code_action", "Mod+."],
+    ["keybindings.lsp_show_problems", "Mod+Shift+M"],
     ["keybindings.delete_line", "Mod+Shift+K"],
     ["keybindings.select_all", "Mod+A"],
     ["keybindings.toggle_file_explorer", "Mod+B"],
@@ -274,8 +307,8 @@ test("native Go menu mirrors the renderer commands, order and dynamic LSP availa
 
 test("native Run menu mirrors the renderer and follows per-file action state", () => {
   const { appMenu, item, rendererMessages } = createMenuHarness();
-  const runMenu = appMenu.menu.items.find((entry) => entry.label === "Run").submenu;
-  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.map((entry) =>
+  const runMenu = () => appMenu.menu.items.find((entry) => entry.label === "Run").submenu;
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().map((entry) =>
     entry.type === "separator" ? null : [entry.label, entry.id]))), [
     ["Run File", "run-file"],
     ["Run in Terminal", "run-in-terminal"],
@@ -285,8 +318,8 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
     ["Restart", "run-restart"],
     ["Restart in Terminal", "run-restart-terminal"],
   ]);
-  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
-  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(4).map((entry) => entry.enabled))), [false, false, false]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(4).map((entry) => entry.enabled))), [false, false, false]);
 
   appMenu.setMenuContext({
     hasActiveFile: true,
@@ -302,10 +335,39 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
       stop_run: false,
       reload_window: false,
     },
+    effectiveShortcuts: {
+      run_file: false,
+      stop_run: false,
+      reload_window: false,
+      lsp_code_action: false,
+    },
   });
   assert.equal(item("Run File").enabled, true);
+  assert.equal(item("Run File").accelerator, undefined,
+    "Run File remains enabled when the user has no effective shortcut for it");
+  appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: {
+      run: true,
+      run_in_terminal: true,
+      run_with_arguments: true,
+      stop: false,
+      restart: false,
+      restart_in_terminal: false,
+      run_file: true,
+      stop_run: false,
+      reload_window: false,
+    },
+    effectiveShortcuts: {
+      run_file: true,
+      stop_run: false,
+      reload_window: false,
+      lsp_code_action: false,
+    },
+  });
   assert.equal(item("Run File").accelerator, "CommandOrControl+R");
-  assert.equal(item("Reload Window").accelerator, null);
+  assert.equal(item("Reload Window").accelerator, undefined);
   assert.equal(item("Run in Terminal").enabled, true);
   assert.equal(item("Run with Arguments...").enabled, true);
 
@@ -332,11 +394,17 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
       stop_run: true,
       reload_window: false,
     },
+    effectiveShortcuts: {
+      run_file: false,
+      stop_run: true,
+      reload_window: false,
+      lsp_code_action: false,
+    },
   });
-  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
-  assert.deepEqual(JSON.parse(JSON.stringify(runMenu.slice(4).map((entry) => entry.enabled))), [true, true, true]);
-  assert.equal(item("Run File").accelerator, null);
-  assert.equal(item("Reload Window").accelerator, null,
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(4).map((entry) => entry.enabled))), [true, true, true]);
+  assert.equal(item("Run File").accelerator, undefined);
+  assert.equal(item("Reload Window").accelerator, undefined,
     "the Run/Stop shortcut remains assigned to the live file");
   assert.equal(item("Stop").accelerator, "CommandOrControl+.");
   item("Stop").click();
@@ -345,8 +413,102 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
   ]);
 });
 
+test("native menu order and Edit/View commands match the cross-platform menu contract", () => {
+  const { appMenu, item } = createMenuHarness();
+  assert.deepEqual(JSON.parse(JSON.stringify(appMenu.menu.items.map((entry) => entry.label))), [
+    "NCE", "File", "Edit", "View", "Go", "Run", "Terminal", "Help",
+  ]);
+  const menuLabels = (label) => appMenu.menu.items.find((entry) => entry.label === label)
+    .submenu.map((entry) => entry.type === "separator" ? null : entry.label);
+  const edit = menuLabels("Edit");
+  assert.ok(edit.includes("Rename Symbol"));
+  assert.ok(edit.includes("Format Document"));
+  assert.ok(edit.includes("Show Code Actions"));
+  assert.ok(edit.indexOf("Delete Line") < edit.indexOf("Rename Symbol"));
+  assert.ok(edit.indexOf("Show Code Actions") < edit.indexOf("Settings..."));
+  const view = menuLabels("View");
+  assert.deepEqual(JSON.parse(JSON.stringify(view.filter(Boolean))), [
+    "File Explorer", "Search", "Source Control", "Agent", "Output", "Problems",
+    "Next Tab", "Previous Tab", "Command Palette", "Toggle Fullscreen", "Reload Window",
+  ]);
+  const file = menuLabels("File");
+  assert.deepEqual(JSON.parse(JSON.stringify(file)), [
+    "New Window", "Open Folder in New Window...", null, "New File", null,
+    "Open File...", "Open Folder...", "Open Recent", null, "Save", "Save As...",
+    null, "Auto Save", null, "Close File", "Close All Files", null,
+    "Close Window", null, "Quit NCE",
+  ]);
+  assert.equal(item("Problems").enabled, false, "the renderer supplies current window availability");
+});
+
+test("native Edit and View actions follow live capability context and keep shortcut ownership", () => {
+  const { appMenu, item, rendererMessages } = createMenuHarness();
+  assert.equal(item("Rename Symbol").enabled, false);
+  assert.equal(item("Format Document").enabled, false);
+  assert.equal(item("Show Code Actions").enabled, false);
+
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: {
+      lsp_rename: true,
+      lsp_format_document: false,
+      lsp_code_action: true,
+      lsp_show_problems: true,
+      git_open_source_control: true,
+      toggle_output: true,
+      stop_run: true,
+    },
+    effectiveShortcuts: {
+      stop_run: true,
+      reload_window: false,
+      lsp_code_action: false,
+    },
+  }), true);
+  assert.equal(item("New Line").enabled, true);
+  assert.equal(item("Rename Symbol").enabled, true);
+  assert.equal(item("Format Document").enabled, false);
+  assert.equal(item("Show Code Actions").enabled, true);
+  assert.equal(item("Show Code Actions").accelerator, undefined,
+    "Stop owns Mod+. while a supervised run can be stopped");
+  assert.equal(item("Problems").enabled, true,
+    "Problems stays available without an active diagnostic");
+  assert.equal(item("Source Control").enabled, true);
+  assert.equal(item("Output").enabled, true);
+
+  item("Rename Symbol").click();
+  item("Show Code Actions").click();
+  item("Problems").click();
+  item("Source Control").click();
+  item("Output").click();
+  item("New Line").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(rendererMessages.slice(-6))), [
+    ["keybinding-action-requested", "lsp_rename", {}],
+    ["keybinding-action-requested", "lsp_code_action", {}],
+    ["keybinding-action-requested", "lsp_show_problems", {}],
+    ["keybinding-action-requested", "git_open_source_control", {}],
+    ["keybinding-action-requested", "toggle_output", {}],
+    ["keybinding-action-requested", "newline", {}],
+  ]);
+
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: { lsp_code_action: true, stop_run: false },
+    effectiveShortcuts: { lsp_code_action: true },
+  }), true);
+  assert.equal(item("Show Code Actions").accelerator, "CommandOrControl+.");
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: {},
+    effectiveShortcuts: { unknown_action: true },
+  }), false);
+});
+
 test("native menu context is validated and updates only the current window menu state", () => {
   const { appMenu, item } = createMenuHarness();
+  const menu = appMenu.menu;
   assert.equal(item("Kill Terminal").enabled, false);
   assert.equal(item("Kill All Terminals").enabled, false);
   assert.equal(appMenu.setMenuContext({
@@ -356,8 +518,12 @@ test("native menu context is validated and updates only the current window menu 
       kill_terminal: true,
       kill_all_terminals: false,
       go_to_line: true,
+      reload_window: true,
     },
+    effectiveShortcuts: { reload_window: true, lsp_code_action: false },
   }), true);
+  assert.equal(appMenu.menu, menu,
+    "ordinary enabled-state changes update the existing native menu in place");
   assert.equal(item("Kill Terminal").enabled, true);
   assert.equal(item("Kill All Terminals").enabled, false);
   assert.equal(item("Go to Line...").enabled, true);
@@ -374,6 +540,58 @@ test("native menu context is validated and updates only the current window menu 
     actions: { unknown_action: true },
   }), false);
   assert.equal(item("Kill Terminal").enabled, true, "invalid updates leave the last valid context intact");
+});
+
+test("native menu rebuilds only when a contextual shortcut changes owner", () => {
+  const { appMenu, installed, item } = createMenuHarness();
+  const initialMenu = appMenu.menu;
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: false,
+    canCycleTabs: false,
+    actions: { reload_window: true },
+    effectiveShortcuts: {
+      run_file: false,
+      stop_run: false,
+      reload_window: true,
+      lsp_code_action: false,
+    },
+  }), true);
+  assert.equal(appMenu.menu, initialMenu,
+    "an unchanged accelerator signature updates context in place");
+
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: { run: true, run_file: true, reload_window: false },
+    effectiveShortcuts: {
+      run_file: true,
+      stop_run: false,
+      reload_window: false,
+      lsp_code_action: false,
+    },
+  }), true);
+  const runMenu = appMenu.menu;
+  assert.notEqual(runMenu, initialMenu,
+    "the Run File item is rebuilt when it takes the Mod+R accelerator");
+  assert.ok(installed.includes(runMenu), "the active window installs the rebuilt menu");
+  assert.equal(item("Run File").accelerator, "CommandOrControl+R");
+  assert.equal(item("Reload Window").accelerator, undefined);
+
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: true,
+    canCycleTabs: false,
+    actions: { run: false, run_file: false, stop_run: true, reload_window: false },
+    effectiveShortcuts: {
+      run_file: false,
+      stop_run: true,
+      reload_window: false,
+      lsp_code_action: false,
+    },
+  }), true);
+  assert.notEqual(appMenu.menu, runMenu,
+    "the menu is rebuilt when the run shortcut moves to Stop");
+  assert.equal(item("Run File").accelerator, undefined);
+  assert.equal(item("Stop").accelerator, "CommandOrControl+.");
 });
 
 test("native edit menu actions defer xterm textareas to terminal keybindings", async () => {

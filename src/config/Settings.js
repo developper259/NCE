@@ -42,6 +42,7 @@ const DEFAULT_KEYBINDINGS = Object.freeze({
   toggle_search: "Mod+Shift+F",
   toggle_agent: "Mod+L",
   toggle_terminal: "Mod+J",
+  toggle_output: null,
   git_open_source_control: null,
   git_refresh: null,
   git_switch_branch: null,

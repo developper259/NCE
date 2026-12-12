@@ -35,7 +35,8 @@ class KeyBindingManager {
     if (!candidates.length) return null;
     if (candidates.length === 1) return candidates[0];
     return candidates.find((item) =>
-      this.editor.keyBinding?.isActionEnabled?.(item.action) === true,
+      (this.editor.keyBinding?.isMenuActionEnabled?.(item.action) ??
+        this.editor.keyBinding?.isActionEnabled?.(item.action)) === true,
     ) || candidates[0];
   }
 

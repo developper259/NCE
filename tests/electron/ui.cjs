@@ -85,6 +85,10 @@ module.exports = async function exerciseUI() {
     },
     tabManager: { activeFile: { name: 'this-is-a-very-long-typescript-file-name-used-for-testing.ts', isSaved: false, isVisuallyDirty() { return !this.isSaved; } } },
     fileExplorer: { projectName: 'A very long NCE project name used for layout testing' },
+    keyBindingManager: {
+      executeAction: action => commandCalls.push(action),
+      getEffectiveShortcut: () => null,
+    },
     keyBinding: {
       control_save: () => commandCalls.push('save'),
       control_undo: () => commandCalls.push('undo'),
@@ -94,7 +98,40 @@ module.exports = async function exerciseUI() {
     },
   };
   const titleBar = new TitleBar(titleEditor);
-  check(titleBar.menuButtons.length === 5, 'Windows renderer menus including Terminal');
+  check(
+    JSON.stringify(titleBar.menuButtons.map(button => button.dataset.menu)) ===
+      JSON.stringify(['file', 'edit', 'view', 'go', 'run', 'terminal', 'help']),
+    'Windows renderer menus appear in the cross-platform order',
+  );
+  const previousWindowSize = { width: window.innerWidth, height: window.innerHeight };
+  window.resizeTo(800, previousWindowSize.height);
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const lastMenuBounds = titleBar.menuButtons.at(-1).getBoundingClientRect();
+  const titleBounds = titleBar.title.getBoundingClientRect();
+  const menuWidths = titleBar.menuButtons
+    .map(button => button.getBoundingClientRect().width)
+    .join(', ');
+  const menusFit = lastMenuBounds.right <= titleBounds.left + 1;
+  const menuLayout = [
+    `menus end at ${lastMenuBounds.right}px; title starts at ${titleBounds.left}px`,
+    `viewport ${window.innerWidth}px`,
+    `button padding ${getComputedStyle(titleBar.menuButtons[0]).paddingLeft}`,
+    `button widths [${menuWidths}]px`,
+  ].join('; ');
+  window.resizeTo(previousWindowSize.width, previousWindowSize.height);
+  check(menusFit, `seven menus fit before the centered title at minimum width (${menuLayout})`);
+  titleBar.openMenu('go');
+  check(
+    Array.from(titleBar.root.querySelector('[data-menu-panel="go"]')?.querySelectorAll('.nce-titlebar-menu-item') || [])
+      .some(item => item.dataset.command === 'quick_open'),
+    'Go menu renders navigation commands',
+  );
+  titleBar.openMenu('run');
+  check(
+    Array.from(titleBar.root.querySelector('[data-menu-panel="run"]')?.querySelectorAll('.nce-titlebar-menu-item') || [])
+      .some(item => item.dataset.command === 'run'),
+    'Run menu renders execution commands',
+  );
   check(titleBar.root.querySelector('[data-command="open_recent_menu"]'), 'Open Recent renderer submenu');
   check(titleBar.root.querySelector('.nce-titlebar-submenu .nce-titlebar-menu-item')?.disabled === true, 'Empty Open Recent state');
   titleBar.setRecentFolders(['/tmp/workspace']);
@@ -127,7 +164,7 @@ module.exports = async function exerciseUI() {
   titleBar.execute('toggle_file_explorer'); titleBar.execute('open_command');
   titleBar.execute('quit_app');
   titleBar.execute('help.about');
-  check(commandCalls.join(',') === 'save,undo,explorer,palette,exit,help.about', 'Title Bar command dispatch');
+  check(commandCalls.join(',') === 'save,undo,toggle_file_explorer,open_command,quit_app,help.about', 'Title Bar command dispatch');
   titleBar.destroy();
   editor.titleBar = new TitleBar(editor);
 

@@ -45,6 +45,7 @@ class KeyBinding {
       "add_cursor_next_occurrence",
       "select_all_occurrences",
       "remove_secondary_cursors",
+      "newline",
     ]);
 
     this.func = {
@@ -90,11 +91,13 @@ class KeyBinding {
       add_cursor_next_occurrence: this.control_add_cursor_next_occurrence,
       select_all_occurrences: this.control_select_all_occurrences,
       remove_secondary_cursors: this.control_remove_secondary_cursors,
+      newline: this.control_newline,
 
       toggle_file_explorer: this.control_toggle_file_explorer,
       toggle_search: this.control_toggle_search,
       toggle_agent: this.control_toggle_agent,
       toggle_terminal: this.control_toggle_terminal,
+      toggle_output: this.control_toggle_output,
 
       git_open_source_control: this.control_git_open_source_control,
       git_refresh: this.control_git_refresh,
@@ -156,11 +159,6 @@ class KeyBinding {
     }
     if (action === "next_tab" || action === "previous_tab")
       return tabManager.canCycleTabs === true;
-    if (action === "lsp_show_problems")
-      return typeof this.editor.lspController?.showProblems === "function";
-    if (LSP_MENU_CAPABILITIES[action]) {
-      return this.editor.lspController?.getMenuCapabilities?.()[action] === true;
-    }
     if ([
       "run", "stop", "restart", "run_file", "stop_run", "run_in_terminal",
       "run_with_arguments", "restart_in_terminal",
@@ -179,23 +177,36 @@ class KeyBinding {
     return true;
   }
 
+  isMenuActionEnabled(action) {
+    if (action === "lsp_show_problems")
+      return typeof this.editor.lspController?.showProblems === "function";
+    if (LSP_MENU_CAPABILITIES[action]) {
+      return this.editor.lspController?.getMenuCapabilities?.()[action] === true;
+    }
+    return this.isActionEnabled(action);
+  }
+
   getMenuContext() {
     const activeTab = this.editor.tabManager?.activeTab;
     const actions = Object.fromEntries(MENU_CONTEXT_ACTIONS.map((action) => [
       action,
-      this.isActionEnabled(action),
+      this.isMenuActionEnabled(action),
     ]));
     const keybindingManager = this.editor.keyBindingManager;
-    for (const action of ["run_file", "stop_run", "reload_window"]) {
-      if (typeof keybindingManager?.getEffectiveShortcut === "function") {
-        actions[action] = actions[action] === true &&
-          Boolean(keybindingManager.getEffectiveShortcut(action));
-      }
-    }
+    const hasEffectiveShortcut = (action) =>
+      typeof keybindingManager?.getEffectiveShortcut === "function" &&
+      Boolean(keybindingManager.getEffectiveShortcut(action));
     return {
       hasActiveFile: activeTab?.type === "file" && Boolean(this.editor.tabManager?.activeFile),
       canCycleTabs: this.editor.tabManager?.canCycleTabs === true,
       actions,
+      effectiveShortcuts: {
+        run_file: actions.run_file === true && hasEffectiveShortcut("run_file"),
+        stop_run: actions.stop_run === true && hasEffectiveShortcut("stop_run"),
+        reload_window: actions.reload_window === true && hasEffectiveShortcut("reload_window"),
+        lsp_code_action: actions.lsp_code_action === true &&
+          hasEffectiveShortcut("lsp_code_action"),
+      },
     };
   }
 
@@ -347,7 +358,7 @@ class KeyBinding {
 
   control_kill_all_terminals() {
     const terminalPanel = this.editor.terminalPanel;
-    if (!terminalPanel?.getActiveSession?.()) return false;
+    if (!terminalPanel?.sessions?.size) return false;
     return terminalPanel.closeAllSessions?.() || false;
   }
 
@@ -823,6 +834,11 @@ class KeyBinding {
     return this.editor.lspController?.showProblems?.();
   }
 
+  control_newline() {
+    if (!this.isActionEnabled("newline")) return false;
+    return this.key_enter(false, false, false, false);
+  }
+
   control_toggle_file_explorer(s, c, m, a) {
     if (this.editor.sidebarManager) {
       this.editor.sidebarManager.toggleMenu("file-explorer");
@@ -843,6 +859,10 @@ class KeyBinding {
 
   control_toggle_terminal(s, c, m, a) {
     void this.editor.bottomPanelManager?.togglePanel("terminal");
+  }
+
+  control_toggle_output() {
+    return this.editor.bottomPanelManager?.togglePanel("run") || false;
   }
 
   control_git_open_source_control() {

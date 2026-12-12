@@ -259,6 +259,13 @@ html[data-platform="darwin"] .nce-titlebar-menubar {
   display: none;
 }
 
+@media (max-width: 980px) {
+  .nce-titlebar-menu-button {
+    min-width: 34px;
+    padding: 0 3px;
+  }
+}
+
 @media (max-width: 860px) {
   .nce-titlebar-content {
     grid-template-columns: minmax(0, 1fr) minmax(100px, 1fr) minmax(0, 1fr);

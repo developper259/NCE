@@ -84,6 +84,63 @@ test("menu LSP availability is disabled without an enabled ready service", () =>
   assert.equal(controller.getMenuCapabilities().lsp_definition, false);
 });
 
+test("Edit and Go menu enablement follows each supported active-document capability", () => {
+  const KeyBinding = loadGlobal("src/js/addon/KeyBinding.js", "KeyBinding");
+  const capabilities = {
+    lsp_definition: true,
+    lsp_declaration: false,
+    lsp_type_definition: false,
+    lsp_implementation: true,
+    lsp_references: false,
+    lsp_document_symbols: false,
+    lsp_workspace_symbols: true,
+    lsp_rename: true,
+    lsp_format_document: false,
+    lsp_code_action: true,
+  };
+  const binding = Object.assign(Object.create(KeyBinding.prototype), {
+    editor: {
+      tabManager: { activeTab: null, activeFile: null },
+      lspController: {
+        getMenuCapabilities: () => capabilities,
+        showProblems() {},
+      },
+    },
+    fileActions: new Set(),
+  });
+  assert.equal(binding.isMenuActionEnabled("lsp_definition"), true);
+  assert.equal(binding.isMenuActionEnabled("lsp_declaration"), false);
+  assert.equal(binding.isMenuActionEnabled("lsp_implementation"), true);
+  assert.equal(binding.isMenuActionEnabled("lsp_rename"), true);
+  assert.equal(binding.isMenuActionEnabled("lsp_format_document"), false);
+  assert.equal(binding.isMenuActionEnabled("lsp_code_action"), true);
+  assert.equal(binding.isMenuActionEnabled("lsp_show_problems"), true,
+    "Problems opens the workspace panel even with no active file or diagnostic");
+  assert.equal(binding.isActionEnabled("lsp_declaration"), true,
+    "existing command-palette and shortcut dispatch remain available outside menu filtering");
+  capabilities.lsp_code_action = false;
+  assert.equal(binding.isMenuActionEnabled("lsp_code_action"), false,
+    "menu state reflects capability removal without an extra server request");
+});
+
+test("renderer menu context marks Code Actions shortcut only when it wins resolution", () => {
+  const KeyBinding = loadGlobal("src/js/addon/KeyBinding.js", "KeyBinding");
+  const binding = Object.assign(Object.create(KeyBinding.prototype), {
+    editor: {
+      tabManager: { activeTab: null, activeFile: null, canCycleTabs: false },
+      lspController: { getMenuCapabilities: () => ({ lsp_code_action: true }) },
+      keyBindingManager: {
+        getEffectiveShortcut: (action) => action === "lsp_code_action" ? "Mod+." : null,
+      },
+    },
+    fileActions: new Set(),
+  });
+  assert.equal(binding.getMenuContext().effectiveShortcuts.lsp_code_action, true);
+  binding.editor.keyBindingManager.getEffectiveShortcut = () => null;
+  assert.equal(binding.getMenuContext().effectiveShortcuts.lsp_code_action, false,
+    "a user-configured competing shortcut remains owned by the existing resolver");
+});
+
 test("LSP popup placement stays inside the visible editor and flips above near its bottom", () => {
   const LspPopover = loadGlobal("src/js/lsp/LspPopover.js", "LspPopover");
   const root = { left: 0, top: 0, right: 1000, bottom: 800 };
