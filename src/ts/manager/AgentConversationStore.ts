@@ -29,6 +29,7 @@ const ACTIVITY_KEYS = [
 export interface ConversationStoreStatus {
   available: boolean;
   reason?: "ENCRYPTION_UNAVAILABLE" | "INSECURE_STORAGE_BACKEND" | "STORE_ERROR";
+  storageBackend?: string;
 }
 
 export interface AgentConversationSnapshot {
@@ -221,6 +222,8 @@ export class AgentConversationStore {
   private storage: SafeStorageLike;
   private filesystem: typeof fs;
   private key: Buffer | null = null;
+  private storageBackend: string | null = null;
+  private storageBackendReadFailed = false;
   private status: ConversationStoreStatus = { available: false, reason: "ENCRYPTION_UNAVAILABLE" };
   private index: { version: 2; activeSessionId: string | null; sessionIds: string[]; summaries: AgentConversationSummary[] } = {
     version: 2, activeSessionId: null, sessionIds: [], summaries: [],
@@ -234,14 +237,31 @@ export class AgentConversationStore {
     this.filesystem = filesystem;
   }
 
-  getStatus(): ConversationStoreStatus { return { ...this.status }; }
+  getStatus(): ConversationStoreStatus {
+    return {
+      ...this.status,
+      ...(this.storageBackend ? { storageBackend: this.storageBackend } : {}),
+    };
+  }
 
   async initialize(): Promise<ConversationStoreStatus> {
+    this.storageBackendReadFailed = false;
+    try {
+      const backend = this.storage.getSelectedStorageBackend?.();
+      this.storageBackend = typeof backend === "string" ? backend : null;
+    } catch {
+      this.storageBackendReadFailed = true;
+      this.storageBackend = null;
+    }
     if (!this.storage.isEncryptionAvailable()) {
       this.status = { available: false, reason: "ENCRYPTION_UNAVAILABLE" };
       return this.getStatus();
     }
-    if (this.storage.getSelectedStorageBackend?.() === "basic_text") {
+    if (this.storageBackendReadFailed) {
+      this.status = { available: false, reason: "STORE_ERROR" };
+      return this.getStatus();
+    }
+    if (this.storageBackend === "basic_text") {
       this.status = { available: false, reason: "INSECURE_STORAGE_BACKEND" };
       return this.getStatus();
     }

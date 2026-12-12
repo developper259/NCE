@@ -1684,6 +1684,17 @@ app.whenReady().then(() => {
         traceStep("editor UI and Save As checks passed");
       } else if (phase === "agent-navigation") {
         traceStep("Agent session navigation checks started");
+        await run(`(async () => {
+          const status = await window.api?.getAgentConversationStorageStatus?.().catch?.(() => null);
+          window.__nceAgentRealStoreStatus = status ? {
+            available: status.available === true,
+            reason: typeof status.reason === "string" ? status.reason : null,
+            storageBackend: typeof status.storageBackend === "string" ? status.storageBackend : null,
+          } : null;
+          return true;
+        })()`);
+        const storeStatusDiagnostic = await run(`window.__nceAgentRealStoreStatus`);
+        traceStep(`Agent conversation store status ${JSON.stringify(storeStatusDiagnostic)}`);
         const agentDiagnosticHooks = await run(`(() => {
           window.__nceAgentRendererErrors = [];
           window.__nceAgentPersistenceCalls = [];
@@ -1783,6 +1794,7 @@ app.whenReady().then(() => {
                 storageStatus = status?.pending ? { pending: true } : {
                   available: status?.available === true,
                   reason: typeof status?.reason === "string" ? status.reason : null,
+                  storageBackend: typeof status?.storageBackend === "string" ? status.storageBackend : null,
                 };
               } catch (statusError) {
                 storageStatusError = {
@@ -1823,6 +1835,7 @@ app.whenReady().then(() => {
               persistenceCalls: window.__nceAgentPersistenceCalls || [],
               persistenceStorageStatus: storageStatus,
               persistenceStorageStatusError: storageStatusError,
+              actualStoreStatus: window.__nceAgentRealStoreStatus || null,
               rendererErrors: window.__nceAgentRendererErrors || [],
             };
           })()`);
@@ -1851,6 +1864,14 @@ app.whenReady().then(() => {
           search: "Search sessions...",
           oldTabs: false,
         });
+        if (!(await run(`editor.agentSidebar.conversationPersistenceAvailable`))) {
+          assert.equal(await run(`(() => {
+            const warning = editor.agentSidebar.sessionListView.persistenceWarning;
+            const retry = warning?.querySelector(".agent-session-retry-button");
+            return Boolean(warning && !warning.hidden &&
+              warning.textContent.includes("won't be saved") && retry?.textContent === "Retry");
+          })()`), true, "an unavailable store explains that conversations won't be saved and offers Retry");
+        }
         assert.deepEqual(await run(`(() => {
           const input = editor.agentSidebar.sessionListView.searchInput;
           input.focus();
@@ -1980,6 +2001,15 @@ app.whenReady().then(() => {
           { description: "Back to sessions to return to the list" },
         );
         assert.equal(await run(`getComputedStyle(editor.agentSidebar.container.querySelector(".agent-sidebar-header")).display !== "none"`), true);
+        assert.equal(await run(`(() => [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
+          .some(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)}))()`), true,
+        "the first local session is visible after returning to the list");
+        if (!(await run(`editor.agentSidebar.conversationPersistenceAvailable`))) {
+          assert.equal(await run(`(() => {
+            const warning = editor.agentSidebar.sessionListView.persistenceWarning;
+            return Boolean(warning && !warning.hidden && warning.textContent.includes("won't be saved"));
+          })()`), true, "local sessions remain visible with a persistence warning");
+        }
         await run(`(() => editor.agentSidebar.container.querySelector(".agent-session-new-button").click())()`);
         const secondSessionId = await run(`editor.agentSidebar.activeSessionId`);
         assert.notEqual(secondSessionId, firstSessionId);
@@ -1989,14 +2019,105 @@ app.whenReady().then(() => {
           input.dispatchEvent(new Event("input", { bubbles: true }));
         })()`);
         await run(`(() => editor.agentSidebar.container.querySelector(".agent-conversation-back").click())()`);
-        await waitForCondition(
-          async () => (await run(`editor.agentSidebar.navigationView === "list" &&
+        try {
+          await waitForCondition(
+            async () => (await run(`editor.agentSidebar.navigationView === "list" &&
             !editor.agentSidebar.sessionListView.root.hidden &&
             !editor.agentSidebar.sessionListLoading &&
             [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
               .some(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)})`)) === true,
-          { timeout: 10000, description: "session list to render after the second conversation" },
-        );
+            { timeout: 10000, description: "session list to render after the second conversation" },
+          );
+        } catch (error) {
+          const diagnostics = await run(`(async () => {
+            const sidebar = editor.agentSidebar;
+            const root = sidebar?.sessionListView?.root;
+            const list = sidebar?.sessionListView?.listElement;
+            const menuState = menu => menu ? {
+              id: menu.id || null,
+              type: menu.constructor?.name || null,
+              isOpen: menu.isOpen === true,
+              elementConnected: menu.element?.isConnected === true,
+            } : null;
+            let storageStatus = null;
+            let storageStatusError = null;
+            if (typeof window.api?.getAgentConversationStorageStatus === "function") {
+              try {
+                const status = await Promise.race([
+                  window.api.getAgentConversationStorageStatus(),
+                  new Promise(resolve => setTimeout(() => resolve({ pending: true }), 750)),
+                ]);
+                storageStatus = status?.pending ? { pending: true } : {
+                  available: status?.available === true,
+                  reason: typeof status?.reason === "string" ? status.reason : null,
+                  storageBackend: typeof status?.storageBackend === "string" ? status.storageBackend : null,
+                };
+              } catch (statusError) {
+                storageStatusError = {
+                  name: statusError?.name || "Error",
+                  code: typeof statusError?.code === "string" ? statusError.code : null,
+                };
+              }
+            }
+            const sessions = Array.isArray(sidebar?.sessions) ? sidebar.sessions : [];
+            const summaries = Array.isArray(sidebar?.sessionSummaries) ? sidebar.sessionSummaries : [];
+            const search = sidebar?.sessionListView?.searchInput;
+            const manager = editor.sidebarManager;
+            const menuContainer = document.querySelector(".sidebar-right .sidebar-menu");
+            return {
+              sidebar: {
+                type: sidebar?.constructor?.name || null,
+                isOpen: sidebar?.isOpen === true,
+                navigationView: sidebar?.navigationView || null,
+                activeSessionId: sidebar?.activeSessionId || null,
+                hasSessionListView: Boolean(sidebar?.sessionListView),
+                sessionListLoading: sidebar?.sessionListLoading ?? null,
+                sessionListError: sidebar?.sessionListError?.reason || null,
+                conversationPersistenceAvailable: sidebar?.conversationPersistenceAvailable ?? null,
+                conversationPersistenceReady: sidebar?.conversationPersistenceReady ?? null,
+                sessionIdsInMemory: sessions.map(session => session?.id).filter(id => typeof id === "string"),
+                sessionSummariesIds: summaries.map(summary => summary?.id).filter(id => typeof id === "string"),
+                drafts: sessions.map(session => ({
+                  id: session?.id || null,
+                  hasDraft: typeof session?.draft === "string" && session.draft.length > 0,
+                  draftLength: typeof session?.draft === "string" ? session.draft.length : 0,
+                })),
+              },
+              storage: {
+                storeStatus: window.__nceAgentRealStoreStatus || null,
+                rendererStatus: storageStatus,
+                statusError: storageStatusError,
+              },
+              filter: {
+                active: Boolean(search?.value?.trim()),
+                length: typeof search?.value === "string" ? search.value.length : 0,
+              },
+              listDom: {
+                rootConnected: root?.isConnected === true,
+                rootHidden: root?.hidden ?? null,
+                listConnected: list?.isConnected === true,
+                listChildCount: list?.childElementCount ?? null,
+                renderedSessionIds: [...(list?.querySelectorAll?.(".agent-session-open") || [])]
+                  .map(button => button.dataset?.sessionId || null),
+                persistenceWarningHidden: sidebar?.sessionListView?.persistenceWarning?.hidden ?? null,
+              },
+              manager: {
+                activeMenu: menuState(manager?.activeMenu),
+                rightActiveMenu: menuState(manager?.rightActiveMenu),
+                registeredAgentMenu: menuState(manager?.menus?.get("agent")),
+              },
+              dom: {
+                rightSidebarOpen: document.querySelector(".sidebar-right")?.classList.contains("open") === true,
+                menuContainerConnected: menuContainer?.isConnected === true,
+                menuContainerChildCount: menuContainer?.childElementCount ?? null,
+                agentRoots: document.querySelectorAll(".agent-sidebar-container").length,
+              },
+              persistenceCalls: window.__nceAgentPersistenceCalls || [],
+              rendererErrors: window.__nceAgentRendererErrors || [],
+            };
+          })()`);
+          throw new Error(`${error.message}; Agent navigation diagnostics: ${JSON.stringify(diagnostics)}`);
+        }
         const listScreenshotPath = process.env.NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH;
         if (listScreenshotPath)
           fs.writeFileSync(listScreenshotPath, (await win.capturePage()).toPNG());

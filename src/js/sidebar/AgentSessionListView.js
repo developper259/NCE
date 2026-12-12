@@ -6,6 +6,9 @@ class AgentSessionListView {
     this.clearSearchButton = null;
     this.listElement = null;
     this.statusElement = null;
+    this.persistenceWarning = null;
+    this.persistenceWarningMessage = null;
+    this.persistenceRetryButton = null;
     this.summaries = [];
     this.options = {};
     this.rowsById = new Map();
@@ -60,6 +63,19 @@ class AgentSessionListView {
     });
     searchWrap.append(searchIcon, search, clear);
     root.appendChild(searchWrap);
+
+    const persistenceWarning = document.createElement("div");
+    persistenceWarning.className = "agent-session-persistence-warning";
+    persistenceWarning.hidden = true;
+    const persistenceMessage = document.createElement("span");
+    persistenceMessage.setAttribute("role", "status");
+    persistenceMessage.setAttribute("aria-live", "polite");
+    this.persistenceWarningMessage = persistenceMessage;
+    const persistenceRetry = this.createRetryButton();
+    this.persistenceRetryButton = persistenceRetry;
+    persistenceWarning.append(persistenceMessage, persistenceRetry);
+    this.persistenceWarning = persistenceWarning;
+    root.appendChild(persistenceWarning);
 
     const list = document.createElement("div");
     list.className = "agent-session-list-scroll";
@@ -124,6 +140,20 @@ class AgentSessionListView {
     const focusedId = focused?.dataset?.sessionId || null;
     const query = String(this.searchInput?.value || "").trim();
     const filtered = AgentSessionListView.filterAndSortSessions(this.summaries, query);
+    const hasError = Boolean(this.options.error);
+    const hasSessions = this.summaries.length > 0;
+
+    if (this.persistenceWarning) {
+      this.persistenceWarning.hidden = this.options.loading === true || !hasError || !hasSessions;
+      if (this.persistenceRetryButton)
+        this.persistenceRetryButton.disabled = this.options.retrying === true;
+      if (this.persistenceWarningMessage) {
+        const hasLocalSessions = this.summaries.some((summary) => summary.persisted !== true);
+        this.persistenceWarningMessage.textContent = hasLocalSessions
+          ? "These sessions are only in this window. They won't be saved after NCE closes."
+          : "Changes may not be saved, and new conversations won't be saved after NCE closes.";
+      }
+    }
 
     this.rowsById.clear();
     this.listElement.replaceChildren();
@@ -131,9 +161,9 @@ class AgentSessionListView {
 
     if (this.options.loading) {
       this.appendState("Loading sessions…");
-    } else if (this.options.error) {
+    } else if (hasError && !hasSessions) {
       this.appendErrorState();
-    } else if (!this.summaries.length) {
+    } else if (!hasSessions) {
       this.appendState("No sessions yet", "Start a new session to work with the agent.");
     } else if (!filtered.length) {
       this.appendState("No matching sessions.");
@@ -155,8 +185,10 @@ class AgentSessionListView {
     if (this.statusElement) {
       const message = this.options.loading
         ? "Loading sessions"
-        : this.options.error
-          ? "Could not load sessions"
+        : hasError
+          ? hasSessions
+            ? "Sessions are available in this window; conversation storage is unavailable"
+            : "Conversation storage is unavailable"
           : query
             ? `${filtered.length} matching ${filtered.length === 1 ? "session" : "sessions"}`
             : `${filtered.length} ${filtered.length === 1 ? "session" : "sessions"}`;
@@ -191,15 +223,22 @@ class AgentSessionListView {
     state.className = "agent-session-empty-state agent-session-empty-error";
     const heading = document.createElement("div");
     heading.className = "agent-session-empty-title";
-    heading.textContent = "Could not load sessions";
+    heading.textContent = "Conversation storage unavailable";
+    const description = document.createElement("div");
+    description.className = "agent-session-empty-description";
+    description.textContent = "New conversations will stay only in this window and won't be saved after NCE closes.";
+    state.append(heading, description, this.createRetryButton());
+    this.listElement.appendChild(state);
+  }
+
+  createRetryButton() {
     const retry = document.createElement("button");
     retry.type = "button";
     retry.className = "agent-session-retry-button";
     retry.textContent = "Retry";
     retry.disabled = this.options.retrying === true;
     retry.addEventListener("click", () => this.sidebar.retryConversationLoad());
-    state.append(heading, retry);
-    this.listElement.appendChild(state);
+    return retry;
   }
 
   createRow(summary) {

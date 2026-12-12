@@ -149,6 +149,7 @@ test("Agent notifications skip approval requests for the focused active conversa
 test("Agent conversation save failures produce a warning notification", async () => {
   const { sidebar, notifications } = createSidebar({
     conversationPersistenceReady: true,
+    conversationPersistenceAvailable: true,
     conversationSaveTimers: new Map(),
     conversationSaveQueues: new Map(),
     serializeSessionForPersistence() {

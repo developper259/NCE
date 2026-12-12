@@ -249,6 +249,28 @@
 .agent-session-search-clear[hidden] { display: none; }
 .agent-session-search-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
 
+.agent-session-persistence-warning {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.agent-session-persistence-warning[hidden] { display: none; }
+.agent-session-persistence-warning > span { min-width: 0; }
+.agent-session-persistence-warning .agent-session-retry-button {
+  flex: 0 0 auto;
+  min-height: 24px;
+  margin: 0;
+}
+
 .agent-session-list-scroll {
   flex: 1 1 auto;
   min-width: 0;

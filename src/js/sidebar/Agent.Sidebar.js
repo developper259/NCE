@@ -356,8 +356,9 @@ class AgentSidebar extends Sidebar {
   async initializeConversationPersistence() {
     this.sessionListLoading = true;
     this.renderSessionList();
-    await this.loadConversationStore();
+    const available = await this.loadConversationStore();
     this.conversationPersistenceReady = true;
+    if (available) void this.persistLocalSessions();
   }
 
   async loadConversationStore() {
@@ -487,7 +488,9 @@ class AgentSidebar extends Sidebar {
       this.sessionListLoading = true;
       this.sessionListError = null;
       this.renderSessionList();
-      return await this.loadConversationStore();
+      const available = await this.loadConversationStore();
+      if (available) void this.persistLocalSessions();
+      return available;
     } finally {
       this.conversationLoadRetrying = false;
       this.sessionListLoading = false;
@@ -499,6 +502,23 @@ class AgentSidebar extends Sidebar {
     const manager = this.editor?.notificationManager;
     if (!manager || typeof manager.notify !== "function") return null;
     return manager.notify({ source: "Agent", ...options });
+  }
+
+  async persistLocalSessions() {
+    if (!this.conversationPersistenceReady || !this.conversationPersistenceAvailable ||
+        typeof this.editor.api?.saveAgentConversation !== "function") return;
+    const localSessions = this.sessions.filter((session) =>
+      session && session.persisted !== true && !session.deleted && !session.deleting &&
+      session.historyLoaded !== false &&
+      ((session.messages || []).length > 0 || (session.manualContext || []).length > 0 ||
+        (session.queue || []).length > 0 || (session.changes || []).length > 0 ||
+        (session.title && session.title !== "New session")),
+    );
+    for (const session of localSessions) this.scheduleConversationSave(session, true);
+    const pending = localSessions
+      .map((session) => this.conversationSaveQueues?.get?.(session.id))
+      .filter(Boolean);
+    await Promise.allSettled(pending);
   }
 
   isAgentSidebarVisible(session = null) {
@@ -670,7 +690,8 @@ class AgentSidebar extends Sidebar {
   }
 
   scheduleConversationSave(session, immediate = false) {
-    if (!session || session.historyLoaded === false || session.deleted || session.deleting || !this.conversationPersistenceReady) return;
+    if (!session || session.historyLoaded === false || session.deleted || session.deleting ||
+        !this.conversationPersistenceReady || !this.conversationPersistenceAvailable) return;
     const api = this.editor.api;
     if (!api?.saveAgentConversation) return;
     session.updatedAt = Date.now();
@@ -3090,7 +3111,7 @@ class AgentSidebar extends Sidebar {
     this.renderedMessageSessionId = session?.id || null;
 
     if (!session || (session.messages.length === 0 && !session.isGenerating)) {
-      if (this.conversationLoadError) {
+      if (this.conversationLoadError && (!session || session.persisted === true)) {
         container.appendChild(this.createAgentStateRow(this.conversationStateSpec(), {
           retry: () => this.retryConversationLoad(),
         }));

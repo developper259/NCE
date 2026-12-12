@@ -146,9 +146,24 @@ test("AgentConversationStore refuses plaintext backends without creating convers
     const { root, store } = await createStore(storage);
     try {
       assert.equal(store.getStatus().available, false);
+      assert.equal(store.getStatus().storageBackend, storage.getSelectedStorageBackend());
       assert.equal(await store.save(snapshot("session-a")), false);
       assert.equal(await fsp.stat(store.root).catch(() => null), null);
     } finally { await fsp.rm(root, { recursive: true, force: true }); }
+  }
+});
+
+test("AgentConversationStore fails closed when the safeStorage backend cannot be verified", async () => {
+  const storage = fakeSafeStorage();
+  storage.getSelectedStorageBackend = () => { throw new Error("backend query failed"); };
+  const { root, store } = await createStore(storage);
+  try {
+    assert.equal(store.getStatus().available, false);
+    assert.equal(store.getStatus().reason, "STORE_ERROR");
+    assert.equal(await store.save(snapshot("session-a")), false);
+    assert.equal(await fsp.stat(store.root).catch(() => null), null);
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
   }
 });
 
@@ -700,6 +715,50 @@ function persistenceSidebar({ storedSessions = [], storedSummaries = [] } = {}) 
   return { sidebar, release: () => gate.resolve() };
 }
 
+function localSessionSidebar(listAgentConversations) {
+  let nextId = 0;
+  const sessionListView = {
+    setOpeningSession() {},
+    focusSession() {},
+    focusSearch() {},
+    render(summaries, options) {
+      this.renderedIds = summaries.map((summary) => summary.id);
+      this.options = options;
+    },
+  };
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [],
+    sessionSummaries: [],
+    activeSessionId: null,
+    navigationView: "list",
+    navigationRequestId: 0,
+    sessionListLoading: false,
+    sessionListError: null,
+    conversationPersistenceReady: true,
+    conversationPersistenceAvailable: false,
+    conversationLoadError: null,
+    conversationLoadRetrying: false,
+    conversationSaveQueues: new Map(),
+    conversationSaveTimers: new Map(),
+    maxCachedConversationHistories: 8,
+    editor: { api: {
+      listAgentConversations,
+      async saveAgentConversation() { return false; },
+      async setActiveAgentConversation() {},
+      async loadAgentConversation() { return null; },
+    } },
+    sessionListView,
+    refresh() { this.renderSessionList(); },
+    updateSessionInfoPopover() {},
+    updateNavigationView() {},
+    focusInput() {},
+    stopAgentWorkTicker() {},
+    scheduleSidebarAnimationFrame(callback) { callback(); },
+    generateSessionId() { return `local-session-${++nextId}`; },
+  });
+  return sidebar;
+}
+
 test("a session created while the conversation store loads stays in the list", async () => {
   const { sidebar, release } = persistenceSidebar({
     storedSummaries: [
@@ -754,6 +813,126 @@ test("reopening a session created during the load restores its draft", async () 
   assert.equal(sidebar.navigationView, "conversation");
   assert.equal(sidebar.getSession(first.id).draft, "Draft from the first session");
   assert.equal(sidebar.getSession(second.id).draft, "Draft from the second session");
+});
+
+test("Agent navigates between two draft sessions while secure conversation storage is unavailable", async () => {
+  const sidebar = localSessionSidebar(async () => ({
+    status: { available: false, reason: "INSECURE_STORAGE_BACKEND" },
+    activeSessionId: null,
+    sessionIds: [],
+    summaries: [],
+  }));
+
+  assert.equal(await sidebar.loadConversationStore(), false);
+  assert.equal(sidebar.conversationPersistenceAvailable, false);
+  assert.equal(sidebar.sessionListError.reason, "INSECURE_STORAGE_BACKEND");
+
+  const first = sidebar.createSession();
+  first.draft = "Draft from the first session";
+  sidebar.backToSessions();
+  const second = sidebar.createSession();
+  second.draft = "Draft from the second session";
+  sidebar.backToSessions();
+
+  assert.deepEqual(sidebar.sessionListView.renderedIds, [first.id, second.id]);
+  assert.equal(sidebar.sessionListView.options.error.reason, "INSECURE_STORAGE_BACKEND");
+  assert.equal(new Set(sidebar.sessionSummaries.map((summary) => summary.id)).size, 2);
+  assert.equal(await sidebar.openSession(first.id), true);
+  assert.equal(sidebar.getActiveSession().draft, "Draft from the first session");
+  assert.equal(sidebar.getSession(second.id).draft, "Draft from the second session");
+  assert.equal(await sidebar.renameSession(first.id, "Renamed locally"), true);
+  assert.equal(sidebar.getSession(first.id).title, "Renamed locally");
+  assert.equal(sidebar.conversationPersistenceAvailable, false, "local navigation does not report unsafe storage as available");
+});
+
+test("an unsaved local conversation keeps the normal empty Agent view when persistence is unavailable", () => {
+  const session = { id: "local-empty", messages: [], draft: "", isGenerating: false, persisted: false };
+  const sidebar = Object.assign(Object.create(AgentSidebar.prototype), {
+    sessions: [session],
+    activeSessionId: session.id,
+    conversationLoadError: { reason: "INSECURE_STORAGE_BACKEND" },
+    stopAgentWorkTicker() {},
+    releaseConversationMessageRow() {},
+    createEmptyState() { return { kind: "empty" }; },
+    createAgentStateRow() { return { kind: "persistence-error" }; },
+    updateReasoningControl() {},
+  });
+  const container = {
+    children: [],
+    replaceChildren() { this.children = []; },
+    appendChild(child) { this.children.push(child); },
+  };
+
+  sidebar.renderMessages(container);
+  assert.deepEqual(container.children, [{ kind: "empty" }]);
+});
+
+test("Retry recovery merges persisted and local sessions without duplication or draft loss", async () => {
+  let attempt = 0;
+  const sidebar = localSessionSidebar(async () => {
+    attempt++;
+    if (attempt === 1) {
+      return {
+        status: { available: false, reason: "ENCRYPTION_UNAVAILABLE" },
+        activeSessionId: null,
+        sessionIds: [],
+        summaries: [],
+      };
+    }
+    return {
+      status: { available: true },
+      activeSessionId: null,
+      sessionIds: ["persisted-session"],
+      summaries: [
+        { id: localId, title: "Older store title", createdAt: 1, lastActivityAt: 1 },
+        { id: "persisted-session", title: "Persisted", createdAt: 2, lastActivityAt: 2 },
+      ],
+      sessions: [],
+    };
+  });
+  assert.equal(await sidebar.loadConversationStore(), false);
+  const local = sidebar.createSession();
+  local.messages.push({ role: "user", content: "sent while storage was unavailable" });
+  const localId = local.id;
+  local.draft = "Draft retained through retry";
+  const savedIds = [];
+  sidebar.editor.api.saveAgentConversation = async (snapshot) => {
+    savedIds.push(snapshot.id);
+    return true;
+  };
+  sidebar.backToSessions();
+  assert.equal(await sidebar.retryConversationLoad(), true);
+  await sidebar.conversationSaveQueues.get(localId);
+
+  const ids = sidebar.sessionSummaries.map((summary) => summary.id);
+  assert.equal(ids.filter((id) => id === localId).length, 1);
+  assert.equal(ids.filter((id) => id === "persisted-session").length, 1);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(sidebar.sessionSummaries.find((summary) => summary.id === localId).title, "New session");
+  assert.equal(sidebar.getSession(localId).draft, "Draft retained through retry");
+  assert.deepEqual(savedIds, [localId], "the recovered store receives the local conversation once");
+  assert.equal(sidebar.getSession(localId).persisted, true);
+  assert.equal(sidebar.conversationPersistenceAvailable, true);
+  assert.equal(sidebar.sessionListError, null);
+});
+
+test("leaving a truly empty non-persisted session removes it but keeps drafts", () => {
+  const sidebar = localSessionSidebar(async () => ({
+    status: { available: false, reason: "ENCRYPTION_UNAVAILABLE" },
+    activeSessionId: null,
+    sessionIds: [],
+    summaries: [],
+  }));
+  const empty = sidebar.createSession();
+  sidebar.backToSessions();
+  assert.equal(sidebar.getSession(empty.id), null);
+  assert.deepEqual(sidebar.sessionSummaries, []);
+
+  const draft = sidebar.createSession();
+  draft.draft = "Keep this local session";
+  sidebar.backToSessions();
+  assert.equal(sidebar.getSession(draft.id).draft, "Keep this local session");
+  assert.ok(sidebar.sessionSummaries.some((summary) => summary.id === draft.id));
 });
 
 test("openSession rebuilds a missing summary instead of refusing to open", async () => {
