@@ -1864,14 +1864,104 @@ app.whenReady().then(() => {
           search: "Search sessions...",
           oldTabs: false,
         });
-        if (!(await run(`editor.agentSidebar.conversationPersistenceAvailable`))) {
-          assert.equal(await run(`(() => {
-            const warning = editor.agentSidebar.sessionListView.persistenceWarning;
-            const retry = warning?.querySelector(".agent-session-retry-button");
-            return Boolean(warning && !warning.hidden &&
-              warning.textContent.includes("won't be saved") && retry?.textContent === "Retry");
-          })()`), true, "an unavailable store explains that conversations won't be saved and offers Retry");
-        }
+        const persistenceAvailable = await run(`editor.agentSidebar.conversationPersistenceAvailable`);
+        const assertSessionListState = async (label, expectedSessionIds) => {
+          const actual = await run(`(() => {
+            const sidebar = editor.agentSidebar;
+            const view = sidebar.sessionListView;
+            const visible = element => {
+              if (!element || element.hidden) return false;
+              const style = getComputedStyle(element);
+              return style.display !== "none" && style.visibility !== "hidden" &&
+                element.getClientRects().length > 0;
+            };
+            const warning = view.persistenceWarning;
+            const warningRetry = warning?.querySelector(".agent-session-retry-button");
+            const emptyError = view.listElement.querySelector(".agent-session-empty-error");
+            const emptyErrorTitle = emptyError?.querySelector(".agent-session-empty-title");
+            const emptyErrorDescription = emptyError?.querySelector(".agent-session-empty-description");
+            const emptyErrorRetry = emptyError?.querySelector(".agent-session-retry-button");
+            const retryIsAccessibleButton = retry => Boolean(retry &&
+              retry.tagName === "BUTTON" && retry.type === "button" &&
+              retry.textContent.trim() === "Retry" && retry.getAttribute("aria-hidden") !== "true");
+            const regularEmpty = [...view.listElement.querySelectorAll(".agent-session-empty-state")]
+              .find(element => !element.classList.contains("agent-session-empty-error"));
+            const regularEmptyTitle = regularEmpty?.querySelector(".agent-session-empty-title");
+            const newSession = sidebar.container.querySelector(".agent-session-new-button");
+            return {
+              navigationView: sidebar.navigationView,
+              loading: sidebar.sessionListLoading,
+              persistenceAvailable: sidebar.conversationPersistenceAvailable,
+              sessionListError: sidebar.sessionListError?.reason || null,
+              visibleSessionIds: [...view.listElement.querySelectorAll(".agent-session-open")]
+                .filter(visible).map(button => button.dataset.sessionId).sort(),
+              warning: {
+                visible: visible(warning),
+                hidden: warning?.hidden ?? null,
+                message: view.persistenceWarningMessage?.textContent || "",
+                retryVisible: visible(warningRetry),
+                retryEnabled: warningRetry ? !warningRetry.disabled : false,
+                retryAccessible: retryIsAccessibleButton(warningRetry),
+              },
+              emptyError: {
+                visible: visible(emptyError),
+                title: visible(emptyErrorTitle) ? emptyErrorTitle.textContent : null,
+                description: visible(emptyErrorDescription) ? emptyErrorDescription.textContent : null,
+                retryVisible: visible(emptyErrorRetry),
+                retryEnabled: emptyErrorRetry ? !emptyErrorRetry.disabled : false,
+                retryAccessible: retryIsAccessibleButton(emptyErrorRetry),
+              },
+              regularEmpty: {
+                visible: visible(regularEmpty),
+                title: visible(regularEmptyTitle) ? regularEmptyTitle.textContent : null,
+              },
+              newSessionVisible: visible(newSession),
+              newSessionEnabled: newSession ? !newSession.disabled : false,
+            };
+          })()`);
+          assert.equal(actual.navigationView, "list", `${label}: Agent remains on the session list`);
+          assert.equal(actual.loading, false, `${label}: the list has finished loading`);
+          assert.deepEqual(actual.visibleSessionIds, [...expectedSessionIds].sort(),
+            `${label}: only visible session rows satisfy the assertion; state: ${JSON.stringify(actual)}`);
+          assert.equal(actual.newSessionVisible, true, `${label}: New session is visible`);
+          assert.equal(actual.newSessionEnabled, true, `${label}: New session is enabled`);
+          if (persistenceAvailable) {
+            assert.equal(actual.persistenceAvailable, true, `${label}: secure persistence remains available`);
+            assert.equal(actual.sessionListError, null, `${label}: no persistence error is active`);
+            assert.equal(actual.warning.visible, false, `${label}: no persistence warning is visible`);
+            assert.equal(actual.emptyError.visible, false, `${label}: no empty error replaces the list`);
+            if (expectedSessionIds.length) {
+              assert.equal(actual.regularEmpty.visible, false, `${label}: session rows replace the empty state`);
+            } else {
+              assert.equal(actual.regularEmpty.visible, true, `${label}: the normal empty state is visible`);
+              assert.equal(actual.regularEmpty.title, "No sessions yet");
+            }
+          } else {
+            assert.equal(actual.persistenceAvailable, false, `${label}: sessions are local only`);
+            assert.ok(actual.sessionListError, `${label}: the storage error stays observable`);
+            if (expectedSessionIds.length) {
+              assert.equal(actual.warning.visible, true, `${label}: the persistence warning is visible`);
+              assert.match(actual.warning.message, /won't be saved after NCE closes/);
+              assert.equal(actual.warning.retryVisible, true, `${label}: warning Retry is visible`);
+              assert.equal(actual.warning.retryEnabled, true, `${label}: warning Retry is enabled`);
+              assert.equal(actual.warning.retryAccessible, true, `${label}: warning Retry is an accessible button`);
+              assert.equal(actual.emptyError.visible, false, `${label}: the error state does not replace local rows`);
+              assert.equal(actual.regularEmpty.visible, false, `${label}: local rows replace the empty state`);
+            } else {
+              assert.equal(actual.warning.visible, false, `${label}: the list banner is hidden while empty`);
+              assert.equal(actual.warning.hidden, true, `${label}: empty state keeps the banner hidden`);
+              assert.equal(actual.emptyError.visible, true, `${label}: the storage-specific empty state is visible`);
+              assert.equal(actual.emptyError.title, "Conversation storage unavailable");
+              assert.match(actual.emptyError.description, /won't be saved after NCE closes/);
+              assert.equal(actual.emptyError.retryVisible, true, `${label}: empty state Retry is visible`);
+              assert.equal(actual.emptyError.retryEnabled, true, `${label}: empty state Retry is enabled`);
+              assert.equal(actual.emptyError.retryAccessible, true, `${label}: empty state Retry is an accessible button`);
+              assert.equal(actual.regularEmpty.visible, false, `${label}: the normal empty state is not shown for a storage error`);
+            }
+          }
+          return actual;
+        };
+        await assertSessionListState("initial Agent list", []);
         assert.deepEqual(await run(`(() => {
           const input = editor.agentSidebar.sessionListView.searchInput;
           input.focus();
@@ -2001,15 +2091,7 @@ app.whenReady().then(() => {
           { description: "Back to sessions to return to the list" },
         );
         assert.equal(await run(`getComputedStyle(editor.agentSidebar.container.querySelector(".agent-sidebar-header")).display !== "none"`), true);
-        assert.equal(await run(`(() => [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
-          .some(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)}))()`), true,
-        "the first local session is visible after returning to the list");
-        if (!(await run(`editor.agentSidebar.conversationPersistenceAvailable`))) {
-          assert.equal(await run(`(() => {
-            const warning = editor.agentSidebar.sessionListView.persistenceWarning;
-            return Boolean(warning && !warning.hidden && warning.textContent.includes("won't be saved"));
-          })()`), true, "local sessions remain visible with a persistence warning");
-        }
+        await assertSessionListState("after the first conversation", [firstSessionId]);
         await run(`(() => editor.agentSidebar.container.querySelector(".agent-session-new-button").click())()`);
         const secondSessionId = await run(`editor.agentSidebar.activeSessionId`);
         assert.notEqual(secondSessionId, firstSessionId);
@@ -2024,8 +2106,9 @@ app.whenReady().then(() => {
             async () => (await run(`editor.agentSidebar.navigationView === "list" &&
             !editor.agentSidebar.sessionListView.root.hidden &&
             !editor.agentSidebar.sessionListLoading &&
-            [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
-              .some(button => button.dataset.sessionId === ${JSON.stringify(firstSessionId)})`)) === true,
+            [${JSON.stringify(firstSessionId)}, ${JSON.stringify(secondSessionId)}].every(sessionId =>
+              [...editor.agentSidebar.sessionListView.listElement.querySelectorAll(".agent-session-open")]
+                .some(button => button.dataset.sessionId === sessionId))`)) === true,
             { timeout: 10000, description: "session list to render after the second conversation" },
           );
         } catch (error) {
@@ -2118,6 +2201,7 @@ app.whenReady().then(() => {
           })()`);
           throw new Error(`${error.message}; Agent navigation diagnostics: ${JSON.stringify(diagnostics)}`);
         }
+        await assertSessionListState("after the second conversation", [firstSessionId, secondSessionId]);
         const listScreenshotPath = process.env.NCE_AGENT_NAVIGATION_LIST_SCREENSHOT_PATH;
         if (listScreenshotPath)
           fs.writeFileSync(listScreenshotPath, (await win.capturePage()).toPNG());
