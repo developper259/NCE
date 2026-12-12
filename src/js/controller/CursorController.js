@@ -110,8 +110,8 @@ class CursorController {
     const startIndex = lc.startIndex ?? 0;
     const renderStartIndex = lc.renderStartIndex ?? startIndex;
     const windowOffset = (renderStartIndex - startIndex) * lc.getLineHeight();
-    // The primary caret lives outside the translated layers, so it needs the
-    // overscan window shift and the fractional scroll offset applied here.
+    // Express the row's final viewport position after the shared output-layer
+    // transform, including the overscan window shift and fractional scroll.
     return this.rowToY(row) + windowOffset - (lc.offsetY || 0);
   }
 
@@ -213,7 +213,10 @@ class CursorController {
     return {
       left: contentLeft - this.mpX,
       contentLeft,
+      // Keep the viewport position available to caret anchored UI while the
+      // caret itself uses the same layer-local coordinates as the output.
       top: this.rowToViewportY(row) - 4,
+      layerTop: this.rowToY(row) - 4,
       viewColumn,
     };
   }
@@ -434,11 +437,11 @@ class CursorController {
       return;
     }
 
-    const { left, top } = this.getCaretPosition(this.row, this.column);
+    const { left, layerTop } = this.getCaretPosition(this.row, this.column);
 
     this.enable();
     this.caretFast?.setLeft(left);
-    this.caretFast?.setTop(top);
+    this.caretFast?.setTop(layerTop);
   }
 
   getViewPosition(row, realColumn) {

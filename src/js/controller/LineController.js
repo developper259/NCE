@@ -5,6 +5,7 @@ class LineController {
     this.editor = editor;
     const wrapFastNode = (node) => editor.domManager?.wrapFastNode?.(node) || null;
     this.outputFast = wrapFastNode(editor.output);
+    this.primaryCaretFast = wrapFastNode(editor.cD);
     this.lineNumberFast = wrapFastNode(editor.lineNumberOutput);
     this.selectOutputFast = wrapFastNode(editor.selectOutput);
     this.secondarySelectionFast = wrapFastNode(editor.multiCursorSelectionOutput);
@@ -417,6 +418,7 @@ class LineController {
     this.searchOutputFast?.setTransform(transform);
     this.highlightOutputFast?.setTransform(transform);
     this.diagnosticsOutputFast?.setTransform(transform);
+    this.primaryCaretFast?.setTransform(transform);
   }
 
   isSized() {
