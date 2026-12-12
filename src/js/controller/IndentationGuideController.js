@@ -268,7 +268,10 @@ class IndentationGuideController {
         rows[last].displayIndex,
       );
       for (let index = first; index <= last; index++) {
-        rows[index].depth = run.depth;
+        // Whitespace on a blank row is real document content, so use it as
+        // context without changing it. The surrounding rows still provide a
+        // floor for empty rows that contain no indentation characters.
+        rows[index].depth = Math.max(run.depth, rows[index].info?.depth || 0);
         const key = rows[index].info?.key;
         const info = key && this.lineInfoCache.get(key);
         if (info) info.blankRun = run;
@@ -281,7 +284,10 @@ class IndentationGuideController {
 
   getDrawableGuideDepth(row) {
     const depth = row?.depth || 0;
-    if (!depth || row.info?.blank) return depth;
+    if (!depth) return 0;
+    // A blank line has no content edge to anchor its deepest guide. Keep the
+    // parent guides continuous and stop the final level for visual rendering.
+    if (row.info?.blank) return Math.max(0, depth - 1);
     const step = this.getTabWidth();
     // Keep only guides whose column is still inside the leading whitespace.
     const whitespaceDepth = Math.max(
@@ -303,7 +309,10 @@ class IndentationGuideController {
     const info = visibleRow?.info || this.getRowInfo(displayIndex);
     if (!info) return 0;
     const rowDepth = visibleRow?.depth ?? (info.blank
-      ? this.resolveBlankRun(displayIndex, displayIndex).depth
+      ? Math.max(
+        this.resolveBlankRun(displayIndex, displayIndex).depth,
+        info.depth,
+      )
       : info.depth);
     const row = visibleRow || { info, depth: rowDepth };
     const depth = this.getDrawableGuideDepth(row);

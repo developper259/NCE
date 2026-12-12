@@ -99,7 +99,23 @@ function makeFixture(
   return { controller, editor, file, canvas, calls };
 }
 
-test("renders nested guides from spaces and keeps them continuous through blank lines", () => {
+function strokeSegments(color = null) {
+  return strokes
+    .filter((stroke) => color === null || stroke.color === color)
+    .flatMap((stroke) => {
+      const segments = [];
+      for (let index = 0; index + 1 < stroke.lines.length; index += 2) {
+        segments.push({
+          color: stroke.color,
+          from: stroke.lines[index],
+          to: stroke.lines[index + 1],
+        });
+      }
+      return segments;
+    });
+}
+
+test("blank lines keep parent guides and omit their final indentation guide", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
@@ -113,11 +129,58 @@ test("renders nested guides from spaces and keeps them continuous through blank 
     Array.from(controller.visibleRows, (row) => row.depth),
     [0, 1, 2, 2],
   );
+  assert.equal(controller.getDrawableGuideDepth(controller.visibleRows[3]), 1);
   assert.equal(strokes.length, 1);
   assert.equal(strokes[0].color, "--editor-indent-guide");
   assert.equal(strokes[0].lineWidth, 1);
+  assert.deepEqual(
+    strokeSegments().filter(({ from }) => from[1] === 60),
+    [{
+      color: "--editor-indent-guide",
+      from: [60.5, 60],
+      to: [60.5, 80],
+    }],
+    "the blank row keeps the parent guide and omits the deeper guide",
+  );
   assert.equal(file.lines.map((line) => line.getText()).join("\n"),
     "root\n  child\n    nested\n\n    sibling\nrootEnd");
+});
+
+test("spaces-only and tabs-only rows keep their content and suppress the final normal and active guide", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller, editor, file } = makeFixture(
+    `root\n${" ".repeat(8)}child\n${" ".repeat(4)}\n\t\t\n${" ".repeat(8)}sibling`,
+    { cursorRow: 3, viewportHeight: 100 },
+  );
+
+  controller.refresh();
+
+  const spaceBlank = controller.visibleRows[2];
+  const tabBlank = controller.visibleRows[3];
+  assert.equal(spaceBlank.info.blank, true);
+  assert.equal(tabBlank.info.blank, true);
+  assert.equal(controller.getDrawableGuideDepth(spaceBlank), 3);
+  assert.equal(controller.getDrawableGuideDepth(tabBlank), 3);
+  assert.equal(controller.getActiveGuideDepth(), 3);
+  for (const row of [spaceBlank, tabBlank]) {
+    const blankSegments = strokeSegments().filter(({ from }) => from[1] === row.top);
+    assert.deepEqual(blankSegments.map(({ from }) => from[0]), [60.5, 80.5, 100.5]);
+    assert.ok(blankSegments.every(({ color }) => color === "--editor-indent-guide" ||
+      color === "--editor-indent-guide-active"));
+  }
+  assert.equal(file.lines.map((line) => line.getText()).join("\n"),
+    `root\n${" ".repeat(8)}child\n${" ".repeat(4)}\n\t\t\n${" ".repeat(8)}sibling`);
+
+  strokes.length = 0;
+  editor.cursorController.row = 4;
+  controller.refreshActive();
+  assert.equal(controller.getActiveGuideDepth(), 3);
+  const activeSegments = strokeSegments("--editor-indent-guide-active");
+  assert.ok(activeSegments.some(({ from }) => from[1] === tabBlank.top && from[0] === 100.5));
+  assert.ok(!activeSegments.some(({ from }) => from[1] === tabBlank.top && from[0] === 120.5),
+    "the deepest, unanchored guide is not active on a tabs-only row");
 });
 
 test("uses configured tab columns for mixed spaces and tabs", () => {
