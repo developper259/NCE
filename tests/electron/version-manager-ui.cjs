@@ -25,11 +25,48 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     const rect = element.getBoundingClientRect();
     return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height };
   };
+  const layoutOf = (element) => {
+    if (!element) return null;
+    const style = getComputedStyle(element);
+    return {
+      rect: rectOf(element),
+      clientWidth: element.clientWidth,
+      clientHeight: element.clientHeight,
+      scrollWidth: element.scrollWidth,
+      scrollHeight: element.scrollHeight,
+      scrollTop: element.scrollTop,
+      display: style.display,
+      position: style.position,
+      flex: style.flex,
+      flexDirection: style.flexDirection,
+      gap: style.gap,
+      minHeight: style.minHeight,
+      maxHeight: style.maxHeight,
+      overflowX: style.overflowX,
+      overflowY: style.overflowY,
+      boxSizing: style.boxSizing,
+      margin: style.margin,
+      padding: style.padding,
+      font: style.font,
+    };
+  };
   const main = () => document.querySelector(".nce-vm-main");
   const detailViewport = () => document.querySelector(".nce-vm-page-detail");
   const host = () => document.querySelector(".nce-vm-host");
   const state = () => window.api.versionManager.getState();
   const gitInfo = async () => (await state()).packages.find((entry) => entry.id === "git");
+  const gitInventoryMatchesRenderer = async () => {
+    const mainProcessGit = await gitInfo();
+    const rendererGit = editor.versionManager.packageById("git");
+    if (!mainProcessGit || !rendererGit) return false;
+    const mainInstallations = [...(mainProcessGit.installations || [])]
+      .map(({ id, version, state }) => `${id}:${version}:${state}`).sort();
+    const rendererInstallations = [...(rendererGit.installations || [])]
+      .map(({ id, version, state }) => `${id}:${version}:${state}`).sort();
+    return JSON.stringify(mainInstallations) === JSON.stringify(rendererInstallations) &&
+      Boolean(mainProcessGit.external) === Boolean(rendererGit.external) &&
+      (mainProcessGit.external?.executable || null) === (rendererGit.external?.executable || null);
+  };
 
   // Geometry assertions must not depend on Chromium's animation scheduler.
   const motionStyle = document.createElement("style");
@@ -50,7 +87,16 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   const hostStyle = getComputedStyle(host());
   const dialogStyle = getComputedStyle(dialog);
   const dialogRect = rectOf(dialog);
-  const view = { width: innerWidth, height: innerHeight };
+  const view = {
+    width: innerWidth,
+    height: innerHeight,
+    outerWidth,
+    outerHeight,
+  };
+  let shortDetailDiagnostic = null;
+  let externalDetailDiagnostic = null;
+  let externalDetailOverflows = false;
+  let externalDetailAccessible = true;
   check(dialog.getAttribute("role") === "dialog", "the popup is a dialog");
   check(dialog.getAttribute("aria-modal") === "true", "the dialog is modal");
   check(hostStyle.position === "fixed", "the backdrop covers the viewport");
@@ -309,6 +355,10 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
   // Escape refuses to close while an operation is running; let the uninstall
   // settle in the manager's own state, not only in the main-process store.
   await waitFor(() => !editor.versionManager.activeOperation(), "the uninstall operation to settle");
+  await waitFor(
+    gitInventoryMatchesRenderer,
+    "the renderer inventory to match the completed Git uninstall",
+  );
 
   host().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   await waitFor(() => host().hidden, "Escape to close the popup");
@@ -320,6 +370,10 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     () => document.querySelectorAll(".nce-vm-group-title").length === 1,
     "the single page to reload after reopening",
   );
+  await waitFor(
+    gitInventoryMatchesRenderer,
+    "the reopened Version Manager inventory to match IPC",
+  );
   check(document.querySelector(".nce-vm-group-title").textContent === "Available",
     "only the non-empty Available section renders after the uninstall");
 
@@ -330,13 +384,112 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     () => document.querySelector(".nce-vm-detail-name")?.textContent === "Git",
     "the short Git detail view",
   );
-  await nextFrame();
-  check(detailViewport().scrollHeight <= detailViewport().clientHeight + 1,
-    "the short detail fits without scrolling");
+  await waitFor(
+    gitInventoryMatchesRenderer,
+    "the reopened Git detail to use the current inventory",
+  );
+  await document.fonts?.ready;
+  const reopenedGit = await gitInfo();
+  const detectedExternal = reopenedGit?.external || null;
+  const detailLayout = () => ({
+    window: { innerWidth, innerHeight, outerWidth, outerHeight, initial: view },
+    popup: {
+      host: layoutOf(host()),
+      dialog: layoutOf(document.querySelector(".nce-vm-dialog")),
+      header: layoutOf(document.querySelector(".nce-vm-header")),
+      footer: layoutOf(document.querySelector(".nce-vm-footer")),
+      body: layoutOf(document.querySelector(".nce-vm-body")),
+      main: layoutOf(main()),
+      viewport: layoutOf(detailViewport()),
+      page: layoutOf(document.querySelector(".nce-vm-detail-page")),
+    },
+    sections: detailSections().map(layoutOf),
+    fonts: {
+      status: document.fonts?.status || "unknown",
+      interReady: document.fonts?.check?.("12px Inter") ?? false,
+      monoReady: document.fonts?.check?.("12px monospace") ?? false,
+    },
+    loading: {
+      inventory: editor.versionManager.loading === true,
+      operation: Boolean(editor.versionManager.activeOperation()),
+    },
+    externalInstallationDetected: Boolean(detectedExternal),
+    externalExecutable: detectedExternal?.executable ? "present" : null,
+    rendererExternalInstallation: Boolean(editor.versionManager.packageById("git")?.external),
+    externalFixture: editor.versionManager.packageById("git")?.external?.fixture === true,
+    renderedExternalSection: Boolean(detailViewport()?.querySelector(".nce-vm-install-zone-external")),
+    activePackageId: editor.versionManager.selectedPackageId,
+  });
+  const externalNode = detailViewport().querySelector(".nce-vm-install-zone-external");
+  check(Boolean(detectedExternal) === Boolean(externalNode),
+    `the detail reflects the external Git installation state (${JSON.stringify(detailLayout())})`);
+
+  // The smoke fixture's short case excludes the host machine's external Git
+  // entry. That environment-dependent entry has real explanatory content and
+  // can legitimately make the page taller than a runner's available viewport.
+  // This checks the same production renderer with the short, uninstalled state.
+  const gitPackage = editor.versionManager.packageById("git");
+  const originalExternal = gitPackage?.external;
+  if (gitPackage) gitPackage.external = undefined;
+  editor.versionManager.renderMain();
+  await document.fonts?.ready;
+  await waitFor(
+    () => detailViewport().scrollHeight <= detailViewport().clientHeight + 1,
+    "the short uninstalled Git detail to fit its viewport",
+  );
+  const shortFits = detailViewport().scrollHeight <= detailViewport().clientHeight + 1;
+  shortDetailDiagnostic = detailLayout();
+  check(shortFits,
+    `short detail fits without artificial overflow when the external entry is absent (${JSON.stringify(detailLayout())})`);
+
+  // Use a controlled long external entry so every runner exercises the
+  // overflow and scroll path, regardless of which Git installations it has.
+  const longExternalFixture = {
+    fixture: true,
+    version: "smoke fixture",
+    executable: `/test-fixture/${"nested-directory-name/".repeat(60)}git`,
+  };
+  if (gitPackage) gitPackage.external = longExternalFixture;
+  editor.versionManager.renderMain();
+  await waitFor(
+    () => Boolean(detailViewport().querySelector(".nce-vm-install-zone-external")),
+    "the controlled long external detail to render",
+  );
+  await document.fonts?.ready;
+  externalDetailDiagnostic = detailLayout();
+  externalDetailOverflows = detailViewport().scrollHeight > detailViewport().clientHeight + 1;
+  check(externalDetailOverflows,
+    `the controlled long external detail uses vertical scrolling (${JSON.stringify(detailLayout())})`);
+  const lastSection = detailSections().at(-1);
+  const viewportRect = detailViewport().getBoundingClientRect();
+  detailViewport().scrollTop = detailViewport().scrollHeight;
+  await waitFor(
+    () => detailViewport().scrollTop > 0 &&
+      lastSection.getBoundingClientRect().bottom <= viewportRect.bottom + 1,
+    "the final long-detail section to be reachable by scrolling",
+  );
+  externalDetailAccessible = true;
+  check(externalDetailAccessible,
+    `the external detail remains fully accessible by vertical scrolling (${JSON.stringify(detailLayout())})`);
+  check(detailViewport().scrollWidth <= detailViewport().clientWidth,
+    `the detail has no horizontal overflow (${JSON.stringify(detailLayout())})`);
+  detailViewport().scrollTop = 0;
+  if (gitPackage) gitPackage.external = originalExternal;
+  editor.versionManager.renderMain();
+  await waitFor(
+    () => Boolean(detailViewport().querySelector(".nce-vm-detail-name")),
+    "the real Git detail to render again after the layout fixture",
+  );
+  await document.fonts?.ready;
   const shortHeaderRect = rectOf(document.querySelector(".nce-vm-detail-header"));
   const shortInstallationRect = rectOf(installationSection());
   check(shortInstallationRect.top >= shortHeaderRect.bottom,
-    "the short detail keeps its sections under the header");
+    `the detail keeps its sections under the header (${JSON.stringify(detailLayout())})`);
+  const installActionRect = rectOf(document.querySelector('[data-focus-key="vm-install-git"]'));
+  const visibleViewportRect = rectOf(detailViewport());
+  check(installActionRect.top >= visibleViewportRect.top - 1 &&
+    installActionRect.bottom <= visibleViewportRect.bottom + 1,
+  `the detail action remains visible and accessible (${JSON.stringify(detailLayout())})`);
   document.querySelector('[data-focus-key="vm-back"]').click();
   await waitFor(
     () => document.querySelectorAll('[data-focus-key="vm-details-git"]').length === 1,
@@ -480,5 +633,9 @@ module.exports = async function exerciseVersionManagerUI(plantedInstallDir) {
     goToLineClosed: true,
     sidebarClosed: true,
     settingsTabClosed: true,
+    shortDetailDiagnostic,
+    externalDetailDiagnostic,
+    externalDetailOverflows,
+    externalDetailAccessible,
   };
 };

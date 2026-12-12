@@ -4310,6 +4310,14 @@ app.whenReady().then(() => {
         const versionManagerResult = await run(
           `(${require("./version-manager-ui.cjs").toString()})(${JSON.stringify(plantedGitDir)})`,
         );
+        traceStep(`Version Manager restored detail layout ${JSON.stringify({
+          window: versionManagerResult.shortDetailDiagnostic?.window,
+          shortPopup: versionManagerResult.shortDetailDiagnostic?.popup,
+          shortSections: versionManagerResult.shortDetailDiagnostic?.sections,
+          externalInstallationDetected: versionManagerResult.externalDetailDiagnostic?.externalInstallationDetected,
+          externalOverflows: versionManagerResult.externalDetailOverflows,
+          externalContentAccessible: versionManagerResult.externalDetailAccessible,
+        })}`);
         assert.equal(versionManagerResult.opened, true);
         assert.equal(
           versionManagerResult.compactSize,
