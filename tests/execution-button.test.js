@@ -196,7 +196,7 @@ test("a finished run returns the trigger to Play, whatever the outcome", () => {
   }
 });
 
-test("a terminal run returns to Play when its session exits", () => {
+test("a terminal run keeps the main control on Play until its session exits", () => {
   const { ExecutionButton } = load();
   const { editor } = makeEditor();
   const button = new ExecutionButton(editor);
@@ -207,7 +207,11 @@ test("a terminal run returns to Play when its session exits", () => {
   record.runId = "session-7";
   record.state = "running";
   manager.notify();
-  assert.equal(button.element.dataset.mode, "stop");
+  assert.equal(button.element.dataset.mode, "terminal");
+  assert.match(button.icon.className, /fi-rr-play/);
+
+  button.mainButton.click();
+  assert.equal(record.state, "running", "the main control does not stop terminal runs");
 
   // The supervisor never sees a terminal run; the PTY exit is what ends it.
   manager.handleTerminalExit({ sessionId: "session-7", exitCode: 0 });
@@ -350,7 +354,7 @@ test("Run in Terminal goes to the terminal launcher, not the Output panel", asyn
   assert.equal(calls.some(([name]) => name === "panel.run"), false);
 });
 
-test("a terminal run turns the button into Stop, like a panel run does", async () => {
+test("a terminal run keeps Play and cannot be stopped by the main button", async () => {
   const { ExecutionButton } = load();
   const { editor, manager } = makeEditor();
   // The real launcher returns the session id it wrote the command into. That
@@ -358,6 +362,13 @@ test("a terminal run turns the button into Stop, like a panel run does", async (
   // listener work from. A stub that omits it hides the whole handoff.
   editor.runTerminalLauncher.launch = async () => ({ success: true, sessionId: "session-7" });
   const button = new ExecutionButton(editor);
+  const closedSessions = [];
+  editor.terminalPanel = {
+    async closeSession(sessionId) {
+      closedSessions.push(sessionId);
+      return true;
+    },
+  };
 
   await button.runAction("run-in-terminal");
 
@@ -365,7 +376,14 @@ test("a terminal run turns the button into Stop, like a panel run does", async (
   assert.equal(record.runId, "session-7", "the session id is the run id");
   assert.equal(record.mode, "terminal");
   assert.equal(record.state, "running");
-  assert.equal(button.element.dataset.mode, "stop", "the button offers Stop while the command runs");
+  assert.equal(button.element.dataset.mode, "terminal");
+  assert.match(button.icon.className, /fi-rr-play/);
+
+  button.mainButton.click();
+
+  assert.equal(record.state, "running", "the main button leaves the terminal run alone");
+  assert.deepEqual(closedSessions, []);
+  assert.equal(editor.executionManager.isActiveLive(), true);
 });
 
 test("a terminal run that fails to launch leaves the button on Run", async () => {
