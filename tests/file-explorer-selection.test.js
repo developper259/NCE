@@ -456,6 +456,96 @@ test("dragging over a folder highlights its mounted subtree and virtual rows inh
   assert.equal(explorer.isInternalDropContent(virtualChild.path), false);
 });
 
+test("dragging over a file targets and highlights its containing folder", () => {
+  const source = file("source.js", "/project/source.js");
+  const folder = { ...file("src", "/project/src", "folder"), expanded: true, children: [] };
+  const target = file("target.js", "/project/src/target.js");
+  const sibling = file("sibling.js", "/project/src/sibling.js");
+  const nestedFolder = { ...file("nested", "/project/src/nested", "folder"), expanded: true, children: [] };
+  const nestedFile = file("deep.js", "/project/src/nested/deep.js");
+  const rootTarget = file("root-target.js", "/project/root-target.js");
+  const files = [source, folder, target, sibling, nestedFolder, nestedFile, rootTarget];
+  const visibleRows = files.map((entry, index) => ({
+    file: entry,
+    depth: [2, 3, 4].includes(index) ? 1 : index === 5 ? 2 : 0,
+  }));
+  const explorer = makeExplorer({ files, visibleRows });
+  const makeRow = (entry) => {
+    const classes = new Set();
+    return {
+      dataset: { path: entry.path },
+      classes,
+      classList: {
+        add(name) { classes.add(name); },
+        remove(name) { classes.delete(name); },
+        contains(name) { return classes.has(name); },
+        toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); },
+      },
+      setAttribute() {},
+    };
+  };
+  const rows = files.map(makeRow);
+  const rowByPath = new Map(rows.map((row) => [row.dataset.path, row]));
+  const highlightedRows = () => rows.filter((row) =>
+    row.classList.contains("drop-target") || row.classList.contains("drop-target-content"),
+  );
+  explorer.treeLayer = {
+    children: rows,
+    querySelectorAll(selector) {
+      return selector === ".file-item" ? rows : highlightedRows();
+    },
+  };
+  explorer.treeViewport = {
+    contains(targetNode) { return rows.includes(targetNode); },
+    classList: { add() {}, remove() {} },
+    setAttribute() {},
+    removeAttribute() {},
+  };
+  explorer.projectHeader = { contains: () => false, classList: { add() {}, remove() {} } };
+  explorer.internalDrag = {
+    id: "file-parent-target",
+    rootPath: "/project",
+    entries: [source],
+    mode: "move",
+  };
+  const dataTransfer = {
+    types: ["application/x-nce-file-explorer"],
+    getData: () => JSON.stringify({ id: "file-parent-target" }),
+    dropEffect: "none",
+  };
+  const eventFor = (targetRow) => ({
+    dataTransfer,
+    target: { closest: () => targetRow },
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  let destination = null;
+  explorer.transferEntriesTo = (_entries, path) => { destination = path; };
+
+  explorer.handleInternalDragOver(eventFor(rowByPath.get(target.path)));
+  assert.equal(rowByPath.get(folder.path).classList.contains("drop-target"), true);
+  for (const entry of [target, sibling, nestedFolder, nestedFile])
+    assert.equal(rowByPath.get(entry.path).classList.contains("drop-target-content"), true, entry.path);
+  assert.equal(rowByPath.get(source.path).classList.contains("drop-target-content"), false);
+  assert.equal(rowByPath.get(rootTarget.path).classList.contains("drop-target-content"), false);
+
+  assert.equal(explorer.handleInternalDrop(eventFor(rowByPath.get(target.path))), true);
+  assert.equal(destination, folder.path);
+
+  explorer.internalDrag = {
+    id: "root-file-parent-target",
+    rootPath: "/project",
+    entries: [target],
+    mode: "move",
+  };
+  dataTransfer.getData = () => JSON.stringify({ id: "root-file-parent-target" });
+  explorer.handleInternalDragOver(eventFor(rowByPath.get(rootTarget.path)));
+  for (const entry of files)
+    assert.equal(rowByPath.get(entry.path).classList.contains("drop-target-content"), true, entry.path);
+  explorer.handleInternalDrop(eventFor(rowByPath.get(rootTarget.path)));
+  assert.equal(destination, "/project");
+});
+
 test("internal drag honors platform copy modifiers and routes a valid drop through batch transfer", () => {
   const source = file("a.js", "/project/a.js");
   const destination = { ...file("lib", "/project/lib", "folder"), children: [] };

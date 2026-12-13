@@ -1020,7 +1020,16 @@ class FileExplorer extends Sidebar {
     const row = event.target?.closest?.(".file-item");
     if (row && this.treeViewport?.contains?.(row)) {
       const entry = this.visibleRowByPath?.get(row.dataset?.path);
-      return { path: entry?.type === "folder" ? entry.path : null, row };
+      if (!entry) return { path: null, row: null };
+      const destinationPath = entry.type === "folder"
+        ? entry.path
+        : NCEPath.dirname(entry.path);
+      const destinationRow = NCEPath.equals(destinationPath, this.rootPath)
+        ? null
+        : [...(this.treeLayer?.children || [])].find((item) =>
+          NCEPath.equals(item.dataset?.path, destinationPath),
+        ) || null;
+      return { path: destinationPath, row: destinationRow };
     }
     const header = event.target?.closest?.(".sidebar-project-header");
     if (header && this.projectHeader?.contains?.(header)) return { path: this.rootPath, row: null };
@@ -1058,24 +1067,26 @@ class FileExplorer extends Sidebar {
     if (row) {
       row.classList?.add?.("drop-target");
       if (row.dataset) row.dataset.dropLabel = label;
-      const folder = this.visibleRowByPath?.get(row.dataset?.path);
-      if (folder?.type === "folder") {
-        for (const mountedRow of this.treeLayer?.children || []) {
-          if (this.isInternalDropContent(mountedRow.dataset?.path))
-            mountedRow.classList?.add?.("drop-target-content");
-        }
-      }
     } else if (NCEPath.equals(destinationPath, this.rootPath)) {
       const onHeader = this.projectHeader?.contains?.(event?.target);
       const rootTarget = onHeader ? this.projectHeader : this.treeViewport;
       rootTarget?.classList?.add?.("drop-target");
       if (rootTarget?.dataset) rootTarget.dataset.dropLabel = label;
     }
+    for (const mountedRow of this.treeLayer?.children || []) {
+      if (this.isInternalDropContent(mountedRow.dataset?.path))
+        mountedRow.classList?.add?.("drop-target-content");
+    }
   }
 
   isInternalDropContent(filePath) {
     if (!this.internalDrag || !this.dragTargetPath || !filePath) return false;
-    const folder = this.visibleRowByPath?.get(this.dragTargetPath);
+    const folderPath = this.dragTargetPath;
+    const isWorkspaceRoot = NCEPath.equals(folderPath, this.rootPath);
+    const folderIndex = this.visibleRowIndexByPath?.get(this.pathKey(folderPath));
+    const folder = isWorkspaceRoot
+      ? { path: this.rootPath, type: "folder" }
+      : Number.isInteger(folderIndex) ? this.visibleRows?.[folderIndex]?.file : null;
     return folder?.type === "folder" &&
       !NCEPath.equals(filePath, folder.path) &&
       NCEPath.isInside(filePath, folder.path);
