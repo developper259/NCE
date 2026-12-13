@@ -273,6 +273,7 @@ class ExternalFileDropController {
 
   showOverlay(dataTransfer) {
     if (this.destroyed || !this.overlay) return;
+    this.overlay.classList.remove("nce-internal-open-feedback");
     this.updateOverlayCopy(this.getDroppedItemKind(dataTransfer));
     if (this.state === "dragging") return;
     this.updateOverlayBounds();
@@ -289,8 +290,30 @@ class ExternalFileDropController {
     if (!this.overlay) return;
     this.clearStatusTimer();
     this.state = "hidden";
-    this.overlay.classList.remove("nce-external-drop-visible", "nce-external-drop-result");
+    this.overlay.classList.remove(
+      "nce-external-drop-visible",
+      "nce-external-drop-result",
+      "nce-internal-open-feedback",
+    );
     this.resetStatusContent();
+  }
+
+  showInternalOpenFeedback(count) {
+    if (this.destroyed || !this.overlay || !Number.isInteger(count) || count < 1) return;
+    if (this.overlay.classList.contains("nce-internal-open-feedback")) return;
+    this.updateOverlayBounds();
+    const title = this.overlay.querySelector(".nce-external-drop-title");
+    const details = this.overlay.querySelector(".nce-external-drop-details");
+    if (title) title.textContent = `Open ${count} file${count === 1 ? "" : "s"}`;
+    if (details) details.textContent = "";
+    this.state = "internal-open";
+    this.overlay.classList.remove("nce-external-drop-result");
+    this.overlay.classList.add("nce-external-drop-visible", "nce-internal-open-feedback");
+  }
+
+  hideInternalOpenFeedback() {
+    if (!this.overlay?.classList.contains("nce-internal-open-feedback")) return;
+    this.hideOverlay();
   }
 
   showResult(result) {

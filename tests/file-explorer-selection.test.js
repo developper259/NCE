@@ -418,3 +418,78 @@ test("invalid internal drop is consumed with dropEffect none and performs no ope
   assert.equal(explorer.handleInternalDrop(event, child.path), true);
   assert.equal(dataTransfer.dropEffect, "none");
 });
+
+test("Output Editor opens only file selections and silently rejects folders", async () => {
+  const first = file("a.js", "/project/a.js");
+  const second = file("b.js", "/project/b.js");
+  const folder = { ...file("src", "/project/src", "folder"), children: [] };
+  const explorer = makeExplorer({ files: [first, second, folder] });
+  explorer.internalDrag = {
+    id: "open-files", rootPath: "/project", entries: [first, second], mode: "move",
+  };
+  const feedback = [];
+  explorer.outputDropZone = {};
+  explorer.editor.externalFileDropController = {
+    showInternalOpenFeedback(count) { feedback.push(["show", count]); },
+    hideInternalOpenFeedback() { feedback.push(["hide"]); },
+  };
+  const dataTransfer = {
+    types: ["application/x-nce-file-explorer"],
+    getData: () => JSON.stringify({ id: "open-files" }),
+    dropEffect: "none",
+  };
+  const overEvent = {
+    dataTransfer,
+    currentTarget: explorer.outputDropZone,
+    target: {},
+    preventDefault() {},
+    stopPropagation() {},
+  };
+  explorer.handleInternalOpenDragOver(overEvent);
+  assert.equal(dataTransfer.dropEffect, "copy");
+  assert.deepEqual(feedback[0], ["show", 2]);
+
+  let prevented = false;
+  const dropEvent = {
+    dataTransfer,
+    preventDefault() { prevented = true; },
+    stopPropagation() {},
+  };
+  explorer.handleInternalOpenDrop(dropEvent);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(prevented, true);
+  assert.deepEqual(explorer.openedPaths, [first.path, second.path]);
+  assert.equal(explorer.internalDrag, null);
+
+  explorer.internalDrag = {
+    id: "open-folder", rootPath: "/project", entries: [folder], mode: "move",
+  };
+  dataTransfer.getData = () => JSON.stringify({ id: "open-folder" });
+  explorer.handleInternalOpenDragOver(overEvent);
+  assert.equal(dataTransfer.dropEffect, "none");
+  assert.deepEqual(feedback.at(-1), ["hide"]);
+  explorer.openedPaths = [];
+  explorer.handleInternalOpenDrop(dropEvent);
+  assert.deepEqual(explorer.openedPaths, []);
+});
+
+test("Output Editor rejects mixed selections without opening any file", () => {
+  const source = file("a.js", "/project/a.js");
+  const folder = { ...file("src", "/project/src", "folder"), children: [] };
+  const explorer = makeExplorer({ files: [source, folder] });
+  explorer.internalDrag = {
+    id: "mixed", rootPath: "/project", entries: [source, folder], mode: "move",
+  };
+  const dataTransfer = {
+    types: ["application/x-nce-file-explorer"],
+    getData: () => JSON.stringify({ id: "mixed" }),
+    dropEffect: "copy",
+  };
+  explorer.handleInternalOpenDrop({
+    dataTransfer,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(dataTransfer.dropEffect, "none");
+  assert.deepEqual(explorer.openedPaths, undefined);
+});

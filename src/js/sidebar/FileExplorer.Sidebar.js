@@ -717,7 +717,87 @@ class FileExplorer extends Sidebar {
     this.treeViewport = viewport;
     this.treeLayer = layer;
     this.treeLayerFast = this.editor.domManager.wrapFastNode(layer);
+    this.installOutputDropTargets();
     return container;
+  }
+
+  installOutputDropTargets() {
+    this.onInternalOpenDragOver ||= (event) => this.handleInternalOpenDragOver(event);
+    this.onInternalOpenDragLeave ||= (event) => this.handleInternalOpenDragLeave(event);
+    this.onInternalOpenDrop ||= (event) => this.handleInternalOpenDrop(event);
+    const outputZone = this.editor?.editorOBJ || null;
+    const tabZone = this.editor?.fileManagerOBJ?.querySelector?.(".files-ul") || null;
+    if (this.outputDropZone !== outputZone) {
+      this.outputDropZone?.removeEventListener?.("dragover", this.onInternalOpenDragOver);
+      this.outputDropZone?.removeEventListener?.("dragleave", this.onInternalOpenDragLeave);
+      this.outputDropZone?.removeEventListener?.("drop", this.onInternalOpenDrop);
+      this.outputDropZone = outputZone;
+      this.outputDropZone?.addEventListener?.("dragover", this.onInternalOpenDragOver);
+      this.outputDropZone?.addEventListener?.("dragleave", this.onInternalOpenDragLeave);
+      this.outputDropZone?.addEventListener?.("drop", this.onInternalOpenDrop);
+    }
+    if (this.tabDropZone !== tabZone) {
+      this.tabDropZone?.removeEventListener?.("dragover", this.onInternalOpenDragOver);
+      this.tabDropZone?.removeEventListener?.("dragleave", this.onInternalOpenDragLeave);
+      this.tabDropZone?.removeEventListener?.("drop", this.onInternalOpenDrop);
+      this.tabDropZone = tabZone;
+      this.tabDropZone?.addEventListener?.("dragover", this.onInternalOpenDragOver);
+      this.tabDropZone?.addEventListener?.("dragleave", this.onInternalOpenDragLeave);
+      this.tabDropZone?.addEventListener?.("drop", this.onInternalOpenDrop);
+    }
+  }
+
+  handleInternalOpenDragOver(event) {
+    if (!this.isActiveInternalDrag(event.dataTransfer)) return false;
+    const zone = event.currentTarget;
+    const editable = zone === this.outputDropZone &&
+      event.target?.closest?.(".editor-search-bar, input, textarea, [contenteditable='true']");
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    if (editable) {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+      this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+      return true;
+    }
+    const filesOnly = this.internalDrag.entries.length > 0 &&
+      this.internalDrag.entries.every((entry) => entry.type === "file");
+    if (!filesOnly) {
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+      this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+      return true;
+    }
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    if (zone === this.outputDropZone)
+      this.editor.externalFileDropController?.showInternalOpenFeedback?.(this.internalDrag.entries.length);
+    return true;
+  }
+
+  handleInternalOpenDragLeave(event) {
+    if (!this.isActiveInternalDrag(event.dataTransfer)) return false;
+    if (event.relatedTarget && event.currentTarget?.contains?.(event.relatedTarget)) return false;
+    this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+    return true;
+  }
+
+  handleInternalOpenDrop(event) {
+    if (!this.isActiveInternalDrag(event.dataTransfer, { requirePayload: true })) return false;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    const drag = this.internalDrag;
+    const editable = event.currentTarget === this.outputDropZone &&
+      event.target?.closest?.(".editor-search-bar, input, textarea, [contenteditable='true']");
+    const filesOnly = !editable && drag.entries.length > 0 &&
+      drag.entries.every((entry) => entry.type === "file" && typeof entry.path === "string");
+    if (event.dataTransfer) event.dataTransfer.dropEffect = filesOnly ? "copy" : "none";
+    this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+    this.finishInternalDrag();
+    if (!filesOnly || !NCEPath.equals(drag.rootPath, this.rootPath)) return true;
+    const paths = drag.entries.map((entry) => entry.path);
+    Promise.resolve(this.editor.tabManager.openFilePaths(paths, true)).catch((error) => {
+      console.error("Could not open files from File Explorer drag:", error);
+      this.notifyUser("error", "Open failed", error?.message || "The selected files could not be opened.");
+    });
+    return true;
   }
 
   refresh() {
@@ -1016,6 +1096,7 @@ class FileExplorer extends Sidebar {
     this.cancelDragAutoExpand();
     this.stopDragAutoScroll();
     this.clearInternalDropTarget();
+    this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
     this.dragPreview?.remove?.();
     this.dragPreview = null;
     this.updateMountedSelectionState();
@@ -1805,6 +1886,14 @@ class FileExplorer extends Sidebar {
 
   destroy() {
     this.finishInternalDrag();
+    this.outputDropZone?.removeEventListener?.("dragover", this.onInternalOpenDragOver);
+    this.outputDropZone?.removeEventListener?.("dragleave", this.onInternalOpenDragLeave);
+    this.outputDropZone?.removeEventListener?.("drop", this.onInternalOpenDrop);
+    this.tabDropZone?.removeEventListener?.("dragover", this.onInternalOpenDragOver);
+    this.tabDropZone?.removeEventListener?.("dragleave", this.onInternalOpenDragLeave);
+    this.tabDropZone?.removeEventListener?.("drop", this.onInternalOpenDrop);
+    this.outputDropZone = null;
+    this.tabDropZone = null;
     this.deleteExplorerDestroyed = true;
     this.invalidateDeleteContext({ restoreFocus: false });
     window.removeEventListener?.("pagehide", this.onDeleteWindowPageHide);

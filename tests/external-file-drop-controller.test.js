@@ -310,6 +310,21 @@ test("a successful drop does not leave a result overlay", async () => {
   controller.destroy();
 });
 
+test("internal Output Editor feedback reuses and clears the external drop overlay", () => {
+  const { controller } = createControllerHarness();
+  controller.showInternalOpenFeedback(3);
+  assert.equal(controller.state, "internal-open");
+  assert.equal(controller.overlay.classList.contains("nce-internal-open-feedback"), true);
+  assert.equal(controller.overlay.classList.contains("nce-external-drop-visible"), true);
+  assert.equal(controller.overlay.children[0].children[0].textContent, "Open 3 files");
+
+  controller.hideInternalOpenFeedback();
+  assert.equal(controller.state, "hidden");
+  assert.equal(controller.overlay.classList.contains("nce-internal-open-feedback"), false);
+  assert.equal(controller.overlay.classList.contains("nce-external-drop-visible"), false);
+  controller.destroy();
+});
+
 test("a folder routed to the empty receiving window opens through the explorer", async () => {
   const harness = createControllerHarness();
   const { controller, editor, workspaceSwitches } = harness;
