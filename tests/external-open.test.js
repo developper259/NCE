@@ -7,6 +7,7 @@ const test = require("node:test");
 const { EventEmitter } = require("node:events");
 const { loadMain } = require("./helpers/main-runtime");
 const { ExternalOpenCoordinator, MAX_EXTERNAL_OPEN_PATHS } = require("../dist/ts/manager/ExternalOpenCoordinator.js");
+const { FileManager } = require("../dist/ts/addon/FileManager.js");
 
 async function waitForDelivery(sent, index = 0) {
   for (let attempt = 0; attempt < 100 && sent.length <= index; attempt++)
@@ -111,14 +112,21 @@ function loadWindowWithTimers() {
   return { Window, EXTERNAL_OPEN_TIMEOUTS_MS, timers, clearedTimers };
 }
 
-async function makeFixture(t) {
+async function makeFixture(t, { externalFiles = false } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "nce-external-open-é-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const file = path.join(root, "fichier avec espaces - 東京.js");
   const folder = path.join(root, "Projet été");
   await fs.writeFile(file, "const opened = true;\n", "utf8");
   await fs.mkdir(folder);
-  return { root, file, folder };
+  if (!externalFiles) return { root, file, folder };
+  const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), "NCE-External-Workspace-"));
+  t.after(() => fs.rm(outsideRoot, { recursive: true, force: true }));
+  const outsideFolder = path.join(outsideRoot, "External Folder été");
+  await fs.mkdir(outsideFolder);
+  const externalFile = path.join(outsideFolder, "Imported File 東京.js");
+  await fs.writeFile(externalFile, "const external = true;\n", "utf8");
+  return { root, file, folder, outsideRoot, externalFile };
 }
 
 test("native drop routes files to its captured WebContents window and folders through the workspace manager", async (t) => {
@@ -507,7 +515,7 @@ test("POSIX paths preserve significant leading and trailing whitespace and dedup
 });
 
 test("the editor-only external endpoint rejects folders before granting access", async (t) => {
-  const { root, file, folder } = await makeFixture(t);
+  const { root, folder, externalFile } = await makeFixture(t, { externalFiles: true });
   const { Window } = loadWindowWithTimers();
   const sender = {};
   let window;
@@ -520,20 +528,36 @@ test("the editor-only external endpoint rejects folders before granting access",
   window = new Window(app);
   window.window = { isDestroyed: () => false };
   window.watcher = { getWatchedPath: () => root };
+  const comparable = (value) => {
+    const resolved = path.resolve(value);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+
+  assert.equal(await window.pathAccess.isAuthorized(externalFile), false,
+    "an external file is not authorized by the workspace root");
 
   const rejectedFolder = await window.openDroppedFilesOnly({ sender }, [folder]);
   assert.equal(JSON.stringify(rejectedFolder), JSON.stringify({ accepted: false, code: "NOT_FILES", paths: [] }));
   assert.deepEqual(window.pathAccess.getAuthorizedFiles(), []);
 
-  const rejectedMixed = await window.openDroppedFilesOnly({ sender }, [file, folder]);
+  const rejectedMixed = await window.openDroppedFilesOnly({ sender }, [externalFile, folder]);
   assert.equal(JSON.stringify(rejectedMixed), JSON.stringify({ accepted: false, code: "NOT_FILES", paths: [] }));
   assert.deepEqual(window.pathAccess.getAuthorizedFiles(), [], "mixed drops receive no partial file grants");
+  assert.equal(await window.pathAccess.isAuthorized(externalFile), false,
+    "a mixed drop does not explicitly authorize its valid external file");
 
-  const acceptedFile = await window.openDroppedFilesOnly({ sender }, [file]);
+  const realPath = await fs.realpath(externalFile);
+  const acceptedFile = await window.openDroppedFilesOnly({ sender }, [externalFile]);
   assert.equal(acceptedFile.accepted, true);
-  assert.equal(JSON.stringify(acceptedFile.paths), JSON.stringify([await fs.realpath(file)]));
-  assert.equal(window.pathAccess.getAuthorizedFiles().includes(await fs.realpath(file)), true);
-  assert.equal(JSON.stringify(await window.openDroppedFilesOnly({ sender: {} }, [file])),
+  assert.deepEqual(acceptedFile.paths, [realPath], "the endpoint preserves the canonical path for opening");
+  assert.ok(window.pathAccess.getAuthorizedFiles().some((grant) => comparable(grant) === comparable(realPath)),
+    "the explicit grant follows PathAccess's platform-specific comparison contract");
+  assert.equal(await window.pathAccess.isAuthorized(acceptedFile.paths[0], { requireFile: true }), true,
+    "the granted external file is authorized for opening");
+  const fileManager = new FileManager(window, async () => {}, { handle() {} });
+  assert.equal((await fileManager.initializeFile(acceptedFile.paths[0])).success, true,
+    "the canonical granted path can be initialized by the existing file-opening service");
+  assert.equal(JSON.stringify(await window.openDroppedFilesOnly({ sender: {} }, [externalFile])),
     JSON.stringify({ accepted: false, code: "WINDOW_UNAVAILABLE", paths: [] }));
 });
 
