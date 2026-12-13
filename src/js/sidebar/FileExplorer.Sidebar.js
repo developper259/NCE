@@ -15,8 +15,25 @@ class FileExplorer extends Sidebar {
     this.isLoaded = false;
     this.isStale = false;
     this.staleFolderPaths = new Set();
+    this.loadedFolderPaths = new Set();
     this.workspaceSwitching = false;
     this.pendingScrollTop = 0;
+    this.internalDrag = null;
+    this.dragTargetPath = null;
+    this.dragAutoExpandTimer = null;
+    this.dragAutoScrollFrame = null;
+    this.dragPointerY = null;
+    this.dragPreview = null;
+    this.suppressNextTreeClick = false;
+    this.onInternalDragWindowBlur = () => this.finishInternalDrag();
+    this.onInternalDragKeyDown = (event) => {
+      if (!this.internalDrag || event.key !== "Escape") return;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      this.finishInternalDrag();
+    };
+    window.addEventListener?.("blur", this.onInternalDragWindowBlur);
+    window.addEventListener?.("keydown", this.onInternalDragKeyDown, true);
     this.visibleRows = [];
     this.visibleRowByPath = new Map();
     this.visibleRowIndexByPath = new Map();
@@ -311,6 +328,7 @@ class FileExplorer extends Sidebar {
 
       this.files = newFiles;
       this.isLoaded = true;
+      this.loadedFolderPaths?.add(NCEPath.comparisonKey(rootPath));
       this.isStale = false;
       if (preserveExpandedContents) {
         const rootKey = NCEPath.comparisonKey(rootPath);
@@ -383,6 +401,7 @@ class FileExplorer extends Sidebar {
   }
 
   resetWorkspaceState() {
+    this.finishInternalDrag();
     this.invalidateDeleteContext({ restoreFocus: false });
     this.editor.quickOpen?.invalidate(this.rootPath);
     this.cancelEdit({ refresh: false });
@@ -394,6 +413,7 @@ class FileExplorer extends Sidebar {
     this.isLoaded = false;
     this.isStale = false;
     this.staleFolderPaths?.clear();
+    this.loadedFolderPaths?.clear();
     this.clipboard = null;
     this.selectedPaths?.clear?.();
     this.selectionAnchorPath = null;
@@ -428,6 +448,7 @@ class FileExplorer extends Sidebar {
     try {
       const items = await window.api.getFolderContent(folderPath);
       this.staleFolderPaths?.delete(NCEPath.comparisonKey(folderPath));
+      this.loadedFolderPaths?.add(NCEPath.comparisonKey(folderPath));
       return items
         .filter((item) => !HIDDEN_EXPLORER_ENTRIES.has(item.name))
         .map((item) => ({
@@ -590,6 +611,11 @@ class FileExplorer extends Sidebar {
         null,
       );
     });
+    projectHeader.addEventListener("dragover", (event) => {
+      if (!this.isActiveInternalDrag(event.dataTransfer)) return;
+      this.updateInternalDragTarget(event, this.rootPath, projectHeader);
+    });
+    projectHeader.addEventListener("drop", (event) => this.handleInternalDrop(event, this.rootPath));
     container.appendChild(projectHeader);
 
     const viewport = document.createElement("div");
@@ -627,6 +653,11 @@ class FileExplorer extends Sidebar {
       }
     });
     viewport.addEventListener("click", (event) => {
+      if (this.suppressNextTreeClick) {
+        this.suppressNextTreeClick = false;
+        event.preventDefault?.();
+        return;
+      }
       const item = event.target.closest?.(".file-item");
       if (!item) {
         this.clearSelection({ clearFocus: true });
@@ -642,6 +673,11 @@ class FileExplorer extends Sidebar {
       if (file.type === "folder") this.toggleFolder(file.path);
       else this.openFile(file.path);
     });
+    viewport.addEventListener("dragstart", (event) => this.handleInternalDragStart(event));
+    viewport.addEventListener("dragover", (event) => this.handleInternalDragOver(event));
+    viewport.addEventListener("dragleave", (event) => this.handleInternalDragLeave(event));
+    viewport.addEventListener("drop", (event) => this.handleInternalDrop(event));
+    viewport.addEventListener("dragend", () => this.finishInternalDrag());
     viewport.addEventListener("contextmenu", (event) => {
       const item = event.target.closest?.(".file-item");
       if (!item) return;
@@ -695,6 +731,294 @@ class FileExplorer extends Sidebar {
       this.virtualScroller.scrollTop = this.pendingScrollTop;
       this.virtualScroller.invalidateRows();
     }
+  }
+
+  hasInternalDragPayload(dataTransfer) {
+    return Array.from(dataTransfer?.types || []).includes("application/x-nce-file-explorer");
+  }
+
+  isActiveInternalDrag(dataTransfer, { requirePayload = false } = {}) {
+    if (!this.internalDrag || !this.hasInternalDragPayload(dataTransfer)) return false;
+    try {
+      const rawPayload = dataTransfer.getData("application/x-nce-file-explorer");
+      if (!rawPayload) return !requirePayload && NCEPath.equals(this.internalDrag.rootPath, this.rootPath);
+      const payload = JSON.parse(rawPayload);
+      return payload.id === this.internalDrag.id &&
+        NCEPath.equals(this.internalDrag.rootPath, this.rootPath);
+    } catch {
+      return false;
+    }
+  }
+
+  handleInternalDragStart(event) {
+    const row = event.target?.closest?.(".file-item");
+    const file = row && !row.classList?.contains?.("editing")
+      ? this.visibleRowByPath?.get(row.dataset?.path)
+      : null;
+    if (!file || file.isNew || !this.rootPath || !event.dataTransfer) {
+      event.preventDefault?.();
+      return false;
+    }
+    const key = this.pathKey(file.path);
+    if (!this.selectedPaths?.has(key)) this.selectRow(file, {});
+    const entries = this.getNormalizedEntries(this.getSelectedEntries());
+    if (!entries.length || entries.some((entry) => NCEPath.equals(entry.path, this.rootPath))) {
+      event.preventDefault?.();
+      return false;
+    }
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this.internalDrag = {
+      id,
+      rootPath: this.rootPath,
+      entries: entries.map(({ path, type, name }) => ({ path, type, name })),
+      mode: "move",
+    };
+    this.suppressNextTreeClick = true;
+    setTimeout(() => { this.suppressNextTreeClick = false; }, 400);
+    try {
+      event.dataTransfer.effectAllowed = "copyMove";
+      event.dataTransfer.setData("application/x-nce-file-explorer", JSON.stringify({ id }));
+      event.dataTransfer.setData("text/plain", entries.length === 1 ? entries[0].name : `${entries.length} items`);
+      this.createInternalDragPreview(event.dataTransfer, entries);
+    } catch {
+      event.preventDefault?.();
+      this.finishInternalDrag();
+      return false;
+    }
+    this.updateMountedSelectionState();
+    return true;
+  }
+
+  createInternalDragPreview(dataTransfer, entries) {
+    this.dragPreview?.remove?.();
+    const preview = document.createElement("div");
+    preview.className = "file-explorer-drag-preview";
+    const first = entries[0];
+    const icon = document.createElement("i");
+    if (first.type === "folder") {
+      const resolved = typeof FileIconResolver !== "undefined"
+        ? FileIconResolver.resolveFolder(first.name, false)
+        : { icon: "fi fi-rr-folder", color: "#E5B94E" };
+      icon.className = `${resolved.icon} file-icon`;
+      icon.style.setProperty("--file-icon-color", resolved.color);
+    } else {
+      icon.className = `${this.getFileIcon(first.name)} file-icon`;
+    }
+    const label = document.createElement("span");
+    label.textContent = first.name;
+    preview.append(icon, label);
+    if (entries.length > 1) {
+      const count = document.createElement("span");
+      count.className = "file-explorer-drag-count";
+      count.textContent = String(entries.length);
+      preview.append(count);
+    }
+    document.body.append(preview);
+    this.dragPreview = preview;
+    try { dataTransfer.setDragImage(preview, 18, 14); } catch {}
+  }
+
+  getInternalDropMode(event) {
+    const platform = this.editor?.api?.platform || window.api?.platform;
+    return platform === "darwin" ? (event.altKey ? "copy" : "move")
+      : (event.ctrlKey ? "copy" : "move");
+  }
+
+  isValidInternalDestination(destinationPath, entries, mode = "move") {
+    if (!destinationPath || !this.rootPath || !NCEPath.isInside(destinationPath, this.rootPath)) return false;
+    const destinationKey = this.pathKey(destinationPath);
+    if (!NCEPath.equals(destinationPath, this.rootPath)) {
+      const index = this.visibleRowIndexByPath?.get(destinationKey);
+      const destination = Number.isInteger(index) ? this.visibleRows?.[index]?.file : null;
+      if (destination?.type !== "folder") return false;
+    }
+    return entries.length > 0 && entries.every((entry) => {
+      if (!entry?.path || !["file", "folder"].includes(entry.type) ||
+          NCEPath.equals(entry.path, this.rootPath)) return false;
+      if (mode === "move" && NCEPath.equals(NCEPath.dirname(entry.path), destinationPath)) return false;
+      if (entry.type === "folder" && NCEPath.isInside(destinationPath, entry.path)) return false;
+      return true;
+    });
+  }
+
+  resolveInternalDropTarget(event) {
+    const row = event.target?.closest?.(".file-item");
+    if (row && this.treeViewport?.contains?.(row)) {
+      const entry = this.visibleRowByPath?.get(row.dataset?.path);
+      return { path: entry?.type === "folder" ? entry.path : null, row };
+    }
+    const header = event.target?.closest?.(".sidebar-project-header");
+    if (header && this.projectHeader?.contains?.(header)) return { path: this.rootPath, row: null };
+    if (!row && this.treeViewport?.contains?.(event.target)) return { path: this.rootPath, row: null };
+    return { path: null, row: null };
+  }
+
+  updateInternalDragTarget(event, destinationPath, row = null) {
+    if (!this.isActiveInternalDrag(event.dataTransfer)) return false;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    const drag = this.internalDrag;
+    drag.mode = this.getInternalDropMode(event);
+    const valid = this.isValidInternalDestination(destinationPath, drag.entries, drag.mode);
+    const targetChanged = !NCEPath.equals(this.dragTargetPath, destinationPath);
+    if (event.dataTransfer) event.dataTransfer.dropEffect = valid ? drag.mode : "none";
+    this.clearInternalDropTarget();
+    if (targetChanged || !valid) this.cancelDragAutoExpand();
+    this.dragTargetPath = valid ? destinationPath : null;
+    if (valid && row) {
+      row.classList?.add?.("drop-target");
+      row.dataset.dropLabel = `${drag.mode === "copy" ? "Copy" : "Move"} ${drag.entries.length} item${drag.entries.length === 1 ? "" : "s"}`;
+      const folder = this.visibleRowByPath?.get(row.dataset?.path);
+      if (folder?.type === "folder" && !folder.expanded && !this.dragAutoExpandTimer)
+        this.scheduleDragAutoExpand(folder.path);
+    } else if (valid && NCEPath.equals(destinationPath, this.rootPath)) {
+      const onHeader = this.projectHeader?.contains?.(event.target);
+      const rootTarget = onHeader ? this.projectHeader : this.treeViewport;
+      rootTarget?.classList?.add?.("drop-target");
+      if (rootTarget?.dataset)
+        rootTarget.dataset.dropLabel = `${drag.mode === "copy" ? "Copy" : "Move"} ${drag.entries.length} item${drag.entries.length === 1 ? "" : "s"}`;
+    }
+    this.dragPointerY = Number.isFinite(event.clientY) ? event.clientY : null;
+    this.dragPointerX = Number.isFinite(event.clientX) ? event.clientX : null;
+    if (valid && this.treeViewport?.contains?.(event.target)) this.startDragAutoScroll();
+    else this.stopDragAutoScroll();
+    return valid;
+  }
+
+  handleInternalDragOver(event) {
+    if (!this.isActiveInternalDrag(event.dataTransfer)) return;
+    const target = this.resolveInternalDropTarget(event);
+    this.updateInternalDragTarget(event, target.path, target.row);
+  }
+
+  handleInternalDragLeave(event) {
+    if (!this.internalDrag) return;
+    if (event.relatedTarget && this.shell?.contains?.(event.relatedTarget)) return;
+    this.clearInternalDropTarget();
+    this.cancelDragAutoExpand();
+    this.stopDragAutoScroll();
+    this.dragTargetPath = null;
+  }
+
+  handleInternalDrop(event, explicitDestination = undefined) {
+    if (!this.isActiveInternalDrag(event.dataTransfer, { requirePayload: true })) return false;
+    const target = explicitDestination === undefined
+      ? this.resolveInternalDropTarget(event)
+      : { path: explicitDestination, row: null };
+    const drag = this.internalDrag;
+    drag.mode = this.getInternalDropMode(event);
+    const destination = target.path;
+    const valid = this.isValidInternalDestination(destination, drag.entries, drag.mode);
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = valid ? drag.mode : "none";
+    this.clearInternalDropTarget();
+    this.cancelDragAutoExpand();
+    this.stopDragAutoScroll();
+    this.internalDrag = null;
+    this.dragTargetPath = null;
+    this.dragPreview?.remove?.();
+    this.dragPreview = null;
+    this.updateMountedSelectionState();
+    if (!valid || !NCEPath.equals(drag.rootPath, this.rootPath)) return true;
+    void this.transferEntriesTo(drag.entries, destination, drag.mode, {
+      operationLabel: drag.mode === "copy" ? "Copy" : "Move",
+    });
+    return true;
+  }
+
+  clearInternalDropTarget() {
+    for (const row of this.treeLayer?.querySelectorAll?.(".file-item.drop-target") || []) {
+      row.classList.remove("drop-target");
+      delete row.dataset.dropLabel;
+    }
+    for (const target of [this.projectHeader, this.treeViewport]) {
+      target?.classList?.remove?.("drop-target");
+      if (target?.dataset) delete target.dataset.dropLabel;
+    }
+  }
+
+  scheduleDragAutoExpand(folderPath) {
+    this.cancelDragAutoExpand();
+    this.dragAutoExpandTimer = setTimeout(async () => {
+      this.dragAutoExpandTimer = null;
+      if (!this.internalDrag || !NCEPath.equals(this.dragTargetPath, folderPath)) return;
+      const folder = this.findFileByPath(this.files, folderPath);
+      if (folder?.type === "folder" && !folder.expanded) await this.toggleFolder(folderPath);
+    }, 600);
+  }
+
+  cancelDragAutoExpand() {
+    clearTimeout(this.dragAutoExpandTimer);
+    this.dragAutoExpandTimer = null;
+  }
+
+  startDragAutoScroll() {
+    if (this.dragAutoScrollFrame !== null) return;
+    const tick = () => {
+      this.dragAutoScrollFrame = null;
+      const viewport = this.treeViewport;
+      const y = this.dragPointerY;
+      if (!this.internalDrag || !viewport || !Number.isFinite(y)) return;
+      const rect = viewport.getBoundingClientRect();
+      const edge = Math.min(42, rect.height * 0.18);
+      let direction = 0;
+      let amount = 0;
+      if (y < rect.top + edge) {
+        direction = -1;
+        amount = Math.max(1, ((rect.top + edge - y) / edge) * 13);
+      } else if (y > rect.bottom - edge) {
+        direction = 1;
+        amount = Math.max(1, ((y - (rect.bottom - edge)) / edge) * 13);
+      }
+      if (direction && this.virtualScroller) {
+        const previous = this.virtualScroller.scrollTop;
+        this.virtualScroller.setScrollTop(previous + direction * amount);
+        if (previous !== this.virtualScroller.scrollTop) {
+          const target = document.elementFromPoint?.(this.dragPointerX, y);
+          const resolved = this.resolveInternalDropTarget({ target });
+          const valid = this.isValidInternalDestination(
+            resolved.path, this.internalDrag.entries, this.internalDrag.mode,
+          );
+          const targetChanged = !NCEPath.equals(this.dragTargetPath, resolved.path);
+          this.clearInternalDropTarget();
+          if (targetChanged || !valid) this.cancelDragAutoExpand();
+          this.dragTargetPath = valid ? resolved.path : null;
+          if (valid && resolved.row) {
+            resolved.row.classList?.add?.("drop-target");
+            resolved.row.dataset.dropLabel = `${this.internalDrag.mode === "copy" ? "Copy" : "Move"} ${this.internalDrag.entries.length} item${this.internalDrag.entries.length === 1 ? "" : "s"}`;
+            const folder = this.visibleRowByPath?.get(resolved.row.dataset?.path);
+            if (folder?.type === "folder" && !folder.expanded && !this.dragAutoExpandTimer)
+              this.scheduleDragAutoExpand(folder.path);
+          } else if (valid && NCEPath.equals(resolved.path, this.rootPath)) {
+            this.treeViewport?.classList?.add?.("drop-target");
+            if (this.treeViewport?.dataset)
+              this.treeViewport.dataset.dropLabel = `${this.internalDrag.mode === "copy" ? "Copy" : "Move"} ${this.internalDrag.entries.length} item${this.internalDrag.entries.length === 1 ? "" : "s"}`;
+          }
+        }
+        this.dragAutoScrollFrame = requestAnimationFrame(tick);
+      }
+    };
+    this.dragAutoScrollFrame = requestAnimationFrame(tick);
+  }
+
+  stopDragAutoScroll() {
+    if (this.dragAutoScrollFrame != null && typeof cancelAnimationFrame === "function")
+      cancelAnimationFrame(this.dragAutoScrollFrame);
+    this.dragAutoScrollFrame = null;
+    this.dragPointerY = null;
+    this.dragPointerX = null;
+  }
+
+  finishInternalDrag() {
+    this.internalDrag = null;
+    this.dragTargetPath = null;
+    this.cancelDragAutoExpand();
+    this.stopDragAutoScroll();
+    this.clearInternalDropTarget();
+    this.dragPreview?.remove?.();
+    this.dragPreview = null;
+    this.updateMountedSelectionState();
   }
 
   restoreScrollState(state, { deferRefresh = false } = {}) {
@@ -844,12 +1168,19 @@ class FileExplorer extends Sidebar {
     fileItem.setAttribute("id", this.rowId(key));
     fileItem.setAttribute("tabindex", "-1");
     fileItem.setAttribute("role", "treeitem");
+    fileItem.setAttribute("draggable", "true");
     fileItem.setAttribute("aria-label", `${file.type}: ${file.name}`);
     fileItem.setAttribute("aria-level", String(depth + 1));
     fileItem.setAttribute("aria-selected", String(selected));
     fileItem.toggleClass("selected", selected);
     fileItem.toggleClass("keyboard-focused", keyboardFocused);
     fileItem.toggleClass("cut", this.isCutPath(key));
+    fileItem.toggleClass("drag-source", this.isInternalDragSource(key));
+    const dropTarget = this.internalDrag && NCEPath.equals(this.dragTargetPath, file.path);
+    fileItem.toggleClass("drop-target", dropTarget);
+    if (dropTarget) {
+      fileItem.setDataset("dropLabel", `${this.internalDrag.mode === "copy" ? "Copy" : "Move"} ${this.internalDrag.entries.length} item${this.internalDrag.entries.length === 1 ? "" : "s"}`);
+    }
     if (file.type === "folder")
       fileItem.setAttribute("aria-expanded", String(file.expanded === true));
     fileItem.setCSSVariable("--depth", depth);
@@ -1311,6 +1642,7 @@ class FileExplorer extends Sidebar {
       row.classList?.toggle?.("selected", selected);
       row.classList?.toggle?.("keyboard-focused", this.focusedPath === key);
       row.classList?.toggle?.("cut", this.isCutPath(key));
+      row.classList?.toggle?.("drag-source", this.isInternalDragSource(key));
     }
     const activeIndex = this.visibleRowIndexByPath?.get(this.focusedPath);
     const activeRow = Number.isInteger(activeIndex)
@@ -1325,6 +1657,12 @@ class FileExplorer extends Sidebar {
     } else {
       this.treeViewport?.removeAttribute?.("aria-activedescendant");
     }
+  }
+
+  isInternalDragSource(pathKey) {
+    return (this.internalDrag?.entries || []).some((entry) =>
+      NCEPath.isInside(entry.path, pathKey),
+    );
   }
 
   getSelectedEntries() {
@@ -1466,9 +1804,12 @@ class FileExplorer extends Sidebar {
   }
 
   destroy() {
+    this.finishInternalDrag();
     this.deleteExplorerDestroyed = true;
     this.invalidateDeleteContext({ restoreFocus: false });
     window.removeEventListener?.("pagehide", this.onDeleteWindowPageHide);
+    window.removeEventListener?.("blur", this.onInternalDragWindowBlur);
+    window.removeEventListener?.("keydown", this.onInternalDragKeyDown, true);
     this.destroyDeleteDialog();
     for (const timer of this.localRemovalTargets?.values?.() || [])
       clearTimeout(timer);
@@ -1634,7 +1975,9 @@ class FileExplorer extends Sidebar {
           }
           if (
             file.expanded &&
-            (!file.children || file.children.length === 0 ||
+            (!this.loadedFolderPaths?.has(NCEPath.comparisonKey(file.path)) ||
+              this.staleFolderPaths?.has(NCEPath.comparisonKey(file.path))) &&
+            (!Array.isArray(file.children) || file.children.length === 0 ||
               this.staleFolderPaths?.has(NCEPath.comparisonKey(file.path)))
           ) {
             file.children = await this.loadFolderContent(folderPath);
@@ -2722,10 +3065,27 @@ class FileExplorer extends Sidebar {
         return false;
       }
     }
-
     const mode = this.clipboard.mode === "cut" ? "move" : "copy";
+    return this.transferEntriesTo(clipboardEntries, destinationFolder, mode, {
+      operationLabel: "Paste",
+      consumeClipboard: mode === "move",
+    });
+  }
+
+  async transferEntriesTo(entries, destinationFolder, mode, {
+    operationLabel = "Transfer",
+    consumeClipboard = false,
+  } = {}) {
+    const clipboardEntries = this.getNormalizedEntries(entries);
+    if (!this.rootPath || this.workspaceSwitching ||
+        !["copy", "move"].includes(mode) || clipboardEntries.length === 0 ||
+        !destinationFolder || !NCEPath.isInside(destinationFolder, this.rootPath)) return false;
     const requests = [];
     for (const entry of clipboardEntries) {
+      if (entry.type === "folder" && NCEPath.isInside(destinationFolder, entry.path))
+        return false;
+      if (mode === "move" && NCEPath.equals(NCEPath.dirname(entry.path), destinationFolder))
+        return false;
       const request = {
         sourcePath: entry.path,
         destinationPath: this.joinPath(destinationFolder, entry.name || NCEPath.basename(entry.path)),
@@ -2773,17 +3133,19 @@ class FileExplorer extends Sidebar {
             this.activeFilePath = NCEPath.rebase(this.activeFilePath, item.sourcePath, item.destinationPath);
           this.rebaseSelectionPaths(item.sourcePath, item.destinationPath);
         }
-        const currentEntries = this.clipboard?.entries || [];
-        const remaining = currentEntries.filter((entry) =>
-          ![...successfulBySource.values()].some((item) =>
-            this.pathKey(item.destinationPath) === this.pathKey(entry.path),
-          ),
-        );
-        if (remaining.length === 0 && successful.length > 0) this.clipboard = null;
-        else if (this.clipboard) {
-          this.clipboard.entries = remaining;
-          const first = this.clipboard.entries[0];
-          if (first) Object.assign(this.clipboard, first);
+        if (consumeClipboard && this.clipboard?.mode === "cut") {
+          const currentEntries = this.clipboard.entries || [this.clipboard];
+          const remaining = currentEntries.filter((entry) =>
+            ![...successfulBySource.values()].some((item) =>
+              this.pathKey(item.destinationPath) === this.pathKey(entry.path),
+            ),
+          );
+          if (remaining.length === 0 && successful.length > 0) this.clipboard = null;
+          else if (this.clipboard) {
+            this.clipboard.entries = remaining;
+            const first = this.clipboard.entries[0];
+            if (first) Object.assign(this.clipboard, first);
+          }
         }
         for (const entry of clipboardEntries) {
           if (!successfulBySource.has(this.pathKey(entry.path)))
@@ -2804,15 +3166,15 @@ class FileExplorer extends Sidebar {
           canceledCount ? `${canceledCount} canceled` : "",
           remainingFailureCount ? `${remainingFailureCount} failed` : "",
         ].filter(Boolean).join(", ");
-        const message = `${successful.length} item${successful.length === 1 ? "" : "s"} completed; ${details || `${failureCount} could not be pasted`}. Existing destinations were kept.`;
-        this.notifyUser("warning", "Paste partially completed", message);
+        const message = `${successful.length} item${successful.length === 1 ? "" : "s"} completed; ${details || `${failureCount} could not be transferred`}. Existing destinations were kept.`;
+        this.notifyUser("warning", `${operationLabel} partially completed`, message);
       }
       this.updateMountedSelectionState();
       return failureCount === 0;
     } catch (error) {
       clipboardEntries.forEach((entry) => this.clearLocalRemovalTarget(entry.path));
-      console.error("Error pasting entries:", error);
-      this.notifyUser("error", "Paste failed", error?.message || "The items could not be pasted.");
+      console.error(`${operationLabel} entries failed:`, error);
+      this.notifyUser("error", `${operationLabel} failed`, error?.message || "The items could not be transferred.");
       return false;
     }
   }

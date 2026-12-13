@@ -18,11 +18,37 @@
   width: 100%;
 }
 
+.file-tree.drop-target::after,
+.sidebar-project-header.drop-target::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  z-index: 3;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 7px;
+  border: 1px solid var(--border-active);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0;
+  pointer-events: none;
+  text-transform: none;
+}
+
+.sidebar-project-header.drop-target::after {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
 .file-tree-render-layer {
   will-change: transform;
 }
 
 .file-item {
+  position: relative;
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -65,6 +91,62 @@
 
 .file-item.cut {
   opacity: 0.55;
+}
+
+.file-item.drag-source {
+  opacity: 0.45;
+}
+
+.file-item.drop-target {
+  background-color: var(--selection-bg);
+  box-shadow: inset 2px 0 var(--accent-primary);
+}
+
+.file-item.drop-target::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  right: 8px;
+  max-width: 46%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.file-explorer-drag-preview {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  padding: 6px 9px;
+  overflow: hidden;
+  border: 1px solid var(--border-active);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 28%);
+  font: 12px var(--font-ui);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.file-explorer-drag-preview > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-explorer-drag-count {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: var(--bg-hover-alt);
+  color: var(--text-secondary);
+  font-size: 10px;
 }
 
 .file-item.keyboard-focused:not(:focus-visible) {
@@ -137,6 +219,7 @@
 }
 
 .sidebar-project-header {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   align-items: center;

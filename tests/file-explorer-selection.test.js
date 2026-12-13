@@ -326,3 +326,95 @@ test("Copy includes a dirty open working copy in the new destination only", asyn
   assert.equal(explorer.transfer.requests[0].workingCopy, "unsaved content");
   assert.equal(dirtyFile.path, source.path);
 });
+
+test("internal drag validates folders and rejects files, no-op destinations and descendants", () => {
+  const sourceFolder = { ...file("src", "/project/src", "folder"), children: [] };
+  const child = file("a.js", "/project/src/a.js");
+  sourceFolder.children.push(child);
+  const destination = { ...file("lib", "/project/lib", "folder"), children: [] };
+  const plainFile = file("readme.md", "/project/readme.md");
+  const explorer = makeExplorer({
+    files: [sourceFolder, destination, plainFile],
+    visibleRows: [
+      { file: sourceFolder, depth: 0 },
+      { file: destination, depth: 0 },
+      { file: plainFile, depth: 0 },
+    ],
+  });
+  explorer.rootPath = "/project";
+  const entries = [child];
+
+  assert.equal(explorer.isValidInternalDestination(destination.path, entries), true);
+  assert.equal(explorer.isValidInternalDestination("/project", entries), true);
+  assert.equal(explorer.isValidInternalDestination(plainFile.path, entries), false);
+  assert.equal(explorer.isValidInternalDestination("/project/src", entries), false);
+  assert.equal(explorer.isValidInternalDestination("/project/src/deep", [sourceFolder]), false);
+});
+
+test("internal drag honors platform copy modifiers and routes a valid drop through batch transfer", () => {
+  const source = file("a.js", "/project/a.js");
+  const destination = { ...file("lib", "/project/lib", "folder"), children: [] };
+  const explorer = makeExplorer({ files: [source, destination] });
+  explorer.visibleRows = [{ file: source, depth: 0 }, { file: destination, depth: 0 }];
+  explorer.visibleRowIndexByPath = new Map(explorer.visibleRows
+    .map(({ file: entry }, index) => [NCEPath.comparisonKey(entry.path), index]));
+  explorer.projectHeader = { classList: { remove() {} } };
+  explorer.treeViewport = {
+    contains: () => false,
+    setAttribute() {},
+    removeAttribute() {},
+    classList: { remove() {} },
+  };
+  explorer.treeLayer = { querySelectorAll: () => [] };
+  explorer.workspaceSwitching = false;
+  explorer.internalDrag = {
+    id: "drag-1",
+    rootPath: "/project",
+    entries: [source],
+    mode: "move",
+  };
+  let transfer = null;
+  explorer.transferEntriesTo = (...args) => { transfer = args; };
+  const dataTransfer = {
+    types: ["application/x-nce-file-explorer"],
+    getData: () => JSON.stringify({ id: "drag-1" }),
+    dropEffect: "none",
+  };
+  const event = {
+    dataTransfer,
+    ctrlKey: true,
+    preventDefault() {},
+    stopPropagation() {},
+  };
+
+  assert.equal(explorer.getInternalDropMode({ ctrlKey: true }), "copy");
+  assert.equal(explorer.getInternalDropMode({ ctrlKey: false }), "move");
+  assert.equal(explorer.handleInternalDrop(event, destination.path), true);
+  assert.equal(dataTransfer.dropEffect, "copy");
+  assert.equal(transfer[0][0], source);
+  assert.equal(transfer[1], destination.path);
+  assert.equal(transfer[2], "copy");
+  assert.equal(explorer.internalDrag, null);
+});
+
+test("invalid internal drop is consumed with dropEffect none and performs no operation", () => {
+  const sourceFolder = { ...file("src", "/project/src", "folder"), children: [] };
+  const child = file("a.js", "/project/src/a.js");
+  const explorer = makeExplorer({ files: [sourceFolder] });
+  explorer.projectHeader = { classList: { remove() {} } };
+  explorer.treeViewport = { setAttribute() {}, removeAttribute() {}, classList: { remove() {} } };
+  explorer.treeLayer = { querySelectorAll: () => [] };
+  explorer.internalDrag = {
+    id: "drag-2", rootPath: "/project", entries: [sourceFolder], mode: "move",
+  };
+  explorer.transferEntriesTo = () => assert.fail("invalid drops must not transfer files");
+  const dataTransfer = {
+    types: ["application/x-nce-file-explorer"],
+    getData: () => JSON.stringify({ id: "drag-2" }),
+    dropEffect: "move",
+  };
+  const event = { dataTransfer, preventDefault() {}, stopPropagation() {} };
+
+  assert.equal(explorer.handleInternalDrop(event, child.path), true);
+  assert.equal(dataTransfer.dropEffect, "none");
+});
