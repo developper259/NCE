@@ -3,6 +3,7 @@ const test = require("node:test");
 const { createEditor, FastDOMNode, loadGlobal } = require("./helpers/runtime");
 
 const LineNode = loadGlobal("src/js/types/Line.js", "LineNode");
+const NCEPath = loadGlobal("src/js/core/Path.js", "NCEPath");
 
 function element(tag = "div") {
   const node = {
@@ -676,7 +677,7 @@ test("File Explorer distinguishes no workspace, empty workspace and files", () =
   class Sidebar {}
   const document = { createElement: element };
   const FileExplorer = loadGlobal("src/js/sidebar/FileExplorer.Sidebar.js", "FileExplorer", {
-    Sidebar, FileOperations: class {}, document, window: { api: {} },
+    Sidebar, FileOperations: class {}, NCEPath, document, window: { api: {} },
     USERCONFIG_FILE_ICONS: {}, USERCONFIG_FOLDER_ICON: "folder",
     FileIconResolver: loadGlobal("src/js/core/FileIconResolver.js", "FileIconResolver"),
     buildFileContextMenu() {}, buildFolderContextMenu() {},

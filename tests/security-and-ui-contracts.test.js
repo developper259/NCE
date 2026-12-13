@@ -43,7 +43,7 @@ test("File Explorer keeps Trash and permanent deletion as separate explicit acti
   assert.match(menu, /name: "Move to Trash",\s*keys: "Delete"/);
   assert.match(menu, /name: "Delete Permanently\.\.\.",\s*keys: "Shift\+Delete"/);
   assert.match(explorer, /handleFileExplorerRemovalShortcut/);
-  assert.match(explorer, /if \(event\.shiftKey\) void this\.permanentlyDelete\(file\)/);
+  assert.match(explorer, /if \(action === "permanent-delete"\) void this\.permanentlyDelete\(file\)/);
   assert.doesNotMatch(explorer, /fileOperations\.delete\(/);
   assert.match(manager, /await this\.trashItem\(validated\.path\)/);
   assert.doesNotMatch(manager, /deleteEntry\s*\(/);
