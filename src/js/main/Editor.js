@@ -42,6 +42,8 @@ class Editor {
 
     this.api = window.api;
     this.lastMenuContextSignature = null;
+    this.pendingMenuContextSignature = null;
+    this.menuContextSyncVersion = 0;
     this.windowActive = document.hasFocus();
     this.windowActivityUnsubscribe = this.api.onWindowActivityChanged?.((active) => {
       this.windowActive = active === true;
@@ -621,11 +623,33 @@ class Editor {
     const context = this.keyBinding?.getMenuContext?.();
     if (!context) return false;
     this.titleBar?.refreshDisabledItems?.();
+    if (typeof this.api?.setMenuContext !== "function") return false;
     const signature = JSON.stringify(context);
-    if (signature === this.lastMenuContextSignature) return false;
-    this.lastMenuContextSignature = signature;
-    if (typeof this.api?.setMenuContext === "function")
-      void this.api.setMenuContext(context);
+    if (signature === this.pendingMenuContextSignature ||
+        (signature === this.lastMenuContextSignature &&
+         this.pendingMenuContextSignature === null)) return false;
+
+    const requestVersion = (this.menuContextSyncVersion || 0) + 1;
+    this.menuContextSyncVersion = requestVersion;
+    this.pendingMenuContextSignature = signature;
+    let response;
+    try {
+      response = this.api.setMenuContext(context);
+    } catch (error) {
+      if (requestVersion === this.menuContextSyncVersion)
+        this.pendingMenuContextSignature = null;
+      console.warn("[Menu] Failed to sync native menu context:", error);
+      return false;
+    }
+    void Promise.resolve(response).then((accepted) => {
+      if (requestVersion !== this.menuContextSyncVersion) return;
+      this.pendingMenuContextSignature = null;
+      if (accepted === true) this.lastMenuContextSignature = signature;
+    }).catch((error) => {
+      if (requestVersion === this.menuContextSyncVersion)
+        this.pendingMenuContextSignature = null;
+      console.warn("[Menu] Failed to sync native menu context:", error);
+    });
     return true;
   }
 

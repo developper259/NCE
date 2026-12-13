@@ -5,8 +5,10 @@ const { loadMain } = require("./helpers/main-runtime");
 const {
   toElectronAccelerator,
 } = require("../dist/ts/keybindings/ElectronAccelerator.js");
+const { loadGlobal } = require("./helpers/runtime");
+const KeyBinding = loadGlobal("src/js/addon/KeyBinding.js", "KeyBinding");
 
-function createMenuHarness(overrides = {}) {
+function createMenuHarness(overrides = {}, platform = "darwin") {
   const installed = [];
   const recentFolders = Array.isArray(overrides.recentFolders)
     ? overrides.recentFolders
@@ -115,7 +117,7 @@ function createMenuHarness(overrides = {}) {
   const { AppMenu } = loadMain(
     "dist/ts/addon/Menu.js",
     { electron: { Menu, MenuItem, dialog: {} } },
-    { process: { platform: "darwin" } },
+    { process: { platform } },
   );
   const appMenu = new AppMenu(
     { webContents: {
@@ -540,6 +542,69 @@ test("native menu context is validated and updates only the current window menu 
     actions: { unknown_action: true },
   }), false);
   assert.equal(item("Kill Terminal").enabled, true, "invalid updates leave the last valid context intact");
+});
+
+test("renderer menu contexts apply on macOS, Windows and Linux without cross-window state", () => {
+  const tabManager = { activeTab: null, activeFile: null, canCycleTabs: false };
+  let shortcutOwner = "run_file";
+  const keyBinding = Object.create(KeyBinding.prototype);
+  keyBinding.editor = {
+    tabManager,
+    keyBindingManager: {
+      getEffectiveShortcut: (action) => action === shortcutOwner ? "Mod+R" : null,
+    },
+  };
+  keyBinding.isMenuActionEnabled = () => true;
+  const context = () => keyBinding.getMenuContext();
+
+  for (const platform of ["darwin", "win32", "linux"]) {
+    const first = createMenuHarness({}, platform);
+    const second = createMenuHarness({}, platform);
+    assert.equal(first.appMenu.menu !== null, platform === "darwin");
+    if (platform !== "darwin") {
+      assert.deepEqual(first.installed, [null], `${platform} does not install a native menu`);
+    }
+
+    tabManager.activeTab = null;
+    tabManager.activeFile = null;
+    tabManager.canCycleTabs = false;
+    assert.equal(first.appMenu.setMenuContext(context()), true);
+    assert.equal(first.appMenu.hasActiveFile, false);
+    assert.equal(first.appMenu.canCycleTabs, false);
+
+    tabManager.activeTab = { type: "file" };
+    tabManager.activeFile = { path: "/workspace/a.js" };
+    assert.equal(first.appMenu.setMenuContext(context()), true);
+    assert.equal(first.appMenu.hasActiveFile, true,
+      `${platform} applies active-file state without depending on its native menu`);
+    assert.equal(first.appMenu.canCycleTabs, false);
+
+    tabManager.canCycleTabs = true;
+    assert.equal(first.appMenu.setMenuContext(context()), true);
+    assert.equal(first.appMenu.canCycleTabs, true,
+      `${platform} enables cycling when multiple tabs are available`);
+    tabManager.canCycleTabs = false;
+    assert.equal(first.appMenu.setMenuContext(context()), true);
+    assert.equal(first.appMenu.canCycleTabs, false,
+      `${platform} disables cycling when only one tab remains`);
+
+    shortcutOwner = "stop_run";
+    assert.equal(first.appMenu.setMenuContext(context()), true,
+      `${platform} accepts the renderer's generated action identifiers`);
+    assert.equal(first.appMenu.hasActiveFile, true);
+    assert.equal(first.appMenu.canCycleTabs, false);
+    assert.equal(second.appMenu.hasActiveFile, false,
+      `${platform} keeps each window's context isolated`);
+
+    assert.equal(first.appMenu.setMenuContext({
+      hasActiveFile: false,
+      canCycleTabs: true,
+      actions: { unknown_action: true },
+    }), false);
+    assert.equal(first.appMenu.hasActiveFile, true,
+      `${platform} rejects invalid contexts without changing applied state`);
+    assert.equal(first.appMenu.canCycleTabs, false);
+  }
 });
 
 test("native menu rebuilds only when a contextual shortcut changes owner", () => {

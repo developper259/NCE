@@ -195,7 +195,12 @@ export class AppMenu {
         : {},
     };
     const shortcutSignature = this.getMenuShortcutSignature();
-    if (shortcutSignature !== this.menuShortcutSignature) {
+    // Keep the application state current even when there is no native menu
+    // (Windows/Linux), and before a macOS rebuild can fail. The public state is
+    // also consumed by native tab-navigation checks independently of Menu.
+    this.applyMenuContext();
+    if (process.platform === "darwin" &&
+        shortcutSignature !== this.menuShortcutSignature) {
       // Electron exposes MenuItem.accelerator as read-only, and Menu cannot
       // remove items after construction. Rebuild only when ownership of one of
       // the conflicting accelerators changes; ordinary context changes update
