@@ -198,3 +198,24 @@ function buildProjectContextMenu(explorer) {
     },
   };
 }
+
+function buildSelectionContextMenu(explorer) {
+  const isFilesOnly = (entries) => Array.isArray(entries) && entries.length > 0 &&
+    entries.every((entry) => entry?.type === "file");
+  return {
+    openSelected: {
+      name: "Open Selected Files",
+      enabled: isFilesOnly,
+      callback: (entries) => explorer.openSelectedFiles(entries),
+    },
+    sep1: { type: "separator" },
+    copyPaths: {
+      name: "Copy Paths",
+      callback: (entries) => explorer.copySelectedPaths(false, entries),
+    },
+    copyRelativePaths: {
+      name: "Copy Relative Paths",
+      callback: (entries) => explorer.copySelectedPaths(true, entries),
+    },
+  };
+}

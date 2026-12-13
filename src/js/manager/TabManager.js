@@ -197,6 +197,24 @@ class tabManager {
     return this.openFiles([file], true, forceText);
   }
 
+  async openFilePaths(paths, isSetFocusFile = true) {
+    const files = [];
+    const seen = new Set();
+    for (const path of paths || []) {
+      if (typeof path !== "string" || !path) continue;
+      const key = NCEPath.comparisonKey(path);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      files.push(this.getFileByPath(path) || new FileNode(
+        this.editor,
+        this.getNextID(),
+        NCEPath.basename(path),
+        path,
+      ));
+    }
+    return this.openFiles(files, isSetFocusFile);
+  }
+
   async openSettings() {
     let tab = this.tabs.find(
       (candidate) => candidate.type === TAB_TYPES.SETTINGS,

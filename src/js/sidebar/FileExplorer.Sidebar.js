@@ -121,6 +121,12 @@ class FileExplorer extends Sidebar {
       "file-explorer-project",
       buildProjectContextMenu(this),
     );
+    this.editor.contextMenuManager.setMenu(
+      "file-explorer-selection",
+      typeof buildSelectionContextMenu === "function"
+        ? buildSelectionContextMenu(this)
+        : {},
+    );
   }
 
   setupFileSystemWatcher() {
@@ -588,6 +594,7 @@ class FileExplorer extends Sidebar {
 
     const viewport = document.createElement("div");
     viewport.className = "file-tree file-tree-viewport";
+    viewport.tabIndex = 0;
     viewport.setAttribute("role", "tree");
     viewport.setAttribute("aria-label", "File Explorer");
     viewport.setAttribute("aria-multiselectable", "true");
@@ -629,7 +636,7 @@ class FileExplorer extends Sidebar {
       const file = this.visibleRowByPath?.get(item.dataset.path);
       if (!file) return;
       event.stopPropagation();
-      item.focus?.({ preventScroll: true });
+      viewport.focus?.({ preventScroll: true });
       const selectionAction = this.selectRow(file, event);
       if (selectionAction === "context" || selectionAction === "modified") return;
       if (file.type === "folder") this.toggleFolder(file.path);
@@ -642,39 +649,25 @@ class FileExplorer extends Sidebar {
       if (!file) return;
       event.preventDefault();
       event.stopPropagation();
-      item.focus?.({ preventScroll: true });
+      viewport.focus?.({ preventScroll: true });
       const key = this.pathKey(file.path);
       if (!this.selectedPaths.has(key)) this.selectRow(file, {});
-      this.editor.contextMenuManager.openContextMenu(
-        file.type === "folder" ? "file-explorer-folder" : "file-explorer-file",
-        file,
-      );
-    });
-    viewport.addEventListener("keydown", (event) => {
-      const current = event.target.closest?.(".file-item");
-      if (!current || current.classList.contains("editing")) return;
-      const rows = [...(this.treeLayer?.querySelectorAll?.(".file-item") || [])];
-      const currentIndex = rows.indexOf(current);
-      let nextIndex = currentIndex;
-      if (event.key === "ArrowDown") nextIndex = Math.min(rows.length - 1, currentIndex + 1);
-      else if (event.key === "ArrowUp") nextIndex = Math.max(0, currentIndex - 1);
-      else if (event.key === "Home") nextIndex = 0;
-      else if (event.key === "End") nextIndex = rows.length - 1;
-      else if (event.key === "Enter" || event.key === " ") {
-        const file = this.visibleRowByPath?.get(current.dataset.path);
-        if (!file) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (file.type === "folder") this.toggleFolder(file.path);
-        else this.openFile(file.path);
-        return;
-      } else return;
-      if (nextIndex !== currentIndex && rows[nextIndex]) {
-        event.preventDefault();
-        event.stopPropagation();
-        rows[nextIndex].focus({ preventScroll: true });
+      this.focusedPath = key;
+      this.updateMountedSelectionState();
+      const selectedEntries = this.getSelectedEntries();
+      if (selectedEntries.length > 1) {
+        this.editor.contextMenuManager.openContextMenu(
+          "file-explorer-selection",
+          selectedEntries,
+        );
+      } else {
+        this.editor.contextMenuManager.openContextMenu(
+          file.type === "folder" ? "file-explorer-folder" : "file-explorer-file",
+          file,
+        );
       }
     });
+    viewport.addEventListener("keydown", (event) => this.handleTreeKeyDown(event));
     container.appendChild(viewport);
 
     this.shell = container;
@@ -759,6 +752,7 @@ class FileExplorer extends Sidebar {
 
     this.virtualRowStart = startIndex;
     this.virtualRowCount = count;
+    this.updateMountedSelectionState();
   }
 
   replaceVirtualRows(startIndex, count) {
@@ -847,9 +841,11 @@ class FileExplorer extends Sidebar {
     const fileItem = createElement("div");
     fileItem.setClassName(`file-item ${file.type}`);
     fileItem.setDataset("path", file.path);
-    fileItem.setAttribute("tabindex", "0");
+    fileItem.setAttribute("id", this.rowId(key));
+    fileItem.setAttribute("tabindex", "-1");
     fileItem.setAttribute("role", "treeitem");
     fileItem.setAttribute("aria-label", `${file.type}: ${file.name}`);
+    fileItem.setAttribute("aria-level", String(depth + 1));
     fileItem.setAttribute("aria-selected", String(selected));
     fileItem.toggleClass("selected", selected);
     fileItem.toggleClass("keyboard-focused", keyboardFocused);
@@ -991,11 +987,187 @@ class FileExplorer extends Sidebar {
       : "";
   }
 
+  rowId(key) {
+    return `file-explorer-row-${encodeURIComponent(key || "")}`;
+  }
+
   isPrimarySelectionModifier(event) {
     const platform = this.editor?.api?.platform || globalThis.window?.api?.platform;
     return platform === "darwin"
       ? event?.metaKey === true
       : event?.ctrlKey === true;
+  }
+
+  focusPath(path, { select = true, extend = false, additive = false } = {}) {
+    const key = this.pathKey(path);
+    const index = this.visibleRowIndexByPath?.get(key);
+    if (!key || !Number.isInteger(index) || this.visibleRows[index]?.file?.isNew) return false;
+    const row = this.visibleRows[index];
+
+    if (extend) {
+      if (!this.selectionAnchorPath) this.selectionAnchorPath = this.focusedPath || key;
+      this.selectVisibleRange(this.selectionAnchorPath, key, { additive });
+    } else if (select) {
+      this.selectedPaths.clear();
+      this.selectedPaths.add(key);
+      this.selectionAnchorPath = key;
+    }
+    this.focusedPath = key;
+
+    const scroller = this.virtualScroller;
+    if (scroller) {
+      scroller.totalVisibleRows = this.visibleRows.length;
+      const visibleCount = scroller.maxViewRows;
+      if (visibleCount > 0) {
+        const last = scroller.startIndex + visibleCount - 1;
+        if (index < scroller.startIndex) scroller.setScrollTop(index * scroller.rowHeight);
+        else if (index > last)
+          scroller.setScrollTop((index - visibleCount + 1) * scroller.rowHeight);
+      }
+    }
+    this.treeViewport?.focus?.({ preventScroll: true });
+    this.updateMountedSelectionState();
+    return row;
+  }
+
+  getTreeFocusPath(event) {
+    const target = event?.target;
+    const row = target?.closest?.(".file-item");
+    if (row?.classList?.contains?.("editing")) return null;
+    const isInTree = Boolean(
+      (this.treeViewport && (
+        target === this.treeViewport || this.treeViewport.contains?.(target)
+      )) || (row && this.shell?.contains?.(row))
+    );
+    if (!isInTree) return null;
+    const targetPath = row?.dataset?.path;
+    return this.pathKey(targetPath || this.focusedPath) || null;
+  }
+
+  handleTreeKeyDown(event) {
+    const currentKey = this.getTreeFocusPath(event);
+    if (!currentKey) return false;
+    const target = event.target;
+    if (target?.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return false;
+
+    const primary = this.isPrimarySelectionModifier(event);
+    const rowIndex = this.visibleRowIndexByPath?.get(currentKey);
+    const currentRow = Number.isInteger(rowIndex) ? this.visibleRows[rowIndex] : null;
+    const finish = () => {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      return true;
+    };
+
+    if (event.key === "Escape") {
+      if (!this.selectedPaths?.size) return false;
+      this.clearSelection();
+      return finish();
+    }
+
+    if (primary && event.key.toLowerCase() === "a") {
+      this.selectedPaths = new Set(this.visibleRows
+        .map(({ file }) => file?.isNew ? "" : this.pathKey(file?.path))
+        .filter(Boolean));
+      this.selectionAnchorPath = currentKey;
+      this.focusedPath = currentKey;
+      this.updateMountedSelectionState();
+      return finish();
+    }
+
+    if (event.key === "ArrowUp" || event.key === "ArrowDown" ||
+        event.key === "Home" || event.key === "End") {
+      if (!this.visibleRows.length) return false;
+      let nextIndex = rowIndex;
+      if (event.key === "ArrowUp") nextIndex = Math.max(0, rowIndex - 1);
+      else if (event.key === "ArrowDown") nextIndex = Math.min(this.visibleRows.length - 1, rowIndex + 1);
+      else if (event.key === "Home") nextIndex = 0;
+      else nextIndex = this.visibleRows.length - 1;
+      const next = this.visibleRows[nextIndex]?.file;
+      if (!next) return false;
+      this.focusPath(next.path, {
+        select: !primary && !event.shiftKey,
+        extend: event.shiftKey,
+        additive: primary && event.shiftKey,
+      });
+      return finish();
+    }
+
+    if (event.key === "ArrowRight" && currentRow?.file?.type === "folder") {
+      const folder = currentRow.file;
+      if (!folder.expanded) {
+        void this.toggleFolder(folder.path).then(() => {
+          const updatedIndex = this.visibleRowIndexByPath?.get(currentKey);
+          const next = Number.isInteger(updatedIndex) ? this.visibleRows[updatedIndex + 1] : null;
+          if (next && next.depth > currentRow.depth) this.focusPath(next.file.path);
+        });
+      } else {
+        const next = this.visibleRows[rowIndex + 1];
+        if (next && next.depth > currentRow.depth) this.focusPath(next.file.path);
+      }
+      return finish();
+    }
+
+    if (event.key === "ArrowLeft" && currentRow) {
+      const folder = currentRow.file;
+      if (folder.type === "folder" && folder.expanded) {
+        void this.toggleFolder(folder.path);
+      } else {
+        let parent = null;
+        for (let index = rowIndex - 1; index >= 0; index--) {
+          const row = this.visibleRows[index];
+          if (row.depth < currentRow.depth) {
+            if (row.depth === currentRow.depth - 1 && row.file.type === "folder") parent = row;
+            break;
+          }
+        }
+        if (parent) this.focusPath(parent.file.path);
+      }
+      return finish();
+    }
+
+    if (event.key === "Enter") {
+      if (currentRow?.file?.type === "folder") {
+        void this.toggleFolder(currentRow.file.path);
+      } else {
+        const selected = this.getSelectedEntries();
+        if (selected.length > 0 && selected.every((file) => file.type === "file"))
+          void this.openSelectedFiles(selected);
+        else if (currentRow?.file?.type === "file") void this.openFile(currentRow.file.path);
+      }
+      return finish();
+    }
+
+    if (event.key === "F2") {
+      const selected = this.getSelectedEntries();
+      const targetFile = selected.length === 1
+        ? selected[0]
+        : selected.length === 0 ? currentRow?.file : null;
+      if (targetFile && !targetFile.isNew) this.startRename(targetFile);
+      else if (selected.length > 1) return finish();
+      if (targetFile) return finish();
+    }
+
+    return false;
+  }
+
+  async openSelectedFiles(entries = this.getSelectedEntries()) {
+    if (!Array.isArray(entries) || entries.length === 0 ||
+        entries.some((entry) => entry?.type !== "file" || !entry.path)) return false;
+    const paths = [...new Set(entries.map((entry) => entry.path))];
+    if (typeof this.editor.tabManager.openFilePaths === "function")
+      await this.editor.tabManager.openFilePaths(paths, true);
+    else {
+      for (const path of paths) await this.editor.tabManager.openFileWithPath(path);
+    }
+    this.setActiveFile(paths[paths.length - 1] || null);
+    return true;
+  }
+
+  async copySelectedPaths(relative = false, entries = this.getSelectedEntries()) {
+    const paths = (entries || []).map((entry) => entry?.path).filter(Boolean);
+    return this.fileOperations.copyPathsToClipboard(paths, this.rootPath, relative);
   }
 
   selectRow(file, event = {}) {
@@ -1056,7 +1228,8 @@ class FileExplorer extends Sidebar {
     const start = Math.min(anchorIndex, targetIndex);
     const end = Math.max(anchorIndex, targetIndex);
     for (let index = start; index <= end; index++) {
-      const key = this.pathKey(this.visibleRows[index]?.file?.path);
+      const file = this.visibleRows[index]?.file;
+      const key = file?.isNew ? "" : this.pathKey(file?.path);
       if (key) this.selectedPaths.add(key);
     }
     return true;
@@ -1105,6 +1278,19 @@ class FileExplorer extends Sidebar {
       row.setAttribute?.("aria-selected", String(selected));
       row.classList?.toggle?.("selected", selected);
       row.classList?.toggle?.("keyboard-focused", this.focusedPath === key);
+    }
+    const activeIndex = this.visibleRowIndexByPath?.get(this.focusedPath);
+    const activeRow = Number.isInteger(activeIndex)
+      ? this.visibleRows?.[activeIndex]?.file
+      : null;
+    const activeKey = activeRow ? this.pathKey(activeRow.path) : "";
+    const mountedActiveRow = activeKey
+      ? [...rows].find((row) => this.pathKey(row.dataset?.path) === activeKey)
+      : null;
+    if (mountedActiveRow?.id) {
+      this.treeViewport?.setAttribute?.("aria-activedescendant", mountedActiveRow.id);
+    } else {
+      this.treeViewport?.removeAttribute?.("aria-activedescendant");
     }
   }
 
@@ -1157,7 +1343,7 @@ class FileExplorer extends Sidebar {
   revealRow(file) {
     const scroller = this.virtualScroller;
     if (!scroller || !scroller.maxViewRows) return;
-    const index = this.visibleRows.findIndex((row) => row.file === file);
+    const index = this.visibleRowIndexByPath?.get(this.pathKey(file?.path)) ?? -1;
     if (index < 0) return;
     scroller.totalVisibleRows = this.visibleRows.length;
     const last = scroller.startIndex + scroller.maxViewRows - 1;
@@ -1918,12 +2104,14 @@ class FileExplorer extends Sidebar {
   }
 
   handleFileExplorerRemovalShortcut(event) {
-    if (event?.key !== "Delete" || event.altKey || event.ctrlKey || event.metaKey || event.repeat)
-      return false;
-    const item = event.target?.closest?.(".file-item");
-    if (!item || !this.shell?.contains?.(item) || item.classList?.contains("editing"))
-      return false;
-    const file = this.visibleRowByPath?.get(item.dataset?.path);
+    if (event?.altKey || event?.repeat) return false;
+    const isMac = (this.editor?.api?.platform || globalThis.window?.api?.platform) === "darwin";
+    const backspaceDelete = isMac && event?.key === "Backspace" && event.metaKey && !event.ctrlKey;
+    const deleteKey = event?.key === "Delete" && !event.ctrlKey && !event.metaKey;
+    if (!backspaceDelete && !deleteKey) return false;
+    const key = this.getTreeFocusPath(event);
+    if (!key) return false;
+    const file = this.visibleRowByPath?.get(key);
     if (!file) return false;
     event.preventDefault();
     event.stopPropagation?.();

@@ -44,15 +44,18 @@ class FileOperations {
   }
 
   copyPathToClipboard(filePath, rootPath, relative) {
-    if (relative && rootPath) {
-      const relativePath = NCEPath.isInside(filePath, rootPath)
+    return this.copyPathsToClipboard([filePath], rootPath, relative);
+  }
+
+  copyPathsToClipboard(filePaths, rootPath, relative) {
+    const paths = (filePaths || []).filter((path) => typeof path === "string" && path);
+    const values = relative && rootPath
+      ? paths.map((filePath) => NCEPath.isInside(filePath, rootPath)
         ? NCEPath.normalize(filePath)
             .slice(NCEPath.normalize(rootPath).length)
             .replace(/^\/+/, "")
-        : filePath;
-      navigator.clipboard.writeText(relativePath);
-    } else {
-      navigator.clipboard.writeText(filePath);
-    }
+        : filePath)
+      : paths;
+    return navigator.clipboard.writeText(values.join("\n"));
   }
 }

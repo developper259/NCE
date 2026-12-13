@@ -351,6 +351,7 @@ class Events {
     if (this.editor.quickPanel?.handleKeyDownEvent?.(event)) return;
     if (this.editor.fileExplorer?.handleWorkspaceModeKeyDown?.(event)) return;
     if (this.editor.fileExplorer?.handleInlineEditKeyDown?.(event)) return;
+    if (this.editor.fileExplorer?.handleTreeKeyDown?.(event)) return;
     this.editor.keyBindingManager?.onKey(event);
   }
 

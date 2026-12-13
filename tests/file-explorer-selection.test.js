@@ -16,14 +16,49 @@ const FileExplorer = loadGlobal(
 
 function makeExplorer({ platform = "linux", files = [], visibleRows = null } = {}) {
   const explorer = Object.create(FileExplorer.prototype);
-  explorer.editor = { api: { platform } };
+  explorer.editor = {
+    api: { platform },
+    tabManager: { openFilePaths: async (paths) => { explorer.openedPaths = paths; } },
+  };
   explorer.files = files;
   explorer.visibleRows = visibleRows || files.map((file) => ({ file, depth: 0 }));
+  explorer.visibleRowIndexByPath = new Map(explorer.visibleRows
+    .map(({ file }, index) => [NCEPath.comparisonKey(file.path), index]));
   explorer.selectedPaths = new Set();
   explorer.selectionAnchorPath = null;
   explorer.focusedPath = null;
   explorer.activeFilePath = files[0]?.path || null;
+  explorer.rootPath = "/project";
+  explorer.treeViewport = {
+    contains(target) { return target === this; },
+    focus() { this.hasFocus = true; },
+    setAttribute() {},
+    removeAttribute() {},
+  };
+  explorer.treeLayer = { querySelectorAll: () => [] };
+  explorer.virtualScroller = {
+    maxViewRows: 2,
+    startIndex: 0,
+    rowHeight: 22,
+    totalVisibleRows: explorer.visibleRows.length,
+    setScrollTop(value) {
+      this.lastScrollTop = value;
+      this.startIndex = Math.floor(value / this.rowHeight);
+    },
+  };
   return explorer;
+}
+
+function keyEvent(explorer, key, options = {}) {
+  return {
+    key,
+    target: explorer.treeViewport,
+    ...options,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+  };
 }
 
 function file(name, path, type = "file") {
@@ -118,4 +153,95 @@ test("selection can be cleared without changing the active file", () => {
   assert.equal(explorer.clearSelection(), true);
   assert.equal(explorer.selectedPaths.size, 0);
   assert.equal(explorer.activeFilePath, first.path);
+});
+
+test("keyboard navigation follows virtual rows and reveals offscreen focus", () => {
+  const files = Array.from({ length: 10 }, (_, index) =>
+    file(`${index}.js`, `/project/${index}.js`),
+  );
+  const explorer = makeExplorer({ files });
+  explorer.focusedPath = files[0].path;
+
+  for (let index = 0; index < 6; index++) {
+    const event = keyEvent(explorer, "ArrowDown");
+    assert.equal(explorer.handleTreeKeyDown(event), true);
+    assert.equal(event.prevented, true);
+  }
+  assert.equal(explorer.focusedPath, files[6].path);
+  assert.deepEqual([...explorer.selectedPaths], [files[6].path]);
+  assert.equal(explorer.virtualScroller.lastScrollTop, 110);
+  assert.equal(explorer.treeViewport.hasFocus, true);
+
+  explorer.handleTreeKeyDown(keyEvent(explorer, "Home"));
+  assert.equal(explorer.focusedPath, files[0].path);
+  explorer.handleTreeKeyDown(keyEvent(explorer, "End"));
+  assert.equal(explorer.focusedPath, files[9].path);
+});
+
+test("Shift navigation extends the selection and Mod+A selects visible rows", () => {
+  const files = Array.from({ length: 5 }, (_, index) =>
+    file(`${index}.js`, `/project/${index}.js`),
+  );
+  const explorer = makeExplorer({ files });
+  explorer.focusPath(files[1].path);
+  explorer.handleTreeKeyDown(keyEvent(explorer, "ArrowDown", { shiftKey: true }));
+  assert.deepEqual([...explorer.selectedPaths], [files[1].path, files[2].path]);
+
+  explorer.handleTreeKeyDown(keyEvent(explorer, "a", { ctrlKey: true }));
+  assert.equal(explorer.selectedPaths.size, files.length);
+  assert.equal(explorer.focusedPath, files[2].path);
+
+  explorer.handleTreeKeyDown(keyEvent(explorer, "Escape"));
+  assert.equal(explorer.selectedPaths.size, 0);
+  assert.equal(explorer.focusedPath, files[2].path);
+});
+
+test("tree shortcuts ignore keyboard events outside the explorer focus", () => {
+  const first = file("a.js", "/project/a.js");
+  const explorer = makeExplorer({ files: [first] });
+  explorer.focusedPath = first.path;
+  const event = keyEvent(explorer, "ArrowDown");
+  event.target = { tagName: "TEXTAREA" };
+
+  assert.equal(explorer.handleTreeKeyDown(event), false);
+  assert.equal(event.prevented, false);
+  assert.equal(explorer.selectedPaths.size, 0);
+});
+
+test("Enter opens the selected files through TabManager in selection order", async () => {
+  const first = file("a.js", "/project/a.js");
+  const second = file("b.js", "/project/b.js");
+  const folder = file("folder", "/project/folder", "folder");
+  const explorer = makeExplorer({ files: [first, second, folder] });
+  explorer.selectRow(first, {});
+  explorer.selectRow(second, { ctrlKey: true });
+
+  explorer.handleTreeKeyDown(keyEvent(explorer, "Enter"));
+  await Promise.resolve();
+  assert.deepEqual(Array.from(explorer.openedPaths), [first.path, second.path]);
+
+  explorer.selectRow(folder, {});
+  assert.equal(await explorer.openSelectedFiles([folder]), false);
+  assert.deepEqual(Array.from(explorer.openedPaths), [first.path, second.path]);
+});
+
+test("multi-selection context menu only enables opening for file-only selections", () => {
+  const buildSelectionContextMenu = loadGlobal(
+    "src/js/contextMenu/FileExplorer.ContextMenu.js",
+    "buildSelectionContextMenu",
+  );
+  const files = [file("a.js", "/project/a.js"), file("b.js", "/project/b.js")];
+  const explorer = {
+    openSelectedFiles(entries) { this.opened = entries; },
+    copySelectedPaths(relative, entries) { this.copied = { relative, entries }; },
+  };
+  const menu = buildSelectionContextMenu(explorer);
+
+  assert.equal(menu.openSelected.enabled(files), true);
+  assert.equal(menu.openSelected.enabled([files[0], file("src", "/project/src", "folder")]), false);
+  assert.equal(menu.openSelected.enabled([]), false);
+  menu.openSelected.callback(files);
+  assert.equal(explorer.opened, files);
+  menu.copyRelativePaths.callback(files);
+  assert.deepEqual(explorer.copied, { relative: true, entries: files });
 });
