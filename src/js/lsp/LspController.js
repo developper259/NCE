@@ -2687,13 +2687,12 @@ class LspController {
     }
     this.editor.quickPanel?.open({
       id: "lsp-document-symbols",
-      title: "Document Symbols",
+      title: "Go to Symbol",
       placeholder: "Select a symbol",
       items: symbols.map((symbol, index) => ({
         id: `symbol:${index}`,
         label: symbol.name,
         description: symbol.detail || "",
-        detail: symbol.source || "",
         data: symbol,
       })),
       onAccept: (item) => {

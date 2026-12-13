@@ -263,7 +263,7 @@ test("native Go menu mirrors the renderer commands, order and dynamic LSP availa
     .map((entry) => entry.type === "separator" ? null : [entry.label, entry.id]))), [
     ["Go to File...", "go-to-file"],
     ["Go to Line...", "go-to-line"],
-    ["Go to Symbol in File...", "go-to-document-symbols"],
+    ["Go to Symbol...", "go-to-document-symbols"],
     ["Go to Symbol in Workspace...", "go-to-workspace-symbols"],
     null,
     ["Go to Definition", "go-to-definition"],

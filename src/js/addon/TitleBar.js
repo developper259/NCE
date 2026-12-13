@@ -111,7 +111,7 @@ class TitleBar {
         items: [
           ["Go to File...", "quick_open"],
           ["Go to Line...", "go_to_line", { needsFile: true }],
-          ["Go to Symbol in File...", "lsp_document_symbols"],
+          ["Go to Symbol...", "lsp_document_symbols"],
           ["Go to Symbol in Workspace...", "lsp_workspace_symbols"],
           null,
           ["Go to Definition", "lsp_definition"],

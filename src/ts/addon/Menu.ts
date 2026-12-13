@@ -730,7 +730,7 @@ export class AppMenu {
           },
           {
             id: "go-to-document-symbols",
-            label: "Go to Symbol in File...",
+            label: "Go to Symbol...",
             accelerator: this.getAccelerator("lsp_document_symbols"),
             enabled: false,
             click: () => this.executeKeybinding("lsp_document_symbols"),

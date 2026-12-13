@@ -60,7 +60,7 @@ test("the renderer Go menu owns each navigation command exactly once", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(entries.filter(Boolean).map(([label, action]) => [label, action]))), [
     ["Go to File...", "quick_open"],
     ["Go to Line...", "go_to_line"],
-    ["Go to Symbol in File...", "lsp_document_symbols"],
+    ["Go to Symbol...", "lsp_document_symbols"],
     ["Go to Symbol in Workspace...", "lsp_workspace_symbols"],
     ["Go to Definition", "lsp_definition"],
     ["Go to Declaration", "lsp_declaration"],

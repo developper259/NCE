@@ -338,7 +338,7 @@ const USERCONFIG_KEYBINDING = [
   },
   {
     action: "lsp_document_symbols",
-    label: "Language Server: Document Symbols",
+    label: "Go to Symbol",
     in_editor: false,
   },
   {

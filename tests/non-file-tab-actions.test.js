@@ -430,7 +430,7 @@ test("the command palette exposes only the useful language server actions", () =
     ["lsp_rename", "Language Server: Rename Symbol"],
     ["lsp_code_action", "Language Server: Show Code Actions"],
     ["lsp_format_document", "Language Server: Format Document"],
-    ["lsp_document_symbols", "Language Server: Document Symbols"],
+    ["lsp_document_symbols", "Go to Symbol"],
     ["lsp_workspace_symbols", "Language Server: Workspace Symbols"],
     ["lsp_show_problems", "Language Server: Show Problems"],
   ];
