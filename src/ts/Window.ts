@@ -676,12 +676,8 @@ export class Window {
     } catch {
       return { accepted: false, code: "UNREADABLE", paths: [] };
     }
-    const authorized: string[] = [];
-    for (const candidate of candidates) {
-      const filePath = await this.pathAccess.authorizeExternal(candidate);
-      if (!filePath) return { accepted: false, code: "UNAUTHORIZED", paths: [] };
-      authorized.push(filePath);
-    }
+    const authorized = await this.pathAccess.authorizeFiles(candidates);
+    if (!authorized) return { accepted: false, code: "UNAUTHORIZED", paths: [] };
     return { accepted: true, paths: authorized };
   }
 

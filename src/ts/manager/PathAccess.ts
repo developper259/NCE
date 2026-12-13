@@ -77,6 +77,26 @@ export class PathAccess {
     return real;
   }
 
+  async authorizeFiles(values: unknown): Promise<string[] | null> {
+    if (!Array.isArray(values) || values.length === 0 || values.length > 1000 ||
+        values.some((value) => typeof value !== "string")) return null;
+    const realPaths: string[] = [];
+    for (const value of values) {
+      const real = await this.canonical(value, false);
+      if (!real) return null;
+      try {
+        if (!(await fs.stat(real)).isFile()) return null;
+      } catch {
+        return null;
+      }
+      realPaths.push(real);
+    }
+    // Validate the full batch before mutating the grant set, so a path which
+    // changes type during validation cannot leave earlier files partly granted.
+    for (const real of realPaths) this.files.add(comparable(real, this.platform));
+    return realPaths;
+  }
+
   async authorizeExternal(value: unknown): Promise<string | null> {
     const real = await this.canonical(value, false);
     if (!real) return null;

@@ -125,8 +125,12 @@ async function makeFixture(t, { externalFiles = false } = {}) {
   const outsideFolder = path.join(outsideRoot, "External Folder été");
   await fs.mkdir(outsideFolder);
   const externalFile = path.join(outsideFolder, "Imported File 東京.js");
-  await fs.writeFile(externalFile, "const external = true;\n", "utf8");
-  return { root, file, folder, outsideRoot, externalFile };
+  const secondExternalFile = path.join(outsideFolder, "Second File.js");
+  await Promise.all([
+    fs.writeFile(externalFile, "const external = true;\n", "utf8"),
+    fs.writeFile(secondExternalFile, "const second = true;\n", "utf8"),
+  ]);
+  return { root, file, folder, outsideRoot, externalFile, secondExternalFile };
 }
 
 test("native drop routes files to its captured WebContents window and folders through the workspace manager", async (t) => {
@@ -559,6 +563,33 @@ test("the editor-only external endpoint rejects folders before granting access",
     "the canonical granted path can be initialized by the existing file-opening service");
   assert.equal(JSON.stringify(await window.openDroppedFilesOnly({ sender: {} }, [externalFile])),
     JSON.stringify({ accepted: false, code: "WINDOW_UNAVAILABLE", paths: [] }));
+});
+
+test("the editor-only endpoint rejects a file that becomes a folder before batch authorization", async (t) => {
+  const { root, externalFile, secondExternalFile } = await makeFixture(t, { externalFiles: true });
+  const { Window } = loadWindowWithTimers();
+  const sender = {};
+  let window;
+  window = new Window({
+    windowManager: { getWindowByWebContents: (candidate) => candidate === sender ? window : null },
+    recentFolders: { getAll: () => [] },
+  });
+  window.window = { isDestroyed: () => false };
+  window.watcher = { getWatchedPath: () => root };
+  const authorizeFiles = window.pathAccess.authorizeFiles.bind(window.pathAccess);
+  window.pathAccess.authorizeFiles = async (candidates) => {
+    await fs.unlink(secondExternalFile);
+    await fs.mkdir(secondExternalFile);
+    return authorizeFiles(candidates);
+  };
+
+  const result = await window.openDroppedFilesOnly({ sender }, [externalFile, secondExternalFile]);
+  assert.equal(JSON.stringify(result), JSON.stringify({ accepted: false, code: "UNAUTHORIZED", paths: [] }));
+  assert.deepEqual(window.pathAccess.getAuthorizedFiles(), [],
+    "a type change rejects the whole batch without granting the earlier file");
+  assert.equal(await window.pathAccess.isAuthorized(externalFile), false);
+  assert.equal(await window.pathAccess.isAuthorized(secondExternalFile), false);
+  assert.equal(window.watcher.getWatchedPath(), root, "the rejected drop does not change the workspace");
 });
 
 test("renderer reload attempts reject stale ACKs and a late ACK after timeout is ignored", async () => {
