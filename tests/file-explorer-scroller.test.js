@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const fs = require("node:fs");
 const { FastDOMNode, loadGlobal } = require("./helpers/runtime");
+const NCEPath = loadGlobal("src/js/core/Path.js", "NCEPath");
 
 const FileExplorerScroller = loadGlobal(
   "src/js/scrollers/FileExplorer.Scroller.js", "FileExplorerScroller",
@@ -186,7 +187,7 @@ test("virtual rows shift with the window and replace only entering rows", () => 
 
 test("flattened tree excludes closed descendants and collapsed project", () => {
   const FileExplorer = loadGlobal("src/js/sidebar/FileExplorer.Sidebar.js", "FileExplorer", {
-    Sidebar: class {}, FileOperations: class {}, window: { api: {} },
+    Sidebar: class {}, FileOperations: class {}, NCEPath, window: { api: {} },
   });
   const explorer = Object.create(FileExplorer.prototype);
   explorer.rootPath = "/root";
@@ -498,7 +499,7 @@ test("twenty thousand visible files mount only viewport rows", () => {
     return fast;
   };
   const FileExplorer = loadGlobal("src/js/sidebar/FileExplorer.Sidebar.js", "FileExplorer", {
-    Sidebar: class {}, FileOperations: class {}, window: { api: {} },
+    Sidebar: class {}, FileOperations: class {}, NCEPath, window: { api: {} },
     document: { createElement: element, createDocumentFragment() { const fragment = element(); fragment.nodeType = 11; return fragment; } },
     FastDOMNode,
     FileIconResolver: loadGlobal("src/js/core/FileIconResolver.js", "FileIconResolver"),
