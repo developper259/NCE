@@ -70,6 +70,13 @@ module.exports = async function exerciseUI() {
     nonEmptyControl.remove();
   }
 
+  if (editor.api.platform === 'darwin') {
+    check(getComputedStyle(editor.titleBar.menubar).display === 'none', 'macOS keeps native menus');
+    check(
+      Number.parseFloat(getComputedStyle(editor.titleBar.root.querySelector('.nce-titlebar-left')).paddingLeft) >= 82,
+      'macOS keeps the native traffic-light drag inset',
+    );
+  }
   editor.titleBar.destroy();
   const commandCalls = [];
   const recentFolderCalls = [];
@@ -103,23 +110,109 @@ module.exports = async function exerciseUI() {
       JSON.stringify(['file', 'edit', 'view', 'go', 'run', 'terminal', 'help']),
     'Windows renderer menus appear in the cross-platform order',
   );
+  const content = titleBar.root.querySelector('.nce-titlebar-content');
+  const waitForStableLayout = expectedWidth => new Promise((resolve, reject) => {
+    let previousGeometry = '';
+    let stableFrames = 0;
+    let frameCount = 0;
+    const sample = () => {
+      const rects = [content, titleBar.menubar, titleBar.title, ...titleBar.menuButtons]
+        .map(node => {
+          const rect = node.getBoundingClientRect();
+          return [rect.left, rect.top, rect.right, rect.bottom, rect.width, rect.height]
+            .map(value => Math.round(value * 100) / 100).join(',');
+        }).join('|');
+      if (window.innerWidth === expectedWidth && rects === previousGeometry) stableFrames++;
+      else stableFrames = 0;
+      previousGeometry = rects;
+      if (stableFrames >= 2) resolve();
+      else if (++frameCount >= 240) reject(Error(
+        `Title Bar layout did not settle at ${expectedWidth}px (viewport=${window.innerWidth}, geometry=${rects})`,
+      ));
+      else requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  const assertMenuGeometry = label => {
+    const area = content.getBoundingClientRect();
+    const menu = titleBar.menubar.getBoundingClientRect();
+    const title = titleBar.title.getBoundingClientRect();
+    const buttons = titleBar.menuButtons.map(button => button.getBoundingClientRect());
+    check(buttons.length === 7, `${label}: seven menus remain present`);
+    check(titleBar.menuButtons.every(button =>
+      button.getClientRects().length > 0 && button.getAttribute('aria-haspopup') === 'true'),
+    `${label}: all seven menus remain visible and accessible`);
+    check(menu.left >= area.left - 1, `${label}: menus stay inside the usable title bar area`);
+    check(menu.right <= title.left + 1,
+      `${label}: menus do not overlap the title (menus=${menu.right}, title=${title.left}, area=${area.left}..${area.right})`);
+    check(menu.right <= area.right + 1, `${label}: menus do not reach native window controls`);
+    check(title.right <= area.right + 1, `${label}: title stays inside the usable title bar area`);
+    check(getComputedStyle(titleBar.title).textOverflow === 'ellipsis', `${label}: title truncates with ellipsis`);
+    check(getComputedStyle(content).webkitAppRegion === 'drag', `${label}: title bar remains draggable`);
+    check(getComputedStyle(titleBar.menubar).webkitAppRegion === 'no-drag', `${label}: menu bar remains interactive`);
+    check(titleBar.menuButtons.every(button => getComputedStyle(button).webkitAppRegion === 'no-drag'),
+      `${label}: menu buttons remain interactive`);
+  };
   const previousWindowSize = { width: window.innerWidth, height: window.innerHeight };
+  for (const width of [800, 860, 861, 980, 981, 1280]) {
+    window.resizeTo(width, previousWindowSize.height);
+    await waitForStableLayout(width);
+    assertMenuGeometry(`Title Bar at ${width}px`);
+  }
+
+  const originalContentStyle = content.style.cssText;
+  for (const [left, width] of [[24, 'calc(100% - 96px)'], [32, 'calc(100% - 700px)']]) {
+    content.style.left = `${left}px`;
+    content.style.right = 'auto';
+    content.style.width = width;
+    await waitForStableLayout(1280);
+    assertMenuGeometry(`Title Bar with Window Controls Overlay inset ${left}px and width ${width}`);
+  }
+  content.style.cssText = originalContentStyle;
+  await waitForStableLayout(1280);
+
+  titleEditor.tabManager.activeFile = {
+    name: 'a-very-long-file-name-that-must-be-truncated-by-the-responsive-titlebar.ts',
+    isVisuallyDirty() { return true; },
+  };
+  titleEditor.fileExplorer.projectName = 'A very long project name '.repeat(12);
+  titleBar.refreshDocumentTitle();
+  check(titleBar.title.textContent.startsWith('● '), 'long file title retains the dirty indicator');
+  check(titleBar.title.scrollWidth > titleBar.title.clientWidth, 'long file and project title is ellipsized');
+  titleEditor.tabManager.activeFile = null;
+  titleBar.refreshDocumentTitle();
+  check(titleBar.title.scrollWidth > titleBar.title.clientWidth, 'long project title is ellipsized');
+  titleEditor.tabManager.activeFile = {
+    name: 'dirty.ts',
+    isVisuallyDirty() { return true; },
+  };
+  titleBar.refreshDocumentTitle();
+
+  const assertDropdownAnchor = id => {
+    const button = titleBar.menuButtons.find(item => item.dataset.menu === id);
+    const group = button.parentElement;
+    const dropdown = button.nextElementSibling;
+    const groupRect = group.getBoundingClientRect();
+    const dropdownRect = dropdown.getBoundingClientRect();
+    check(!dropdown.hidden, `${id} dropdown opens at minimum width`);
+    check(Math.abs(dropdownRect.left - groupRect.left) <= 1, `${id} dropdown remains aligned to its menu`);
+    check(Math.abs(dropdownRect.top - groupRect.bottom + 1) <= 1, `${id} dropdown remains below its menu`);
+    check(dropdownRect.right <= window.innerWidth + 1, `${id} dropdown stays within the window`);
+    check(getComputedStyle(dropdown).webkitAppRegion === 'no-drag', `${id} dropdown remains interactive`);
+  };
   window.resizeTo(800, previousWindowSize.height);
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  const lastMenuBounds = titleBar.menuButtons.at(-1).getBoundingClientRect();
-  const titleBounds = titleBar.title.getBoundingClientRect();
-  const menuWidths = titleBar.menuButtons
-    .map(button => button.getBoundingClientRect().width)
-    .join(', ');
-  const menusFit = lastMenuBounds.right <= titleBounds.left + 1;
-  const menuLayout = [
-    `menus end at ${lastMenuBounds.right}px; title starts at ${titleBounds.left}px`,
-    `viewport ${window.innerWidth}px`,
-    `button padding ${getComputedStyle(titleBar.menuButtons[0]).paddingLeft}`,
-    `button widths [${menuWidths}]px`,
-  ].join('; ');
+  await waitForStableLayout(800);
+  titleBar.openMenu('go');
+  assertDropdownAnchor('go');
+  titleBar.openMenu('run');
+  assertDropdownAnchor('run');
+  window.resizeTo(860, previousWindowSize.height);
+  await waitForStableLayout(860);
+  assertDropdownAnchor('run');
+  titleBar.closeMenus({ restoreFocus: false });
   window.resizeTo(previousWindowSize.width, previousWindowSize.height);
-  check(menusFit, `seven menus fit before the centered title at minimum width (${menuLayout})`);
+  await waitForStableLayout(previousWindowSize.width);
+
   titleBar.openMenu('go');
   check(
     Array.from(titleBar.root.querySelector('[data-menu-panel="go"]')?.querySelectorAll('.nce-titlebar-menu-item') || [])

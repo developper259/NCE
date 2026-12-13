@@ -6,7 +6,10 @@
   width: env(titlebar-area-width, 100%);
   height: var(--titlebar-controls-height);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(120px, 1fr) minmax(0, 1fr);
+  grid-template-columns:
+    minmax(max-content, 1fr)
+    minmax(0, 1fr)
+    minmax(0, 1fr);
   align-items: center;
   min-width: 0;
   color: var(--titlebar-text);
@@ -266,8 +269,3 @@ html[data-platform="darwin"] .nce-titlebar-menubar {
   }
 }
 
-@media (max-width: 860px) {
-  .nce-titlebar-content {
-    grid-template-columns: minmax(0, 1fr) minmax(100px, 1fr) minmax(0, 1fr);
-  }
-}
