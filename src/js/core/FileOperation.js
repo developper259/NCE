@@ -27,6 +27,18 @@ class FileOperations {
     return window.api.moveEntry(sourcePath, destPath);
   }
 
+  async transferEntries(mode, entries) {
+    return window.api.transferEntries(mode, entries);
+  }
+
+  async removeEntries(action, paths) {
+    return window.api.removeEntries(action, paths);
+  }
+
+  async duplicateEntries(paths) {
+    return window.api.duplicateEntries(paths);
+  }
+
   async duplicate(targetPath) {
     return window.api.duplicateEntry(targetPath);
   }

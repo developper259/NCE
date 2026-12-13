@@ -599,6 +599,41 @@ test("the Delete shortcuts are scoped to a focused Explorer row", () => {
   }), false);
 });
 
+test("grouped removal is one IPC call and retains failed selections after partial success", async () => {
+  const fixture = deleteExplorerFixture({ confirmMoveToTrash: false });
+  const first = { name: "first.js", path: "/project/first.js", type: "file" };
+  const second = { name: "second.js", path: "/project/second.js", type: "file" };
+  const calls = [];
+  const notices = [];
+  fixture.explorer.notifyUser = (...notice) => { notices.push(notice); };
+  fixture.explorer.files = [first, second];
+  fixture.explorer.selectedPaths = new Set([first.path, second.path]);
+  fixture.explorer.refreshFolders = async (paths) => { fixture.explorer.refreshFolderCalls.push(...paths); };
+  fixture.explorer.fileOperations.removeEntries = async (action, paths) => {
+    calls.push([action, paths]);
+    return {
+      success: false,
+      results: [
+        { sourcePath: first.path, success: true },
+        { sourcePath: second.path, success: false, code: "PERMISSION_DENIED" },
+      ],
+    };
+  };
+
+  const outcome = await fixture.explorer.removeSelectedEntries([first, second], "trash");
+  assert.equal(outcome, false);
+  assert.equal(calls.length, 1);
+  assert.deepEqual([calls[0][0], Array.from(calls[0][1])], [
+    "trash",
+    [first.path, second.path],
+  ]);
+  assert.deepEqual(fixture.prepareCalls, [first.path, second.path]);
+  assert.equal(notices.length, 1, JSON.stringify(notices));
+  assert.match(notices[0][2], /1 item removed; 1 could not be removed/);
+  assert.equal(fixture.explorer.selectedPaths.has(first.path), false);
+  assert.equal(fixture.explorer.selectedPaths.has(second.path), true);
+});
+
 test("a Trash symlink entry follows the same operation path without recursive fallback", async () => {
   const symlink = { name: "linked-folder", path: "/project/linked-folder", type: "file" };
   const fixture = deleteExplorerFixture({ file: symlink });

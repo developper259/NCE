@@ -1,8 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const path = require("node:path");
-const { loadGlobals } = require("./helpers/runtime");
+const { loadGlobal, loadGlobals } = require("./helpers/runtime");
 const { FakeElement, createDocument, createWindow, fileNode } = require("./helpers/execution-dom");
+const NCEPath = loadGlobal("src/js/core/Path.js", "NCEPath");
 
 /**
  * Argument parsing, the Run with Arguments dialog, and Run in Terminal.
@@ -24,7 +25,7 @@ const RUN_SCRIPTS = [
 function loadRun(exportName) {
   const document = createDocument();
   const window = createWindow();
-  return loadGlobals(RUN_SCRIPTS, exportName, { document, window });
+  return loadGlobals(RUN_SCRIPTS, exportName, { document, window, NCEPath });
 }
 
 // ---- the dialog -----------------------------------------------------------
@@ -55,6 +56,29 @@ test("the dialog opens with the last arguments for the file", async () => {
 
   dialog.close(null);
   assert.equal(await pending, null);
+});
+
+test("ExecutionManager rebases live run identity and remembered args when paths move", () => {
+  const ExecutionManager = loadRun("ExecutionManager");
+  const record = {
+    path: "/project/src/task.js",
+    runId: "run-1",
+    state: "running",
+    args: ["--watch"],
+  };
+  const notifications = [];
+  const manager = Object.assign(Object.create(ExecutionManager.prototype), {
+    records: new Map([[record.path, record]]),
+    lastArguments: new Map([[record.path, ["--watch"]]]),
+    notify() { notifications.push(true); },
+  });
+
+  assert.equal(manager.rebasePath("/project/src", "/project/common/src"), true);
+  assert.equal(manager.records.has("/project/src/task.js"), false);
+  assert.equal(manager.records.get("/project/common/src/task.js"), record);
+  assert.equal(record.path, "/project/common/src/task.js");
+  assert.deepEqual(manager.argumentsFor("/project/common/src/task.js"), ["--watch"]);
+  assert.equal(notifications.length, 1);
 });
 
 test("Run resolves with the typed text, untouched", async () => {

@@ -147,6 +147,7 @@ class tabManager {
       }
       file.path = NCEPath.rebase(file.path, oldPath, newPath);
       file.name = NCEPath.basename(file.path);
+      file.deletedFromDisk = false;
       changed = true;
       await this.editor.highlightController.changeLanguage(
         file,
@@ -157,6 +158,7 @@ class tabManager {
     }
 
     if (changed) {
+      this.editor.executionManager?.rebasePath?.(oldPath, newPath);
       this.editor.lspController?.handleRenamedPaths?.(oldPath, newPath);
       this.editor.fileExplorer.setActiveFile(
         this.activeFile?.path || (["picture", "markdown"].includes(this.activeTab?.type) ? this.activeTab.path : null),

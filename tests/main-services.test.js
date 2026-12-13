@@ -2771,6 +2771,178 @@ test("FileManager mutation safety, cache invalidation and nested creation", asyn
   }
 });
 
+test("FileManager batch transfers stay in the active workspace and never overwrite", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-batch-transfer-"));
+  const outside = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-batch-outside-"));
+  const manager = new FileManager({ watcher: { getWatchedPath: () => root } });
+  try {
+    const source = path.join(root, "source.txt");
+    const sourceFolder = path.join(root, "assets");
+    const destinationFolder = path.join(root, "destination");
+    const existing = path.join(destinationFolder, "existing.txt");
+    await fsp.mkdir(sourceFolder);
+    await fsp.mkdir(destinationFolder);
+    await fsp.writeFile(source, "source data");
+    await fsp.writeFile(existing, "keep this");
+    await fsp.writeFile(path.join(sourceFolder, "image.txt"), "image");
+
+    const copied = await manager.transferEntries("copy", [
+      { sourcePath: source, destinationPath: path.join(destinationFolder, "source.txt") },
+      { sourcePath: sourceFolder, destinationPath: path.join(destinationFolder, "assets") },
+      { sourcePath: source, destinationPath: existing },
+      { sourcePath: path.join(root, ".nce"), destinationPath: path.join(destinationFolder, "internal") },
+      { sourcePath: source, destinationPath: path.join(outside, "escape.txt") },
+    ]);
+    assert.equal(copied.success, false);
+    assert.deepEqual(copied.results.map(({ success, code }) => [success, code]), [
+      [true, undefined],
+      [true, undefined],
+      [false, "SKIPPED"],
+      [false, "OUTSIDE_WORKSPACE"],
+      [false, "OUTSIDE_WORKSPACE"],
+    ]);
+    assert.equal(copied.results[2].skipped, true);
+    assert.equal(await fsp.readFile(existing, "utf8"), "keep this");
+    assert.equal(await fsp.readFile(path.join(destinationFolder, "source.txt"), "utf8"), "source data");
+    assert.equal(await fsp.readFile(path.join(destinationFolder, "assets", "image.txt"), "utf8"), "image");
+    assert.equal(await fsp.readFile(source, "utf8"), "source data");
+
+    const moved = await manager.transferEntries("move", [
+      { sourcePath: source, destinationPath: path.join(destinationFolder, "moved.txt") },
+    ]);
+    assert.equal(moved.success, true);
+    assert.equal(await fsp.readFile(path.join(destinationFolder, "moved.txt"), "utf8"), "source data");
+    await assert.rejects(fsp.stat(source), { code: "ENOENT" });
+
+    const outsideFile = path.join(outside, "secret.txt");
+    await fsp.writeFile(outsideFile, "secret");
+    const escapingLink = path.join(root, "external-link.txt");
+    let symlinkSupported = true;
+    try { await fsp.symlink(outsideFile, escapingLink); }
+    catch { symlinkSupported = false; }
+    if (symlinkSupported) {
+      const rejected = await manager.transferEntries("copy", [
+        { sourcePath: escapingLink, destinationPath: path.join(destinationFolder, "secret.txt") },
+      ]);
+      assert.equal(rejected.results[0].code, "OUTSIDE_WORKSPACE");
+      assert.equal(await fsp.readFile(outsideFile, "utf8"), "secret");
+    }
+
+    const invalid = await manager.transferEntries("copy", [
+      { sourcePath: root, destinationPath: path.join(destinationFolder, "workspace") },
+    ]);
+    assert.equal(invalid.results[0].code, "OUTSIDE_WORKSPACE");
+    assert.equal((await manager.transferEntries("move", new Array(1001).fill({}))).code, "INVALID_OPERATION");
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+    await fsp.rm(outside, { recursive: true, force: true });
+  }
+});
+
+test("batch transfer conflicts support Keep Both, Skip, Cancel and shared choices", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-transfer-conflicts-"));
+  const manager = new FileManager({ watcher: { getWatchedPath: () => root } });
+  try {
+    const sources = [];
+    for (const [index, content] of ["one", "two", "three"].entries()) {
+      const source = path.join(root, `source-${index}.txt`);
+      await fsp.writeFile(source, content);
+      sources.push(source);
+    }
+    const destination = path.join(root, "target.txt");
+    await fsp.writeFile(destination, "keep existing");
+    let promptCount = 0;
+    manager.requestTransferConflictDecision = async () => {
+      promptCount++;
+      return { action: "keep-both", applyToRemaining: true };
+    };
+
+    const keepBoth = await manager.transferEntries("copy", sources.map((sourcePath) => ({
+      sourcePath,
+      destinationPath: destination,
+    })));
+    assert.equal(keepBoth.success, true);
+    assert.equal(promptCount, 1);
+    assert.deepEqual(keepBoth.results.map((item) => path.basename(item.destinationPath)), [
+      "target copy.txt",
+      "target copy 2.txt",
+      "target copy 3.txt",
+    ]);
+    assert.deepEqual(await Promise.all(keepBoth.results.map((item) =>
+      fsp.readFile(item.destinationPath, "utf8"),
+    )), ["one", "two", "three"]);
+    assert.equal(await fsp.readFile(destination, "utf8"), "keep existing");
+
+    const skipDestination = path.join(root, "skip.txt");
+    await fsp.writeFile(skipDestination, "preserve");
+    manager.requestTransferConflictDecision = async () => ({
+      action: "skip",
+      applyToRemaining: true,
+    });
+    const skipped = await manager.transferEntries("copy", [
+      { sourcePath: sources[0], destinationPath: skipDestination },
+    ]);
+    assert.equal(skipped.results[0].skipped, true);
+    assert.equal(await fsp.readFile(skipDestination, "utf8"), "preserve");
+
+    const cancelDestination = path.join(root, "cancel.txt");
+    await fsp.writeFile(cancelDestination, "preserve");
+    const afterCancel = path.join(root, "after-cancel.txt");
+    manager.requestTransferConflictDecision = async () => ({
+      action: "cancel",
+      applyToRemaining: false,
+    });
+    const canceled = await manager.transferEntries("copy", [
+      { sourcePath: sources[0], destinationPath: cancelDestination },
+      { sourcePath: sources[1], destinationPath: afterCancel },
+    ]);
+    assert.equal(canceled.results[0].canceled, true);
+    assert.equal(canceled.results[1].canceled, true);
+    await assert.rejects(fsp.stat(afterCancel), { code: "ENOENT" });
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("batch duplicate and removal validate workspace membership and return per-item results", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-batch-management-"));
+  const outside = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-batch-management-outside-"));
+  const removed = [];
+  const manager = new FileManager(
+    { watcher: { getWatchedPath: () => root } },
+    async (targetPath) => {
+      removed.push(targetPath);
+      await fsp.rm(targetPath, { recursive: true, force: true });
+    },
+  );
+  try {
+    const first = path.join(root, "first.txt");
+    const second = path.join(root, "second.txt");
+    await fsp.writeFile(first, "first");
+    await fsp.writeFile(second, "second");
+    const duplicate = await manager.duplicateEntries([first, second, path.join(outside, "secret.txt")]);
+    assert.deepEqual(duplicate.results.map(({ success, code }) => [success, code]), [
+      [true, undefined],
+      [true, undefined],
+      [false, "OUTSIDE_WORKSPACE"],
+    ]);
+    assert.equal(await fsp.readFile(duplicate.results[0].path, "utf8"), "first");
+    assert.equal(await fsp.readFile(duplicate.results[1].path, "utf8"), "second");
+
+    const removal = await manager.removeEntries("trash", [first, second, root]);
+    assert.deepEqual(removal.results.map(({ success, code }) => [success, code]), [
+      [true, undefined],
+      [true, undefined],
+      [false, "OUTSIDE_WORKSPACE"],
+    ]);
+    assert.deepEqual(removed, [first, second]);
+    assert.equal((await fsp.stat(duplicate.results[0].path)).isFile(), true);
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+    await fsp.rm(outside, { recursive: true, force: true });
+  }
+});
+
 test("FileManager moves files and folders to the native Trash operation", async () => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-trash-contract-"));
   const calls = [];

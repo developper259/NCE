@@ -658,7 +658,7 @@ class FileExplorer extends Sidebar {
       if (selectedEntries.length > 1) {
         this.editor.contextMenuManager.openContextMenu(
           "file-explorer-selection",
-          selectedEntries,
+          this.getNormalizedEntries(selectedEntries),
         );
       } else {
         this.editor.contextMenuManager.openContextMenu(
@@ -849,6 +849,7 @@ class FileExplorer extends Sidebar {
     fileItem.setAttribute("aria-selected", String(selected));
     fileItem.toggleClass("selected", selected);
     fileItem.toggleClass("keyboard-focused", keyboardFocused);
+    fileItem.toggleClass("cut", this.isCutPath(key));
     if (file.type === "folder")
       fileItem.setAttribute("aria-expanded", String(file.expanded === true));
     fileItem.setCSSVariable("--depth", depth);
@@ -1076,6 +1077,21 @@ class FileExplorer extends Sidebar {
       return finish();
     }
 
+    if (primary && ["c", "x"].includes(event.key.toLowerCase())) {
+      const entries = this.getOperationEntries();
+      if (entries.length)
+        this.setClipboard(entries, event.key.toLowerCase() === "x" ? "cut" : "copy");
+      return finish();
+    }
+
+    if (primary && event.key.toLowerCase() === "v") {
+      if (this.clipboard) {
+        const targetEntry = this.getFocusedEntry();
+        void this.pasteEntry(targetEntry || this.rootPath);
+      }
+      return finish();
+    }
+
     if (event.key === "ArrowUp" || event.key === "ArrowDown" ||
         event.key === "Home" || event.key === "End") {
       if (!this.visibleRows.length) return false;
@@ -1265,6 +1281,22 @@ class FileExplorer extends Sidebar {
       this.focusedPath = null;
       changed = true;
     }
+    if (this.clipboard) {
+      const entries = this.clipboard.entries || [this.clipboard];
+      const remaining = entries.filter((entry) =>
+        !NCEPath.isInside(entry?.path, removedPath),
+      );
+      if (remaining.length !== entries.length) {
+        changed = true;
+        if (remaining.length === 0) this.clipboard = null;
+        else {
+          this.clipboard.entries = remaining;
+          this.clipboard.path = remaining[0].path;
+          this.clipboard.name = remaining[0].name;
+          this.clipboard.type = remaining[0].type;
+        }
+      }
+    }
     if (changed) this.updateMountedSelectionState();
     return changed;
   }
@@ -1278,6 +1310,7 @@ class FileExplorer extends Sidebar {
       row.setAttribute?.("aria-selected", String(selected));
       row.classList?.toggle?.("selected", selected);
       row.classList?.toggle?.("keyboard-focused", this.focusedPath === key);
+      row.classList?.toggle?.("cut", this.isCutPath(key));
     }
     const activeIndex = this.visibleRowIndexByPath?.get(this.focusedPath);
     const activeRow = Number.isInteger(activeIndex)
@@ -1308,6 +1341,75 @@ class FileExplorer extends Sidebar {
     return entries;
   }
 
+  getNormalizedEntries(entries = this.getSelectedEntries()) {
+    if (!Array.isArray(entries)) return [];
+    const unique = [];
+    const seen = new Set();
+    for (const entry of entries) {
+      if (!entry || !["file", "folder"].includes(entry.type) || entry.isNew ||
+          typeof entry.path !== "string" || !entry.path ||
+          !this.rootPath || !NCEPath.isInside(entry.path, this.rootPath) ||
+          NCEPath.equals(entry.path, this.rootPath)) continue;
+      const key = this.pathKey(entry.path);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      unique.push(entry);
+    }
+    const selectedFolders = unique
+      .filter((entry) => entry.type === "folder")
+      .map((entry) => this.pathKey(entry.path));
+    return unique.filter((entry) => !selectedFolders.some((folderPath) =>
+      folderPath !== this.pathKey(entry.path) &&
+      NCEPath.isInside(entry.path, folderPath),
+    ));
+  }
+
+  getFocusedEntry() {
+    if (!this.focusedPath) return null;
+    const index = this.visibleRowIndexByPath?.get(this.focusedPath);
+    return (Number.isInteger(index) ? this.visibleRows?.[index]?.file : null) ||
+      this.getSelectedEntries().find((entry) => this.pathKey(entry.path) === this.focusedPath) ||
+      null;
+  }
+
+  getOperationEntries() {
+    const selected = this.getNormalizedEntries();
+    if (selected.length > 0) return selected;
+    const focused = this.getFocusedEntry();
+    return focused ? this.getNormalizedEntries([focused]) : [];
+  }
+
+  isCutPath(pathKey) {
+    if (this.clipboard?.mode !== "cut") return false;
+    return (this.clipboard.entries || [this.clipboard]).some((entry) =>
+      this.pathKey(entry?.path) === pathKey,
+    );
+  }
+
+  setClipboardSelection(mode) {
+    const entries = this.getOperationEntries();
+    return this.setClipboard(entries, mode);
+  }
+
+  rebaseClipboardPaths(oldPath, newPath) {
+    if (!this.clipboard) return false;
+    const entries = this.clipboard.entries || [this.clipboard];
+    let changed = false;
+    for (const entry of entries) {
+      if (!NCEPath.isInside(entry.path, oldPath)) continue;
+      entry.path = NCEPath.rebase(entry.path, oldPath, newPath);
+      entry.name = NCEPath.basename(entry.path);
+      changed = true;
+    }
+    if (this.clipboard.path && NCEPath.isInside(this.clipboard.path, oldPath)) {
+      this.clipboard.path = NCEPath.rebase(this.clipboard.path, oldPath, newPath);
+      this.clipboard.name = NCEPath.basename(this.clipboard.path);
+      changed = true;
+    }
+    if (changed) this.updateMountedSelectionState();
+    return changed;
+  }
+
   rebaseSelectionPaths(oldPath, newPath) {
     const oldKey = this.pathKey(oldPath);
     const newKey = this.pathKey(newPath);
@@ -1323,6 +1425,7 @@ class FileExplorer extends Sidebar {
       }
     }
     this.selectedPaths = rebased;
+    this.rebaseClipboardPaths(oldPath, newPath);
     if (this.selectionAnchorPath &&
         NCEPath.isInside(this.selectionAnchorPath, oldKey)) {
       this.selectionAnchorPath = this.pathKey(
@@ -1520,6 +1623,15 @@ class FileExplorer extends Sidebar {
       for (const file of files) {
         if (NCEPath.equals(file.path, folderPath) && file.type === "folder") {
           file.expanded = !file.expanded;
+          if (!file.expanded) {
+            if (this.focusedPath && !NCEPath.equals(this.focusedPath, folderPath) &&
+                NCEPath.isInside(this.focusedPath, folderPath))
+              this.focusedPath = this.pathKey(folderPath);
+            if (this.selectionAnchorPath &&
+                !NCEPath.equals(this.selectionAnchorPath, folderPath) &&
+                NCEPath.isInside(this.selectionAnchorPath, folderPath))
+              this.selectionAnchorPath = this.pathKey(folderPath);
+          }
           if (
             file.expanded &&
             (!file.children || file.children.length === 0 ||
@@ -1990,7 +2102,9 @@ class FileExplorer extends Sidebar {
       return Promise.resolve({ confirmed: false, dontAskAgain: false });
     }
 
-    const isFolder = file.type === "folder";
+    const entries = Array.isArray(file) ? file : [file];
+    const isMultiple = entries.length > 1;
+    const isFolder = !isMultiple && entries[0]?.type === "folder";
     const isTrash = action === "trash";
     this.deleteDialog.setAttribute("data-mode", isTrash ? "trash" : "permanent");
     this.deleteDialogTitle.textContent = isTrash
@@ -1999,18 +2113,25 @@ class FileExplorer extends Sidebar {
     this.deleteDialogSubtitle.hidden = isTrash;
     this.deleteDialogSubtitle.textContent = "This action cannot be undone.";
     this.deleteDialogSubtitle.removeAttribute("aria-live");
-    this.deleteDialogMessage.textContent = isTrash
-      ? isFolder
-        ? "Move this folder and its contents to the Trash?"
-        : "Move this file to the Trash?"
-      : isFolder
-        ? "Permanently delete this folder? All files and subfolders inside will also be permanently deleted."
-        : "Permanently delete this file?";
+    this.deleteDialogMessage.textContent = isMultiple
+      ? isTrash
+        ? `Move these ${entries.length} items and their contents to the Trash?`
+        : `Permanently delete these ${entries.length} items and their contents?`
+      : isTrash
+        ? isFolder
+          ? "Move this folder and its contents to the Trash?"
+          : "Move this file to the Trash?"
+        : isFolder
+          ? "Permanently delete this folder? All files and subfolders inside will also be permanently deleted."
+          : "Permanently delete this file?";
     this.deleteDialogItemIcon.className = isFolder
       ? "fi fi-rr-folder file-explorer-delete-folder-icon"
       : "fi fi-rr-file file-explorer-delete-file-icon";
-    this.deleteDialogItemName.textContent = file.name;
-    this.deleteDialogItemName.title = file.name;
+    const itemLabel = isMultiple
+      ? `${entries.length} items selected`
+      : entries[0]?.name || NCEPath.basename(entries[0]?.path || "");
+    this.deleteDialogItemName.textContent = itemLabel;
+    this.deleteDialogItemName.title = itemLabel;
     this.deleteDialogCheckboxLabel.hidden = !isTrash;
     this.deleteDialogDeleteButton.textContent = isTrash
       ? "Move to Trash"
@@ -2111,11 +2232,21 @@ class FileExplorer extends Sidebar {
     if (!backspaceDelete && !deleteKey) return false;
     const key = this.getTreeFocusPath(event);
     if (!key) return false;
-    const file = this.visibleRowByPath?.get(key);
+    const index = this.visibleRowIndexByPath?.get(key);
+    const focusedFile = Number.isInteger(index)
+      ? this.visibleRows?.[index]?.file
+      : this.visibleRowByPath?.get(event.target?.closest?.(".file-item")?.dataset?.path) || null;
+    const selected = this.getNormalizedEntries(this.getSelectedEntries());
+    const entries = selected.length > 1
+      ? selected
+      : selected.length === 1 ? selected : focusedFile ? [focusedFile] : [];
+    const file = entries[0];
     if (!file) return false;
     event.preventDefault();
     event.stopPropagation?.();
-    if (event.shiftKey) void this.permanentlyDelete(file);
+    const action = event.shiftKey ? "permanent-delete" : "trash";
+    if (entries.length > 1) void this.removeSelectedEntries(entries, action);
+    else if (action === "permanent-delete") void this.permanentlyDelete(file);
     else void this.moveToTrash(file);
     return true;
   }
@@ -2289,6 +2420,121 @@ class FileExplorer extends Sidebar {
     return promise;
   }
 
+  removeSelectedEntries(entries = this.getOperationEntries(), action = "trash") {
+    const normalized = this.getNormalizedEntries(entries);
+    if (normalized.length === 0) return Promise.resolve(false);
+    if (normalized.length === 1)
+      return this.runFileRemoval(normalized[0], action);
+    return this.runFileRemovalGroup(normalized, action);
+  }
+
+  runFileRemovalGroup(entries, action) {
+    if (!this.rootPath || this.workspaceSwitching || this.deleteExplorerDestroyed ||
+        !["trash", "permanent-delete"].includes(action)) return Promise.resolve(false);
+    if (this.pendingDeleteOperation) return Promise.resolve(false);
+    const rootPath = this.rootPath;
+    const generation = this.deleteWorkspaceGeneration || 0;
+    const key = entries.map((entry) => this.pathKey(entry.path)).join("\n");
+    let promise;
+    promise = this.performFileRemovalGroup(entries, action, rootPath, generation)
+      .catch((error) => {
+        console.error("Error deleting selected entries:", error);
+        this.notifyUser(
+          "error",
+          "Removal failed",
+          error?.message || "The selected items could not be removed.",
+        );
+        return false;
+      })
+      .finally(() => {
+        if (this.pendingDeleteOperation?.promise === promise)
+          this.pendingDeleteOperation = null;
+      });
+    this.pendingDeleteOperation = { path: key, action, promise };
+    return promise;
+  }
+
+  async performFileRemovalGroup(entries, action, rootPath, generation) {
+    if (!this.isDeleteRequestCurrent(rootPath, generation)) return false;
+    const confirmTrash = action === "trash" &&
+      SETTINGS_GET("files.confirmMoveToTrash") !== false;
+    const confirmPermanent = action === "permanent-delete" &&
+      (entries.some((entry) => entry.type === "folder") ||
+        SETTINGS_GET("files.confirmPermanentDelete") !== false);
+    const needsConfirmation = confirmTrash || confirmPermanent;
+    if (needsConfirmation) {
+      const confirmation = await this.showDeleteConfirmation(entries, { action });
+      if (!this.isDeleteRequestCurrent(rootPath, generation) || !confirmation?.confirmed)
+        return false;
+      if (action === "trash") {
+        const preferenceSaved = await this.persistDeleteConfirmationChoice(
+          "files.confirmMoveToTrash",
+          confirmation,
+        );
+        if (confirmation.dontAskAgain && !preferenceSaved) {
+          this.notifyUser(
+            "warning",
+            "Confirmation preference not saved",
+            "The preference could not be saved. No items were moved, and confirmations remain enabled.",
+          );
+          return false;
+        }
+      }
+    }
+
+    for (const entry of entries) {
+      if (typeof this.editor.tabManager.prepareFilesForDeletion === "function" &&
+          !(await this.editor.tabManager.prepareFilesForDeletion(entry.path))) return false;
+      if (!this.isDeleteRequestCurrent(rootPath, generation)) return false;
+    }
+
+    entries.forEach((entry) => this.markLocalRemovalTarget(entry.path));
+    if (needsConfirmation) this.showDeleteProgress(action);
+    let result;
+    try {
+      result = await this.fileOperations.removeEntries(
+        action,
+        entries.map((entry) => entry.path),
+      );
+    } catch (error) {
+      console.warn("Batch file removal IPC failed", { action, code: error?.code || "IPC_ERROR" });
+      result = { success: false, results: [] };
+    } finally {
+      if (needsConfirmation) this.closeDeleteProgress();
+    }
+
+    const results = Array.isArray(result?.results) ? result.results : [];
+    const successful = results.filter((item) => item.success && !item.noOp);
+    const successfulPaths = new Set(successful.map((item) => this.pathKey(item.sourcePath)));
+    const failures = results.filter((item) => !item.success);
+    const failureCount = Math.max(failures.length, entries.length - results.length);
+    for (const entry of entries) {
+      if (!successfulPaths.has(this.pathKey(entry.path))) {
+        this.clearLocalRemovalTarget(entry.path);
+        continue;
+      }
+      this.editor.agent?.fileKnowledge?.invalidateFile?.(
+        entry.path,
+        null,
+        "external_unlink",
+      );
+      this.editor.quickOpen?.invalidate?.(rootPath);
+      this.editor.tabManager.markFileAsDeleted(entry.path);
+      this.removePathsFromSelection(entry.path);
+    }
+    if (this.isDeleteRequestCurrent(rootPath, generation) && successful.length > 0) {
+      await this.refreshFolders(successful.map((item) => NCEPath.dirname(item.sourcePath)));
+    }
+    if (failureCount > 0) {
+      this.notifyUser(
+        "warning",
+        "Removal partially completed",
+        `${successful.length} item${successful.length === 1 ? "" : "s"} removed; ${failureCount} could not be removed.`,
+      );
+    }
+    return failureCount === 0 && successful.length === entries.length;
+  }
+
   async performFileRemoval(file, action, rootPath, generation) {
     if (!this.isDeleteRequestCurrent(rootPath, generation)) return false;
 
@@ -2328,6 +2574,7 @@ class FileExplorer extends Sidebar {
 
     if (needsConfirmation) this.showDeleteProgress(action);
     let result;
+    this.markLocalRemovalTarget(file.path);
     try {
       result = action === "trash"
         ? await this.fileOperations.moveToTrash(file.path)
@@ -2348,6 +2595,7 @@ class FileExplorer extends Sidebar {
       if (needsConfirmation) this.closeDeleteProgress();
     }
     if (!result?.success) {
+      this.clearLocalRemovalTarget(file.path);
       if (result?.code === "SOURCE_NOT_FOUND") return false;
       const message = result?.error || (action === "trash"
         ? "Unable to move the item to the Trash."
@@ -2371,151 +2619,206 @@ class FileExplorer extends Sidebar {
     }
 
     const removedPath = file.path;
-    clearTimeout(this.localRemovalTargets.get(removedPath));
-    let removalTimer;
-    removalTimer = setTimeout(() => {
-      if (this.localRemovalTargets.get(removedPath) === removalTimer)
-        this.localRemovalTargets.delete(removedPath);
-    }, 5000);
-    removalTimer?.unref?.();
-    this.localRemovalTargets.set(removedPath, removalTimer);
     this.editor.quickOpen?.invalidate?.(rootPath);
     this.editor.tabManager.markFileAsDeleted(file.path);
+    this.removePathsFromSelection(removedPath);
     if (this.isDeleteRequestCurrent(rootPath, generation))
       await this.refreshFolder(NCEPath.dirname(file.path));
     return true;
   }
 
-  setClipboard(file, mode) {
+  setClipboard(fileOrEntries, mode) {
+    if (!["cut", "copy"].includes(mode)) return false;
+    const sourceEntries = Array.isArray(fileOrEntries)
+      ? fileOrEntries
+      : fileOrEntries ? [fileOrEntries] : [];
+    const entries = this.getNormalizedEntries(sourceEntries).map((entry) => ({
+      path: entry.path,
+      type: entry.type,
+      name: entry.name || NCEPath.basename(entry.path),
+    }));
+    if (entries.length === 0) return false;
     this.clipboard = {
-      path: file.path,
-      type: file.type,
-      name: file.name,
+      ...entries[0],
       mode,
+      entries,
     };
+    this.updateMountedSelectionState();
+    return true;
   }
 
-  async pasteEntry(targetFolderPath) {
-    if (!this.clipboard || !targetFolderPath) return;
+  resolvePasteDestination(target) {
+    if (!this.rootPath) return null;
+    if (target && typeof target === "object" && target.path) {
+      return target.type === "file" ? NCEPath.dirname(target.path) : target.path;
+    }
+    if (typeof target !== "string" || !target) return this.rootPath;
+    const rowIndex = this.visibleRowIndexByPath?.get(this.pathKey(target));
+    const entry = Number.isInteger(rowIndex) ? this.visibleRows?.[rowIndex]?.file : null;
+    if (entry?.type === "file") return NCEPath.dirname(entry.path);
+    return target;
+  }
 
-    if (
-      this.clipboard.type === "folder" &&
-      (targetFolderPath === this.clipboard.path ||
-        NCEPath.isInside(targetFolderPath, this.clipboard.path))
-    ) {
-      this.notifyUser("error", "Cannot paste folder", "You can't paste a folder into itself.", {
-        fallbackMessage: "You can't paste a folder into itself.",
-      });
+  joinPath(parentPath, name) {
+    const separator = String(parentPath).includes("\\") ? "\\" : "/";
+    return `${parentPath}${parentPath.endsWith(separator) ? "" : separator}${name}`;
+  }
+
+  markLocalRemovalTarget(removedPath) {
+    clearTimeout(this.localRemovalTargets.get(removedPath));
+    let timer;
+    timer = setTimeout(() => {
+      if (this.localRemovalTargets.get(removedPath) === timer)
+        this.localRemovalTargets.delete(removedPath);
+    }, 5000);
+    timer?.unref?.();
+    this.localRemovalTargets.set(removedPath, timer);
+  }
+
+  clearLocalRemovalTarget(removedPath) {
+    const timer = this.localRemovalTargets.get(removedPath);
+    if (!timer) return false;
+    clearTimeout(timer);
+    this.localRemovalTargets.delete(removedPath);
+    return true;
+  }
+
+  async refreshFolders(paths) {
+    const originals = new Map((paths || []).filter(Boolean).map((path) =>
+      [NCEPath.comparisonKey(path), path],
+    ));
+    const unique = [...originals.values()];
+    if (unique.some((path) => NCEPath.equals(path, this.rootPath))) {
+      await this.loadFiles(this.getExpandedPaths(this.files));
+      this.refresh();
       return;
     }
+    await Promise.all(unique.map(async (dirPath) => {
+      const folder = this.findFileByPath(this.files, dirPath);
+      if (!folder || folder.type !== "folder") return;
+      if (folder.expanded) folder.children = await this.loadFolderContent(dirPath);
+      else this.staleFolderPaths.add(this.pathKey(dirPath));
+    }));
+    this.refresh();
+  }
 
-    const separator = String(targetFolderPath).includes("\\") ? "\\" : "/";
-    let destPath = `${targetFolderPath}${targetFolderPath.endsWith(separator) ? "" : separator}${this.clipboard.name}`;
-
-    try {
-      const exists = await this.fileOperations.pathExists(destPath);
-      if (exists) {
-        const isFile = this.clipboard.type === "file";
-        const dotIndex = isFile ? this.clipboard.name.lastIndexOf(".") : -1;
-        const ext = dotIndex > 0 ? this.clipboard.name.slice(dotIndex) : "";
-        const base =
-          dotIndex > 0
-            ? this.clipboard.name.slice(0, dotIndex)
-            : this.clipboard.name;
-        destPath = `${targetFolderPath}${targetFolderPath.endsWith(separator) ? "" : separator}${base} copy${ext}`;
+  async pasteEntry(target = null) {
+    if (!this.clipboard || !this.rootPath || this.workspaceSwitching) return false;
+    const destinationFolder = this.resolvePasteDestination(target);
+    if (!destinationFolder || !NCEPath.isInside(destinationFolder, this.rootPath)) return false;
+    const clipboardEntries = this.getNormalizedEntries(
+      this.clipboard.entries || [this.clipboard],
+    );
+    if (clipboardEntries.length === 0) {
+      this.clipboard = null;
+      this.updateMountedSelectionState();
+      return false;
+    }
+    for (const entry of clipboardEntries) {
+      if (entry.type === "folder" && NCEPath.isInside(destinationFolder, entry.path)) {
+        this.notifyUser("error", "Cannot paste folder", "You can't paste a folder into itself.", {
+          fallbackMessage: "You can't paste a folder into itself.",
+        });
+        return false;
       }
+    }
 
-      const sourcePath = this.clipboard.path;
-      const sourceFile =
-        this.clipboard.type === "file"
-          ? this.editor.tabManager.getFileByPath?.(sourcePath)
-          : null;
-      let workingCopy;
-      if (sourceFile?.isLoaded && !sourceFile.loadError) {
-        if (sourceFile.loadingState?.status === "loading") {
-          try {
-            await this.editor.fileLoader.waitForFileLoaded(sourceFile);
-          } catch {
-            const message = "The open working copy is not fully loaded and cannot be copied safely.";
-            this.notifyUser("warning", "Working copy not ready", message, {
-              fallbackMessage: message,
-            });
-            return;
+    const mode = this.clipboard.mode === "cut" ? "move" : "copy";
+    const requests = [];
+    for (const entry of clipboardEntries) {
+      const request = {
+        sourcePath: entry.path,
+        destinationPath: this.joinPath(destinationFolder, entry.name || NCEPath.basename(entry.path)),
+      };
+      if (mode === "copy" && entry.type === "file") {
+        const sourceFile = this.editor.tabManager.getFileByPath?.(entry.path);
+        if (sourceFile?.isSaved === false) {
+          if (sourceFile.loadingState?.status === "loading") {
+            try { await this.editor.fileLoader.waitForFileLoaded(sourceFile); }
+            catch {
+              this.notifyUser("warning", "Working copy not ready", "The open working copy could not be copied safely.");
+              return false;
+            }
           }
+          if (!sourceFile.isLoaded || sourceFile.loadError ||
+              typeof sourceFile.serializeContent !== "function") {
+            this.notifyUser("warning", "Working copy not ready", "The open working copy could not be copied safely.");
+            return false;
+          }
+          request.workingCopy = sourceFile.serializeContent();
         }
-        if (typeof sourceFile.serializeContent !== "function") {
-          const message = "The open working copy cannot be copied safely.";
-          this.notifyUser("warning", "Working copy not ready", message, {
-            fallbackMessage: message,
-          });
-          return;
+      }
+      requests.push(request);
+    }
+
+    const rootPath = this.rootPath;
+    if (mode === "move")
+      clipboardEntries.forEach((entry) => this.markLocalRemovalTarget(entry.path));
+    try {
+      const result = await this.fileOperations.transferEntries(mode, requests);
+      const results = Array.isArray(result?.results) ? result.results : [];
+      const successful = results.filter((item) => item.success && !item.noOp);
+      const successfulBySource = new Map(successful.map((item) =>
+        [this.pathKey(item.sourcePath), item],
+      ));
+      const failures = results.filter((item) => !item.success);
+      const failureCount = Math.max(failures.length, requests.length - results.length);
+      const skippedCount = failures.filter((item) => item.skipped).length;
+      const canceledCount = failures.filter((item) => item.canceled).length;
+
+      if (mode === "move") {
+        for (const item of successful) {
+          await this.editor.tabManager.updateFilePath(item.sourcePath, item.destinationPath);
+          if (NCEPath.isInside(this.activeFilePath, item.sourcePath))
+            this.activeFilePath = NCEPath.rebase(this.activeFilePath, item.sourcePath, item.destinationPath);
+          this.rebaseSelectionPaths(item.sourcePath, item.destinationPath);
         }
-        workingCopy = sourceFile.serializeContent();
-      } else if (sourceFile?.isSaved === false) {
-        const message = "The open working copy is not fully loaded and cannot be copied safely.";
-        this.notifyUser("warning", "Working copy not ready", message, {
-          fallbackMessage: message,
-        });
-        return;
-      }
-
-      const result =
-        this.clipboard.mode === "cut"
-          ? await this.fileOperations.move(sourcePath, destPath)
-          : await this.fileOperations.copy(sourcePath, destPath);
-
-      if (!result?.success) {
-        const message = result?.error || "The item could not be pasted.";
-        this.notifyUser("error", "Paste failed", message, {
-          fallbackMessage: message,
-        });
-        return;
-      }
-
-      if (workingCopy !== undefined) {
-        const destination = await this.fileOperations.createFile(
-          NCEPath.dirname(destPath),
-          NCEPath.basename(destPath),
-          workingCopy,
-          true,
+        const currentEntries = this.clipboard?.entries || [];
+        const remaining = currentEntries.filter((entry) =>
+          ![...successfulBySource.values()].some((item) =>
+            this.pathKey(item.destinationPath) === this.pathKey(entry.path),
+          ),
         );
-        if (!destination?.success) {
-          const message = destination?.error || "Unable to persist the working copy.";
-          this.notifyUser("error", "Working copy not saved", message, {
-            fallbackMessage: message,
-          });
-          if (this.clipboard.mode === "cut")
-            await this.editor.tabManager.updateFilePath(sourcePath, destPath);
-          return;
+        if (remaining.length === 0 && successful.length > 0) this.clipboard = null;
+        else if (this.clipboard) {
+          this.clipboard.entries = remaining;
+          const first = this.clipboard.entries[0];
+          if (first) Object.assign(this.clipboard, first);
+        }
+        for (const entry of clipboardEntries) {
+          if (!successfulBySource.has(this.pathKey(entry.path)))
+            this.clearLocalRemovalTarget(entry.path);
         }
       }
 
-      const sourceParent = NCEPath.dirname(sourcePath);
-
-      if (this.clipboard.mode === "cut") {
-        await this.editor.tabManager.updateFilePath(sourcePath, destPath);
-        if (NCEPath.isInside(this.activeFilePath, sourcePath))
-          this.activeFilePath = NCEPath.rebase(
-            this.activeFilePath,
-            sourcePath,
-            destPath,
-          );
-        this.clipboard = null;
-        await this.refreshFolder(sourceParent);
+      const refreshPaths = [];
+      for (const item of successful) {
+        refreshPaths.push(NCEPath.dirname(item.sourcePath), NCEPath.dirname(item.destinationPath));
       }
-
-      await this.refreshFolder(targetFolderPath);
+      if (this.rootPath === rootPath && refreshPaths.length > 0)
+        await this.refreshFolders(refreshPaths);
+      if (failureCount > 0) {
+        const remainingFailureCount = Math.max(0, failureCount - skippedCount - canceledCount);
+        const details = [
+          skippedCount ? `${skippedCount} skipped` : "",
+          canceledCount ? `${canceledCount} canceled` : "",
+          remainingFailureCount ? `${remainingFailureCount} failed` : "",
+        ].filter(Boolean).join(", ");
+        const message = `${successful.length} item${successful.length === 1 ? "" : "s"} completed; ${details || `${failureCount} could not be pasted`}. Existing destinations were kept.`;
+        this.notifyUser("warning", "Paste partially completed", message);
+      }
+      this.updateMountedSelectionState();
+      return failureCount === 0;
     } catch (error) {
-      console.error("Error pasting entry:", error);
-      this.notifyUser(
-        "error",
-        "Paste failed",
-        error?.message || "The item could not be pasted.",
-      );
+      clipboardEntries.forEach((entry) => this.clearLocalRemovalTarget(entry.path));
+      console.error("Error pasting entries:", error);
+      this.notifyUser("error", "Paste failed", error?.message || "The items could not be pasted.");
+      return false;
     }
   }
 
   async duplicateEntry(file) {
+    if (Array.isArray(file)) return this.duplicateEntries(file);
     try {
       const result = await this.fileOperations.duplicate(file.path);
       if (!result?.success) {
@@ -2538,6 +2841,40 @@ class FileExplorer extends Sidebar {
         "Duplicate failed",
         error?.message || "The item could not be duplicated.",
       );
+    }
+  }
+
+  async duplicateEntries(entries = this.getSelectedEntries()) {
+    const normalized = this.getNormalizedEntries(entries);
+    if (normalized.length === 0) return false;
+    if (normalized.length === 1) return this.duplicateEntry(normalized[0]);
+    try {
+      const result = await this.fileOperations.duplicateEntries(
+        normalized.map((entry) => entry.path),
+      );
+      const results = Array.isArray(result?.results) ? result.results : [];
+      const successful = results.filter((item) => item.success && item.path);
+      const failures = results.filter((item) => !item.success);
+      const failureCount = Math.max(failures.length, normalized.length - results.length);
+      if (successful.length > 0 && this.rootPath) {
+        await this.refreshFolders(successful.map((item) => NCEPath.dirname(item.path)));
+        this.selectedPaths = new Set(successful.map((item) => this.pathKey(item.path)));
+        const last = successful[successful.length - 1].path;
+        this.selectionAnchorPath = this.pathKey(last);
+        this.focusPath(last, { select: false });
+      }
+      if (failureCount > 0) {
+        this.notifyUser(
+          "warning",
+          "Duplicate partially completed",
+          `${successful.length} item${successful.length === 1 ? "" : "s"} duplicated; ${failureCount} could not be duplicated.`,
+        );
+      }
+      return failureCount === 0;
+    } catch (error) {
+      console.error("Error duplicating entries:", error);
+      this.notifyUser("error", "Duplicate failed", error?.message || "The items could not be duplicated.");
+      return false;
     }
   }
 }

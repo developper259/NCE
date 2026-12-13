@@ -36,6 +36,7 @@ function makeExplorer({ platform = "linux", files = [], visibleRows = null } = {
     removeAttribute() {},
   };
   explorer.treeLayer = { querySelectorAll: () => [] };
+  explorer.localRemovalTargets = new Map();
   explorer.virtualScroller = {
     maxViewRows: 2,
     startIndex: 0,
@@ -244,4 +245,84 @@ test("multi-selection context menu only enables opening for file-only selections
   assert.equal(explorer.opened, files);
   menu.copyRelativePaths.callback(files);
   assert.deepEqual(explorer.copied, { relative: true, entries: files });
+});
+
+test("grouped operations normalize selected parents and keep separate paths distinct", () => {
+  const child = file("a.js", "/project/src/a.js");
+  const sibling = file("b.js", "/project/src/b.js");
+  const folder = { ...file("src", "/project/src", "folder"), children: [child, sibling] };
+  const explorer = makeExplorer({ files: [folder] });
+  explorer.rootPath = "/project";
+
+  assert.deepEqual(Array.from(explorer.getNormalizedEntries([folder, child, child, sibling])), [folder]);
+  assert.deepEqual(Array.from(explorer.getNormalizedEntries([child, sibling])), [child, sibling]);
+  assert.equal(explorer.setClipboard([folder, child], "cut"), true);
+  assert.equal(explorer.clipboard.entries.length, 1);
+  assert.equal(explorer.isCutPath(explorer.pathKey(folder.path)), true);
+});
+
+test("multi-item paste uses one IPC transfer and rebases selected open paths on Cut", async () => {
+  const first = file("a.js", "/project/a.js");
+  const second = file("b.js", "/project/b.js");
+  const destination = file("lib", "/project/lib", "folder");
+  const explorer = makeExplorer({ files: [first, second, destination] });
+  const transfers = [];
+  const updatedPaths = [];
+  explorer.fileOperations = {
+    async transferEntries(mode, requests) {
+      transfers.push({ mode, requests });
+      return {
+        success: true,
+        results: requests.map((request) => ({
+          ...request,
+          success: true,
+        })),
+      };
+    },
+  };
+  explorer.editor.tabManager.updateFilePath = async (oldPath, newPath) =>
+    updatedPaths.push([oldPath, newPath]);
+  explorer.refreshFolders = async () => {};
+  explorer.selectedPaths = new Set([first.path, second.path]);
+  explorer.setClipboard([first, second], "cut");
+  explorer.activeFilePath = first.path;
+
+  assert.equal(await explorer.pasteEntry(destination), true);
+  assert.equal(transfers.length, 1);
+  assert.equal(transfers[0].mode, "move");
+  assert.deepEqual(Array.from(transfers[0].requests, ({ sourcePath, destinationPath }) => [sourcePath, destinationPath]), [
+    [first.path, "/project/lib/a.js"],
+    [second.path, "/project/lib/b.js"],
+  ]);
+  assert.equal(updatedPaths.length, 2);
+  assert.equal(explorer.selectedPaths.has("/project/lib/a.js"), true);
+  assert.equal(explorer.selectedPaths.has("/project/lib/b.js"), true);
+  assert.equal(explorer.activeFilePath, "/project/lib/a.js");
+  assert.equal(explorer.clipboard, null);
+});
+
+test("Copy includes a dirty open working copy in the new destination only", async () => {
+  const source = file("dirty.js", "/project/dirty.js");
+  const destination = file("lib", "/project/lib", "folder");
+  const explorer = makeExplorer({ files: [source, destination] });
+  const dirtyFile = {
+    path: source.path,
+    isLoaded: true,
+    isSaved: false,
+    serializeContent: () => "unsaved content",
+  };
+  explorer.editor.tabManager.getFileByPath = () => dirtyFile;
+  explorer.fileOperations = {
+    async transferEntries(mode, requests) {
+      explorer.transfer = { mode, requests };
+      return { success: true, results: requests.map((request) => ({ ...request, success: true })) };
+    },
+  };
+  explorer.refreshFolders = async () => {};
+  explorer.setClipboard(source, "copy");
+
+  assert.equal(await explorer.pasteEntry(destination), true);
+  assert.equal(explorer.transfer.mode, "copy");
+  assert.equal(explorer.transfer.requests[0].workingCopy, "unsaved content");
+  assert.equal(dirtyFile.path, source.path);
 });

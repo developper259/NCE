@@ -428,6 +428,9 @@ contextBridge.exposeInMainWorld("api", {
   permanentlyDelete: (targetPath) =>
     ipcRenderer.invoke("FileManager:permanentlyDelete", targetPath),
 
+  removeEntries: (action, paths) =>
+    ipcRenderer.invoke("FileManager:removeEntries", action, paths),
+
   createFile: (dirPath, fileName, content = "", overwrite = false) =>
     ipcRenderer.invoke(
       "FileManager:createFile",
@@ -446,8 +449,14 @@ contextBridge.exposeInMainWorld("api", {
   moveEntry: (sourcePath, destPath) =>
     ipcRenderer.invoke("FileManager:move", sourcePath, destPath),
 
+  transferEntries: (mode, entries) =>
+    ipcRenderer.invoke("FileManager:transferEntries", mode, entries),
+
   duplicateEntry: (targetPath) =>
     ipcRenderer.invoke("FileManager:duplicate", targetPath),
+
+  duplicateEntries: (paths) =>
+    ipcRenderer.invoke("FileManager:duplicateEntries", paths),
 
   revealInExplorer: (targetPath) =>
     ipcRenderer.invoke("FileManager:revealInExplorer", targetPath),

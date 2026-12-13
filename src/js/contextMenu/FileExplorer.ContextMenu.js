@@ -209,6 +209,21 @@ function buildSelectionContextMenu(explorer) {
       callback: (entries) => explorer.openSelectedFiles(entries),
     },
     sep1: { type: "separator" },
+    cut: {
+      name: "Cut",
+      keys: "Ctrl+X",
+      callback: (entries) => explorer.setClipboard(entries, "cut"),
+    },
+    copy: {
+      name: "Copy",
+      keys: "Ctrl+C",
+      callback: (entries) => explorer.setClipboard(entries, "copy"),
+    },
+    duplicate: {
+      name: "Duplicate",
+      callback: (entries) => explorer.duplicateEntries(entries),
+    },
+    sep2: { type: "separator" },
     copyPaths: {
       name: "Copy Paths",
       callback: (entries) => explorer.copySelectedPaths(false, entries),
@@ -216,6 +231,17 @@ function buildSelectionContextMenu(explorer) {
     copyRelativePaths: {
       name: "Copy Relative Paths",
       callback: (entries) => explorer.copySelectedPaths(true, entries),
+    },
+    sep3: { type: "separator" },
+    moveToTrash: {
+      name: "Move to Trash",
+      keys: "Delete",
+      callback: (entries) => explorer.removeSelectedEntries(entries, "trash"),
+    },
+    permanentlyDelete: {
+      name: "Delete Permanently...",
+      keys: "Shift+Delete",
+      callback: (entries) => explorer.removeSelectedEntries(entries, "permanent-delete"),
     },
   };
 }

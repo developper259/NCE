@@ -359,6 +359,32 @@ class ExecutionManager {
     return [...(this.lastArguments.get(path) || [])];
   }
 
+  rebasePath(oldPath, newPath) {
+    if (typeof oldPath !== "string" || !oldPath ||
+        typeof newPath !== "string" || !newPath || NCEPath.equals(oldPath, newPath))
+      return false;
+    let changed = false;
+    for (const [key, record] of [...this.records]) {
+      if (!NCEPath.isInside(record.path || key, oldPath)) continue;
+      const nextPath = NCEPath.rebase(record.path || key, oldPath, newPath);
+      const existing = this.records.get(nextPath);
+      if (existing && existing !== record) continue;
+      this.records.delete(key);
+      record.path = nextPath;
+      this.records.set(nextPath, record);
+      changed = true;
+    }
+    for (const [key, args] of [...this.lastArguments]) {
+      if (!NCEPath.isInside(key, oldPath)) continue;
+      const nextPath = NCEPath.rebase(key, oldPath, newPath);
+      this.lastArguments.delete(key);
+      this.lastArguments.set(nextPath, args);
+      changed = true;
+    }
+    if (changed) this.notify();
+    return changed;
+  }
+
   /**
    * Rebuild the per-file view from the main process.
    *

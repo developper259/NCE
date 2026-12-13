@@ -51,6 +51,21 @@ export interface FileOperationResult {
   forced?: boolean;
   code?: string;
   error?: string;
+  noOp?: boolean;
+  skipped?: boolean;
+  canceled?: boolean;
+}
+
+export interface TransferEntryRequest {
+  sourcePath: string;
+  destinationPath: string;
+  workingCopy?: string;
+}
+
+export interface TransferEntryResult extends FileOperationResult {
+  sourcePath: string;
+  destinationPath: string;
+  noOp?: boolean;
 }
 
 export const LARGE_FILE_MODE_THRESHOLD = 20 * 1024 * 1024;
@@ -143,6 +158,61 @@ function validName(value: unknown): value is string {
         (segment) => Boolean(segment) && segment !== "." && segment !== "..",
       )
   );
+}
+
+function isProtectedWorkspacePath(rootPath: string, targetPath: string): boolean {
+  const relative = path.relative(rootPath, targetPath);
+  const firstSegment = relative.split(path.sep)[0]?.toLowerCase();
+  return firstSegment === ".git" || firstSegment === ".nce";
+}
+
+async function copyPathExclusive(sourcePath: string, destinationPath: string): Promise<void> {
+  const sourceStats = await fs.lstat(sourcePath);
+  if (sourceStats.isSymbolicLink()) {
+    const target = await fs.readlink(sourcePath);
+    await fs.symlink(target, destinationPath,
+      process.platform === "win32" ? "junction" : undefined);
+    return;
+  }
+  if (sourceStats.isDirectory()) {
+    await fs.mkdir(destinationPath);
+    const children = await fs.readdir(sourcePath, { withFileTypes: true });
+    for (const child of children)
+      await copyPathExclusive(
+        path.join(sourcePath, child.name),
+        path.join(destinationPath, child.name),
+      );
+    return;
+  }
+  if (!sourceStats.isFile()) {
+    const error: any = new Error("Unsupported filesystem entry.");
+    error.code = "UNSUPPORTED_ENTRY";
+    throw error;
+  }
+  await fs.copyFile(sourcePath, destinationPath, fsSync.constants.COPYFILE_EXCL);
+}
+
+async function movePathWithoutOverwrite(sourcePath: string, destinationPath: string): Promise<void> {
+  const sourceStats = await fs.lstat(sourcePath);
+  if (sourceStats.isSymbolicLink()) {
+    const target = await fs.readlink(sourcePath);
+    await fs.symlink(target, destinationPath,
+      process.platform === "win32" ? "junction" : undefined);
+    await fs.unlink(sourcePath);
+    return;
+  }
+  if (sourceStats.isFile()) {
+    try {
+      await fs.link(sourcePath, destinationPath);
+      await fs.unlink(sourcePath);
+      return;
+    } catch (error: any) {
+      if (error?.code !== "EXDEV" && error?.code !== "EPERM" && error?.code !== "ENOTSUP")
+        throw error;
+    }
+  }
+  await copyPathExclusive(sourcePath, destinationPath);
+  await fs.rm(sourcePath, { recursive: true, force: false });
 }
 export function validateEntryName(
   value: unknown,
@@ -645,6 +715,12 @@ export class FileManager {
     );
 
     this.ipc.handle(
+      "FileManager:removeEntries",
+      async (_event, action: unknown, paths: unknown) =>
+        this.removeEntries(action, paths),
+    );
+
+    this.ipc.handle(
       "FileManager:createFile",
       async (
         event,
@@ -679,10 +755,21 @@ export class FileManager {
     );
 
     this.ipc.handle(
+      "FileManager:transferEntries",
+      async (_event, mode: unknown, entries: unknown) =>
+        this.transferEntries(mode, entries),
+    );
+
+    this.ipc.handle(
       "FileManager:duplicate",
       async (event, targetPath: string) => {
         return await this.duplicateEntry(targetPath);
       },
+    );
+
+    this.ipc.handle(
+      "FileManager:duplicateEntries",
+      async (_event, paths: unknown) => this.duplicateEntries(paths),
     );
 
     this.ipc.handle(
@@ -1676,19 +1763,19 @@ export class FileManager {
     if (!(await this.canAccessPath(sourcePath)) ||
         !(await this.canAccessPath(destPath, { allowMissing: true })))
       return { success: false, code: "OUTSIDE_WORKSPACE", error: "The path must remain inside the authorized workspace." };
-    if (fsSync.existsSync(destPath))
-      return { success: false, code: "DESTINATION_EXISTS" };
     try {
-      await fs.cp(sourcePath, destPath, {
-        recursive: true,
-        errorOnExist: true,
-        force: false,
-      });
+      await copyPathExclusive(sourcePath, destPath);
       this.clearFileCache(destPath);
       return { success: true, path: destPath };
     } catch (error: any) {
       console.error("Error copying entry:", error);
-      return { success: false, error: error?.message || "Copy failed." };
+      return {
+        success: false,
+        code: error?.code === "EEXIST" || error?.code === "ENOTEMPTY"
+          ? "DESTINATION_EXISTS"
+          : error?.code,
+        error: error?.message || "Copy failed.",
+      };
     }
   }
 
@@ -1700,36 +1787,352 @@ export class FileManager {
     if (!(await this.canAccessPath(sourcePath)) ||
         !(await this.canAccessPath(destPath, { allowMissing: true })))
       return { success: false, code: "OUTSIDE_WORKSPACE", error: "The path must remain inside the authorized workspace." };
-    if (fsSync.existsSync(destPath))
-      return { success: false, code: "DESTINATION_EXISTS" };
     try {
-      await fs.rename(sourcePath, destPath);
+      await movePathWithoutOverwrite(sourcePath, destPath);
       this.clearFileCache(sourcePath);
       this.clearFileCache(destPath);
       return { success: true, path: destPath };
     } catch (error: any) {
-      if (error?.code === "EXDEV") {
-        try {
-          await fs.cp(sourcePath, destPath, {
-            recursive: true,
-            force: false,
-            errorOnExist: true,
-          });
-          await fs.rm(sourcePath, { recursive: true, force: true });
-          this.clearFileCache(sourcePath);
-          this.clearFileCache(destPath);
-          return { success: true, path: destPath };
-        } catch (fallbackError: any) {
-          console.error("Error moving entry (fallback):", fallbackError);
-          return {
-            success: false,
-            error: fallbackError?.message || "Move failed.",
-          };
-        }
-      }
       console.error("Error moving entry:", error);
-      return { success: false, error: error?.message || "Move failed." };
+      return {
+        success: false,
+        code: error?.code === "EEXIST" || error?.code === "ENOTEMPTY"
+          ? "DESTINATION_EXISTS"
+          : error?.code,
+        error: error?.message || "Move failed.",
+      };
     }
+  }
+
+  private async requestTransferConflictDecision(
+    sourcePath: string,
+    destinationPath: string,
+    remainingCount: number,
+  ): Promise<{ action: "keep-both" | "skip" | "cancel"; applyToRemaining: boolean }> {
+    if (!this.window?.window) return { action: "skip", applyToRemaining: true };
+    try {
+      const { response, checkboxChecked } = await dialog.showMessageBox(this.window.window, {
+        type: "warning",
+        title: "Destination already exists",
+        message: `An item named “${path.basename(destinationPath)}” already exists.`,
+        detail: `NCE keeps existing data safe. “${path.basename(sourcePath)}” will not replace the destination.`,
+        buttons: ["Keep Both", "Skip", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+        checkboxLabel: remainingCount > 1
+          ? "Apply this choice to remaining conflicts"
+          : undefined,
+        checkboxChecked: false,
+        noLink: true,
+      });
+      return {
+        action: response === 0 ? "keep-both" : response === 1 ? "skip" : "cancel",
+        applyToRemaining: checkboxChecked === true,
+      };
+    } catch (error) {
+      console.warn("Unable to show transfer conflict dialog:", error);
+      return { action: "skip", applyToRemaining: true };
+    }
+  }
+
+  private async nextKeepBothPath(
+    sourcePath: string,
+    destinationPath: string,
+    reservedPaths: Set<string>,
+  ): Promise<string | null> {
+    const sourceStats = await fs.lstat(sourcePath);
+    const ext = sourceStats.isDirectory() ? "" : path.extname(path.basename(destinationPath));
+    const name = path.basename(destinationPath);
+    const base = ext ? name.slice(0, -ext.length) : name;
+    const dir = path.dirname(destinationPath);
+    for (let index = 1; index <= 1000; index++) {
+      const suffix = index === 1 ? " copy" : ` copy ${index}`;
+      const candidate = path.join(dir, `${base}${suffix}${ext}`);
+      const key = process.platform === "win32" ? candidate.toLowerCase() : candidate;
+      if (reservedPaths.has(key)) continue;
+      try {
+        await fs.lstat(candidate);
+        continue;
+      } catch (error: any) {
+        if (error?.code !== "ENOENT") throw error;
+      }
+      reservedPaths.add(key);
+      return candidate;
+    }
+    return null;
+  }
+
+  async transferEntries(
+    modeValue: unknown,
+    entriesValue: unknown,
+  ): Promise<{ success: boolean; results: TransferEntryResult[]; code?: string }> {
+    if ((modeValue !== "copy" && modeValue !== "move") ||
+        !Array.isArray(entriesValue) || entriesValue.length === 0 ||
+        entriesValue.length > 1000) {
+      return { success: false, code: "INVALID_OPERATION", results: [] };
+    }
+    const activeRoot = this.window.watcher?.getWatchedPath?.();
+    if (!validPath(activeRoot))
+      return { success: false, code: "WORKSPACE_NOT_ACTIVE", results: [] };
+    let realRoot: string;
+    try {
+      realRoot = await fs.realpath(activeRoot);
+    } catch {
+      return { success: false, code: "WORKSPACE_NOT_ACTIVE", results: [] };
+    }
+    const workspacePath = path.resolve(activeRoot);
+    const rootResolved = path.resolve(realRoot);
+
+    const results: TransferEntryResult[] = [];
+    const destinations = new Set<string>();
+    let batchConflictAction: "keep-both" | "skip" | "cancel" | null = null;
+    let applyBatchConflictAction = false;
+    entryLoop: for (let entryIndex = 0; entryIndex < entriesValue.length; entryIndex++) {
+      const value = entriesValue[entryIndex];
+      const request = value as Partial<TransferEntryRequest> | null;
+      const sourceValue = request?.sourcePath;
+      const destinationValue = request?.destinationPath;
+      if (!validPath(sourceValue) || !validPath(destinationValue)) {
+        results.push({
+          sourcePath: typeof sourceValue === "string" ? sourceValue : "",
+          destinationPath: typeof destinationValue === "string" ? destinationValue : "",
+          success: false,
+          code: "INVALID_PATH",
+        });
+        continue;
+      }
+      const sourcePath = path.resolve(sourceValue);
+      const destinationPath = path.resolve(destinationValue);
+      const resultBase = { sourcePath, destinationPath };
+      const destinationKey = process.platform === "win32"
+        ? destinationPath.toLowerCase()
+        : destinationPath;
+      let collisionDetected = destinations.has(destinationKey);
+      if (!collisionDetected) destinations.add(destinationKey);
+
+      if (sourcePath === workspacePath || sourcePath === rootResolved ||
+          destinationPath === workspacePath || destinationPath === rootResolved ||
+          !isPathInside(workspacePath, sourcePath, path) ||
+          !isPathInside(workspacePath, destinationPath, path) ||
+          isProtectedWorkspacePath(workspacePath, sourcePath) ||
+          isProtectedWorkspacePath(workspacePath, destinationPath)) {
+        results.push({ ...resultBase, success: false, code: "OUTSIDE_WORKSPACE" });
+        continue;
+      }
+
+      try {
+        const [realSource, realDestinationParent, sourceStats] = await Promise.all([
+          fs.realpath(sourcePath),
+          fs.realpath(path.dirname(destinationPath)),
+          fs.lstat(sourcePath),
+        ]);
+        if (!isPathInside(realRoot, realSource, path) ||
+            !isPathInside(realRoot, realDestinationParent, path) ||
+            !(await this.canAccessPath(sourcePath)) ||
+            !(await this.canAccessPath(destinationPath, { allowMissing: true }))) {
+          results.push({ ...resultBase, success: false, code: "OUTSIDE_WORKSPACE" });
+          continue;
+        }
+        const samePath = process.platform === "win32"
+          ? sourcePath.toLowerCase() === destinationPath.toLowerCase()
+          : sourcePath === destinationPath;
+        if (samePath) {
+          results.push({ ...resultBase, success: true, noOp: true });
+          continue;
+        }
+        if (sourceStats.isDirectory() && isPathInside(sourcePath, destinationPath, path)) {
+          results.push({ ...resultBase, success: false, code: "INVALID_DESTINATION" });
+          continue;
+        }
+        let targetPath = destinationPath;
+        for (let attempt = 0; attempt < 1000; attempt++) {
+          if (collisionDetected) {
+            const decision: {
+              action: "keep-both" | "skip" | "cancel";
+              applyToRemaining: boolean;
+            } = applyBatchConflictAction && batchConflictAction
+              ? { action: batchConflictAction, applyToRemaining: true }
+              : await this.requestTransferConflictDecision(
+                  sourcePath,
+                  destinationPath,
+                  entriesValue.length - entryIndex,
+                );
+            if (decision.applyToRemaining) {
+              batchConflictAction = decision.action;
+              applyBatchConflictAction = true;
+            }
+            if (decision.action === "skip") {
+              results.push({ ...resultBase, success: false, skipped: true, code: "SKIPPED" });
+              continue entryLoop;
+            }
+            if (decision.action === "cancel") {
+              results.push({ ...resultBase, success: false, canceled: true, code: "CANCELED" });
+              for (let remainingIndex = entryIndex + 1; remainingIndex < entriesValue.length; remainingIndex++) {
+                const remaining = entriesValue[remainingIndex] as Partial<TransferEntryRequest> | null;
+                results.push({
+                  sourcePath: typeof remaining?.sourcePath === "string" ? remaining.sourcePath : "",
+                  destinationPath: typeof remaining?.destinationPath === "string" ? remaining.destinationPath : "",
+                  success: false,
+                  canceled: true,
+                  code: "CANCELED",
+                });
+              }
+              break entryLoop;
+            }
+            const keepBoth = await this.nextKeepBothPath(sourcePath, destinationPath, destinations);
+            if (!keepBoth) {
+              results.push({ ...resultBase, success: false, code: "NO_AVAILABLE_NAME" });
+              continue entryLoop;
+            }
+            targetPath = keepBoth;
+            collisionDetected = false;
+          }
+
+          const targetResultBase = { sourcePath, destinationPath: targetPath };
+          if (modeValue === "copy" && request?.workingCopy !== undefined) {
+            if (typeof request.workingCopy !== "string" ||
+                Buffer.byteLength(request.workingCopy, "utf8") > MAX_FILE_CONTENT_BYTES ||
+                !sourceStats.isFile()) {
+              results.push({ ...targetResultBase, success: false, code: "INVALID_WORKING_COPY" });
+              continue entryLoop;
+            }
+            try {
+              const handle = await fs.open(targetPath, "wx");
+              try { await handle.writeFile(request.workingCopy, "utf8"); }
+              finally { await handle.close(); }
+              this.clearFileCache(targetPath);
+              results.push({ ...targetResultBase, success: true, path: targetPath });
+              continue entryLoop;
+            } catch (error: any) {
+              if (error?.code === "EEXIST" || error?.code === "ENOTEMPTY") {
+                collisionDetected = true;
+                continue;
+              }
+              throw error;
+            }
+          }
+          const transferResult = modeValue === "move"
+            ? await this.moveEntry(sourcePath, targetPath)
+            : await this.copyEntry(sourcePath, targetPath);
+          if (transferResult.code === "DESTINATION_EXISTS") {
+            collisionDetected = true;
+            continue;
+          }
+          results.push({ ...targetResultBase, ...transferResult });
+          continue entryLoop;
+        }
+        results.push({ ...resultBase, success: false, code: "NO_AVAILABLE_NAME" });
+      } catch (error: any) {
+        results.push({
+          ...resultBase,
+          success: false,
+          code: error?.code === "ENOENT" ? "SOURCE_NOT_FOUND" : error?.code || "OPERATION_FAILED",
+          error: error?.message || "The filesystem operation failed.",
+        });
+      }
+    }
+    return { success: results.every((result) => result.success), results };
+  }
+
+  async removeEntries(actionValue: unknown, pathsValue: unknown) {
+    if ((actionValue !== "trash" && actionValue !== "permanent-delete") ||
+        !Array.isArray(pathsValue) || pathsValue.length === 0 || pathsValue.length > 1000)
+      return { success: false, code: "INVALID_OPERATION", results: [] };
+    const activeRoot = this.window.watcher?.getWatchedPath?.();
+    if (!validPath(activeRoot))
+      return { success: false, code: "WORKSPACE_NOT_ACTIVE", results: [] };
+    let workspacePath: string;
+    let realRoot: string;
+    try {
+      workspacePath = path.resolve(activeRoot);
+      realRoot = await fs.realpath(activeRoot);
+    } catch {
+      return { success: false, code: "WORKSPACE_NOT_ACTIVE", results: [] };
+    }
+    const results: Array<FileOperationResult & { sourcePath: string }> = [];
+    const seen = new Set<string>();
+    for (const value of pathsValue) {
+      if (!validPath(value)) {
+        results.push({ sourcePath: "", success: false, code: "INVALID_PATH" });
+        continue;
+      }
+      const sourcePath = path.resolve(value);
+      const key = process.platform === "win32" ? sourcePath.toLowerCase() : sourcePath;
+      if (seen.has(key)) {
+        results.push({ sourcePath, success: true, noOp: true });
+        continue;
+      }
+      seen.add(key);
+      if (sourcePath === workspacePath || sourcePath === path.resolve(realRoot) ||
+          !isPathInside(workspacePath, sourcePath, path) ||
+          isProtectedWorkspacePath(workspacePath, sourcePath)) {
+        results.push({ sourcePath, success: false, code: "OUTSIDE_WORKSPACE" });
+        continue;
+      }
+      try {
+        const realSource = await fs.realpath(sourcePath);
+        if (!isPathInside(realRoot, realSource, path) ||
+            !(await this.canAccessPath(sourcePath))) {
+          results.push({ sourcePath, success: false, code: "OUTSIDE_WORKSPACE" });
+          continue;
+        }
+        const result = actionValue === "trash"
+          ? await this.moveToTrash(sourcePath)
+          : await this.permanentlyDelete(sourcePath);
+        results.push({ sourcePath, ...result });
+      } catch (error: any) {
+        results.push({
+          sourcePath,
+          success: false,
+          code: error?.code === "ENOENT" ? "SOURCE_NOT_FOUND" : error?.code || "OPERATION_FAILED",
+          error: error?.message || "The filesystem operation failed.",
+        });
+      }
+    }
+    return { success: results.every((result) => result.success), results };
+  }
+
+  async duplicateEntries(pathsValue: unknown) {
+    if (!Array.isArray(pathsValue) || pathsValue.length === 0 || pathsValue.length > 1000)
+      return { success: false, code: "INVALID_OPERATION", results: [] };
+    const activeRoot = this.window.watcher?.getWatchedPath?.();
+    if (!validPath(activeRoot))
+      return { success: false, code: "WORKSPACE_NOT_ACTIVE", results: [] };
+    const workspacePath = path.resolve(activeRoot);
+    let realRoot: string;
+    try { realRoot = await fs.realpath(activeRoot); }
+    catch { return { success: false, code: "WORKSPACE_NOT_ACTIVE", results: [] }; }
+    const results: Array<FileOperationResult & { sourcePath: string }> = [];
+    for (const value of pathsValue) {
+      if (!validPath(value)) {
+        results.push({ sourcePath: "", success: false, code: "INVALID_PATH" });
+        continue;
+      }
+      const sourcePath = path.resolve(value);
+      if (sourcePath === workspacePath || sourcePath === path.resolve(realRoot) ||
+          !isPathInside(workspacePath, sourcePath, path) ||
+          isProtectedWorkspacePath(workspacePath, sourcePath)) {
+        results.push({ sourcePath, success: false, code: "OUTSIDE_WORKSPACE" });
+        continue;
+      }
+      try {
+        const realSource = await fs.realpath(sourcePath);
+        if (!isPathInside(realRoot, realSource, path) ||
+            !(await this.canAccessPath(sourcePath))) {
+          results.push({ sourcePath, success: false, code: "OUTSIDE_WORKSPACE" });
+          continue;
+        }
+        results.push({ sourcePath, ...(await this.duplicateEntry(sourcePath)) });
+      } catch (error: any) {
+        results.push({
+          sourcePath,
+          success: false,
+          code: error?.code === "ENOENT" ? "SOURCE_NOT_FOUND" : error?.code || "OPERATION_FAILED",
+          error: error?.message || "The filesystem operation failed.",
+        });
+      }
+    }
+    return { success: results.every((result) => result.success), results };
   }
 
   async duplicateEntry(targetPath: string): Promise<FileOperationResult> {
@@ -1752,9 +2155,18 @@ export class FileManager {
         counter += 1;
       }
 
-      await fs.cp(targetPath, candidate, { recursive: true });
-      this.clearFileCache(candidate);
-      return { success: true, path: candidate };
+      for (let attempt = 0; attempt < 1000; attempt++) {
+        try {
+          await copyPathExclusive(targetPath, candidate);
+          this.clearFileCache(candidate);
+          return { success: true, path: candidate };
+        } catch (error: any) {
+          if (error?.code !== "EEXIST" && error?.code !== "ENOTEMPTY") throw error;
+          candidate = path.join(dir, `${base} copy ${counter}${ext}`);
+          counter += 1;
+        }
+      }
+      return { success: false, code: "NO_AVAILABLE_NAME", error: "No duplicate name is available." };
     } catch (error: any) {
       console.error("Error duplicating entry:", error);
       return { success: false, error: error?.message || "Duplicate failed." };
