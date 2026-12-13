@@ -56,26 +56,89 @@ class ExternalFileDropController {
   }
 
   getDroppedItemKind(dataTransfer, canReadEntries = false) {
+    const kinds = [];
     for (const item of Array.from(dataTransfer?.items || [])) {
       if (item?.kind !== "file") continue;
       const type = String(item.type || "").toLowerCase();
       if (type === "inode/directory" || type === "application/x-directory") {
-        return "directory";
+        kinds.push("directory");
+        continue;
       }
       if (canReadEntries) {
         try {
           const entry = item.webkitGetAsEntry?.();
-          if (entry?.isDirectory) return "directory";
-          if (entry?.isFile) return "file";
+          if (entry?.isDirectory) {
+            kinds.push("directory");
+            continue;
+          }
+          if (entry?.isFile) {
+            kinds.push("file");
+            continue;
+          }
         } catch {}
       }
       if (!type || type === "application/octet-stream") {
-        // Chromium hides the entry until drop; native folders often have no MIME type.
-        return canReadEntries ? "unknown" : "directory";
+        kinds.push("unknown");
+        continue;
       }
-      return "file";
+      kinds.push("file");
     }
-    return "unknown";
+    if (kinds.includes("directory")) return "directory";
+    if (!kinds.length || kinds.includes("unknown")) return "unknown";
+    return "file";
+  }
+
+  resolveDropRoute(target) {
+    const explorerTarget = this.editor.fileExplorer?.resolveExternalDropTarget?.(target);
+    if (explorerTarget) return { kind: "explorer", ...explorerTarget };
+    const tabStrip = this.editor.fileManagerOBJ?.querySelector?.(".files-ul");
+    if (tabStrip?.contains?.(target)) return { kind: "open", zone: "tabs" };
+    if (this.editor.editorOBJ?.contains?.(target)) return { kind: "open", zone: "editor" };
+    return { kind: "generic" };
+  }
+
+  getDropCount(dataTransfer) {
+    return Math.max(
+      Array.from(dataTransfer?.items || []).filter((item) => item?.kind === "file").length,
+      Array.from(dataTransfer?.files || []).length,
+      1,
+    );
+  }
+
+  updateRoutedDropFeedback(event) {
+    const explorer = this.editor.fileExplorer;
+    explorer?.clearExternalDropFeedback?.();
+    const route = this.resolveDropRoute(event.target);
+    const kind = this.getDroppedItemKind(event.dataTransfer, true);
+    if (route.kind === "explorer") {
+      const valid = Boolean(route.path);
+      if (event.dataTransfer) event.dataTransfer.dropEffect = valid ? "copy" : "none";
+      if (valid) {
+        event.preventDefault?.();
+        explorer?.updateExternalDropFeedback?.(route, this.getDropCount(event.dataTransfer), true);
+      } else {
+        this.hideOverlay();
+      }
+      return route;
+    }
+    if (route.kind === "open") {
+      const editable = route.zone === "editor" &&
+        event.target?.closest?.(".editor-search-bar, input, textarea, [contenteditable='true']");
+      const valid = !editable && kind === "file";
+      if (event.dataTransfer) event.dataTransfer.dropEffect = valid ? "copy" : "none";
+      if (valid) {
+        event.preventDefault?.();
+        if (route.zone === "editor")
+          this.showOpenFilesFeedback(this.getDropCount(event.dataTransfer));
+        else this.hideOverlay();
+      } else {
+        this.hideOverlay();
+      }
+      return { ...route, editable: Boolean(editable), valid };
+    }
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    this.showOverlay(event.dataTransfer);
+    return route;
   }
 
   updateOverlayCopy(kind, force = false) {
@@ -155,14 +218,13 @@ class ExternalFileDropController {
   handleDragEnter(event) {
     if (!this.isSystemFileDrag(event.dataTransfer)) return;
     this.dragDepth += 1;
-    this.showOverlay(event.dataTransfer);
+    this.updateRoutedDropFeedback(event);
   }
 
   handleDragOver(event) {
     if (!this.isSystemFileDrag(event.dataTransfer)) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-    this.showOverlay(event.dataTransfer);
+    this.updateRoutedDropFeedback(event);
   }
 
   handleDragLeave(event) {
@@ -171,13 +233,14 @@ class ExternalFileDropController {
     if (target?.nodeType && document.documentElement.contains(target)) return;
     this.dragDepth = 0;
     this.dragOperationId += 1;
+    this.editor.fileExplorer?.clearExternalDropFeedback?.();
     this.hideOverlay();
   }
 
   handleDrop(event) {
     if (!this.isSystemFileDrag(event.dataTransfer)) return;
+    const route = this.resolveDropRoute(event.target);
     const kind = this.getDroppedItemKind(event.dataTransfer, true);
-    this.updateOverlayCopy(kind);
     const paths = this.getFilePaths(event.dataTransfer);
     // Consume only real file drops. Text, links and NCE's internal drag payloads
     // continue through the application's existing handlers.
@@ -191,7 +254,45 @@ class ExternalFileDropController {
     event.stopPropagation();
     const operationId = this.dragOperationId;
     this.dragDepth = 0;
+    this.editor.fileExplorer?.clearExternalDropFeedback?.();
     this.hideOverlay();
+    if (route.kind === "explorer") {
+      if (!route.path) return;
+      Promise.resolve(this.editor.fileExplorer?.importDroppedPaths?.(paths, route.path)).catch((error) => {
+        console.error("[External Import] Drop request failed", error);
+        this.editor.fileExplorer?.notifyUser?.(
+          "error", "Import failed", error?.message || "The dropped items could not be imported.",
+        );
+      });
+      return;
+    }
+    if (route.kind === "open") {
+      const editable = route.zone === "editor" &&
+        event.target?.closest?.(".editor-search-bar, input, textarea, [contenteditable='true']");
+      if (editable || kind === "directory") return;
+      Promise.resolve(this.api.openDroppedFilesOnly?.(paths)).then(async (result) => {
+        if (operationId !== this.dragOperationId || result?.accepted !== true ||
+            !Array.isArray(result.paths) || result.paths.length === 0) {
+          if (result?.code && !["NOT_FILES", "INVALID_PATHS"].includes(result.code) &&
+              operationId === this.dragOperationId) {
+            this.showStatus("NCE could not open the dropped files.");
+          }
+          return;
+        }
+        try {
+          await this.editor.tabManager.openFilePaths(result.paths, true);
+        } catch (error) {
+          console.error("[External Open] Could not open dropped files", error);
+          if (operationId === this.dragOperationId)
+            this.showStatus("NCE could not open the dropped files.");
+        }
+      }).catch((error) => {
+        console.error("[External Open] File-only drop failed", error);
+        if (operationId === this.dragOperationId)
+          this.showStatus("NCE could not open the dropped files.");
+      });
+      return;
+    }
     Promise.resolve(this.api.openDroppedFiles?.(paths)).then(
       (result) => this.applyDropResult(result, operationId),
       (error) => {
@@ -273,7 +374,7 @@ class ExternalFileDropController {
 
   showOverlay(dataTransfer) {
     if (this.destroyed || !this.overlay) return;
-    this.overlay.classList.remove("nce-internal-open-feedback");
+    this.overlay.classList.remove("nce-open-files-feedback");
     this.updateOverlayCopy(this.getDroppedItemKind(dataTransfer));
     if (this.state === "dragging") return;
     this.updateOverlayBounds();
@@ -293,14 +394,14 @@ class ExternalFileDropController {
     this.overlay.classList.remove(
       "nce-external-drop-visible",
       "nce-external-drop-result",
-      "nce-internal-open-feedback",
+      "nce-open-files-feedback",
     );
     this.resetStatusContent();
   }
 
-  showInternalOpenFeedback(count) {
+  showOpenFilesFeedback(count) {
     if (this.destroyed || !this.overlay || !Number.isInteger(count) || count < 1) return;
-    if (this.overlay.classList.contains("nce-internal-open-feedback")) return;
+    if (this.overlay.classList.contains("nce-open-files-feedback")) return;
     this.updateOverlayBounds();
     const title = this.overlay.querySelector(".nce-external-drop-title");
     const details = this.overlay.querySelector(".nce-external-drop-details");
@@ -308,11 +409,11 @@ class ExternalFileDropController {
     if (details) details.textContent = "";
     this.state = "internal-open";
     this.overlay.classList.remove("nce-external-drop-result");
-    this.overlay.classList.add("nce-external-drop-visible", "nce-internal-open-feedback");
+    this.overlay.classList.add("nce-external-drop-visible", "nce-open-files-feedback");
   }
 
-  hideInternalOpenFeedback() {
-    if (!this.overlay?.classList.contains("nce-internal-open-feedback")) return;
+  hideOpenFilesFeedback() {
+    if (!this.overlay?.classList.contains("nce-open-files-feedback")) return;
     this.hideOverlay();
   }
 

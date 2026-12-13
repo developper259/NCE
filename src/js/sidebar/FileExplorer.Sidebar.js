@@ -402,6 +402,7 @@ class FileExplorer extends Sidebar {
 
   resetWorkspaceState() {
     this.finishInternalDrag();
+    this.clearExternalDropFeedback();
     this.invalidateDeleteContext({ restoreFocus: false });
     this.editor.quickOpen?.invalidate(this.rootPath);
     this.cancelEdit({ refresh: false });
@@ -747,6 +748,100 @@ class FileExplorer extends Sidebar {
     }
   }
 
+  resolveExternalDropTarget(target) {
+    if (!target || !this.shell?.contains?.(target)) return null;
+    const row = target.closest?.(".file-item");
+    if (row && this.treeViewport?.contains?.(row)) {
+      const entry = this.visibleRowByPath?.get(row.dataset?.path);
+      return {
+        zone: "explorer",
+        path: entry?.type === "folder" ? entry.path : null,
+        row,
+        target,
+      };
+    }
+    const header = target.closest?.(".sidebar-project-header");
+    if (header && this.projectHeader?.contains?.(header))
+      return { zone: "explorer", path: this.rootPath || null, row: null, target: header };
+    if (this.treeViewport?.contains?.(target))
+      return { zone: "explorer", path: this.rootPath || null, row: null, target: this.treeViewport };
+    return null;
+  }
+
+  updateExternalDropFeedback(target, count, valid) {
+    this.clearExternalDropFeedback();
+    if (!valid || !target?.path || !Number.isInteger(count) || count < 1) return false;
+    const label = `Import ${count} item${count === 1 ? "" : "s"}`;
+    if (target.row) {
+      target.row.classList?.add?.("external-drop-target");
+      target.row.dataset.dropLabel = label;
+      this.externalDropRow = target.row;
+    } else {
+      const rootTarget = target.target === this.projectHeader
+        ? this.projectHeader : this.treeViewport;
+      rootTarget?.classList?.add?.("external-drop-target");
+      if (rootTarget?.dataset) rootTarget.dataset.dropLabel = label;
+      this.externalDropRootTarget = rootTarget;
+    }
+    this.externalDropTargetPath = target.path;
+    return true;
+  }
+
+  clearExternalDropFeedback() {
+    if (this.externalDropRow) {
+      this.externalDropRow.classList?.remove?.("external-drop-target");
+      if (this.externalDropRow.dataset) delete this.externalDropRow.dataset.dropLabel;
+    }
+    this.externalDropRootTarget?.classList?.remove?.("external-drop-target");
+    if (this.externalDropRootTarget?.dataset) delete this.externalDropRootTarget.dataset.dropLabel;
+    this.externalDropRow = null;
+    this.externalDropRootTarget = null;
+    this.externalDropTargetPath = null;
+  }
+
+  async importDroppedPaths(paths, destinationFolder) {
+    if (!this.rootPath || this.workspaceSwitching || !Array.isArray(paths) ||
+        paths.length === 0 || !destinationFolder ||
+        !NCEPath.isInside(destinationFolder, this.rootPath)) return false;
+    const rootPath = this.rootPath;
+    try {
+      const result = await this.fileOperations.importExternalEntries(paths, destinationFolder);
+      const results = Array.isArray(result?.results) ? result.results : [];
+      const successful = results.filter((item) => item.success && !item.noOp);
+      const failures = results.filter((item) => !item.success);
+      const failureCount = Math.max(failures.length, paths.length - results.length);
+      if (this.rootPath !== rootPath) return false;
+      if (successful.length > 0) {
+        await this.refreshFolders([destinationFolder]);
+        const importedPaths = successful.map((item) => item.path || item.destinationPath).filter(Boolean);
+        if (importedPaths.length > 0) {
+          this.selectedPaths = new Set(importedPaths.map((filePath) => this.pathKey(filePath)));
+          this.selectionAnchorPath = this.pathKey(importedPaths[importedPaths.length - 1]);
+          this.focusPath(importedPaths[importedPaths.length - 1], { select: false });
+        }
+      }
+      if (failureCount > 0) {
+        const skipped = failures.filter((item) => item.skipped).length;
+        const canceled = failures.filter((item) => item.canceled).length;
+        const failed = Math.max(0, failureCount - skipped - canceled);
+        this.notifyUser(
+          "warning",
+          "Import partially completed",
+          `${successful.length} item${successful.length === 1 ? "" : "s"} imported; ${[
+            skipped ? `${skipped} skipped` : "",
+            canceled ? `${canceled} canceled` : "",
+            failed ? `${failed} failed` : "",
+          ].filter(Boolean).join(", ") || `${failureCount} items could not be imported`}.`,
+        );
+      }
+      return failureCount === 0;
+    } catch (error) {
+      console.error("External import failed:", error);
+      this.notifyUser("error", "Import failed", error?.message || "The dropped items could not be imported.");
+      return false;
+    }
+  }
+
   handleInternalOpenDragOver(event) {
     if (!this.isActiveInternalDrag(event.dataTransfer)) return false;
     const zone = event.currentTarget;
@@ -756,26 +851,26 @@ class FileExplorer extends Sidebar {
     event.stopPropagation?.();
     if (editable) {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
-      this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+      this.editor.externalFileDropController?.hideOpenFilesFeedback?.();
       return true;
     }
     const filesOnly = this.internalDrag.entries.length > 0 &&
       this.internalDrag.entries.every((entry) => entry.type === "file");
     if (!filesOnly) {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
-      this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+      this.editor.externalFileDropController?.hideOpenFilesFeedback?.();
       return true;
     }
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     if (zone === this.outputDropZone)
-      this.editor.externalFileDropController?.showInternalOpenFeedback?.(this.internalDrag.entries.length);
+      this.editor.externalFileDropController?.showOpenFilesFeedback?.(this.internalDrag.entries.length);
     return true;
   }
 
   handleInternalOpenDragLeave(event) {
     if (!this.isActiveInternalDrag(event.dataTransfer)) return false;
     if (event.relatedTarget && event.currentTarget?.contains?.(event.relatedTarget)) return false;
-    this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+    this.editor.externalFileDropController?.hideOpenFilesFeedback?.();
     return true;
   }
 
@@ -789,7 +884,7 @@ class FileExplorer extends Sidebar {
     const filesOnly = !editable && drag.entries.length > 0 &&
       drag.entries.every((entry) => entry.type === "file" && typeof entry.path === "string");
     if (event.dataTransfer) event.dataTransfer.dropEffect = filesOnly ? "copy" : "none";
-    this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+    this.editor.externalFileDropController?.hideOpenFilesFeedback?.();
     this.finishInternalDrag();
     if (!filesOnly || !NCEPath.equals(drag.rootPath, this.rootPath)) return true;
     const paths = drag.entries.map((entry) => entry.path);
@@ -1096,7 +1191,7 @@ class FileExplorer extends Sidebar {
     this.cancelDragAutoExpand();
     this.stopDragAutoScroll();
     this.clearInternalDropTarget();
-    this.editor.externalFileDropController?.hideInternalOpenFeedback?.();
+    this.editor.externalFileDropController?.hideOpenFilesFeedback?.();
     this.dragPreview?.remove?.();
     this.dragPreview = null;
     this.updateMountedSelectionState();
@@ -1886,6 +1981,7 @@ class FileExplorer extends Sidebar {
 
   destroy() {
     this.finishInternalDrag();
+    this.clearExternalDropFeedback();
     this.outputDropZone?.removeEventListener?.("dragover", this.onInternalOpenDragOver);
     this.outputDropZone?.removeEventListener?.("dragleave", this.onInternalOpenDragLeave);
     this.outputDropZone?.removeEventListener?.("drop", this.onInternalOpenDrop);

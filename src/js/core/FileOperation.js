@@ -31,6 +31,10 @@ class FileOperations {
     return window.api.transferEntries(mode, entries);
   }
 
+  async importExternalEntries(paths, destinationFolder) {
+    return window.api.importDroppedEntries(paths, destinationFolder);
+  }
+
   async removeEntries(action, paths) {
     return window.api.removeEntries(action, paths);
   }

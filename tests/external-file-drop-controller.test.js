@@ -312,16 +312,101 @@ test("a successful drop does not leave a result overlay", async () => {
 
 test("internal Output Editor feedback reuses and clears the external drop overlay", () => {
   const { controller } = createControllerHarness();
-  controller.showInternalOpenFeedback(3);
+  controller.showOpenFilesFeedback(3);
   assert.equal(controller.state, "internal-open");
-  assert.equal(controller.overlay.classList.contains("nce-internal-open-feedback"), true);
+  assert.equal(controller.overlay.classList.contains("nce-open-files-feedback"), true);
   assert.equal(controller.overlay.classList.contains("nce-external-drop-visible"), true);
   assert.equal(controller.overlay.children[0].children[0].textContent, "Open 3 files");
 
-  controller.hideInternalOpenFeedback();
+  controller.hideOpenFilesFeedback();
   assert.equal(controller.state, "hidden");
-  assert.equal(controller.overlay.classList.contains("nce-internal-open-feedback"), false);
+  assert.equal(controller.overlay.classList.contains("nce-open-files-feedback"), false);
   assert.equal(controller.overlay.classList.contains("nce-external-drop-visible"), false);
+  controller.destroy();
+});
+
+test("external drops route to one File Explorer destination and import as copies", async () => {
+  const harness = createControllerHarness();
+  const { controller, editor, openedDrops } = harness;
+  const target = {};
+  const imported = [];
+  const feedback = [];
+  editor.fileExplorer = {
+    resolveExternalDropTarget: (candidate) => candidate === target
+      ? { zone: "explorer", path: "/workspace/src", row: {} }
+      : null,
+    updateExternalDropFeedback: (...args) => feedback.push(["update", ...args]),
+    clearExternalDropFeedback: () => feedback.push(["clear"]),
+    importDroppedPaths: async (...args) => imported.push(args),
+  };
+  const transfer = makeFileTransfer([
+    { path: "/tmp/a.js" },
+    { path: "/tmp/assets", type: "inode/directory" },
+  ]);
+  const over = { target, dataTransfer: transfer, preventDefault() { this.prevented = true; } };
+  controller.handleDragEnter(over);
+  controller.handleDragOver(over);
+  assert.equal(transfer.dropEffect, "copy");
+  assert.equal(controller.overlay.classList.contains("nce-external-drop-visible"), false);
+  assert.equal(feedback.some(([kind]) => kind === "update"), true);
+
+  const drop = {
+    target,
+    dataTransfer: transfer,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+  };
+  controller.handleDrop(drop);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(drop.prevented, true);
+  assert.equal(drop.stopped, true);
+  assert.equal(JSON.stringify(imported), JSON.stringify([[ [
+    "/tmp/a.js",
+    "/tmp/assets",
+  ], "/workspace/src"]]));
+  assert.deepEqual(openedDrops, [], "the generic open route does not also consume the import");
+  controller.destroy();
+});
+
+test("external editor drops open only verified files and silently reject folders", async () => {
+  const harness = createControllerHarness();
+  const { controller, editor, openedDrops, workspaceSwitches } = harness;
+  editor.editorOBJ.contains = (target) => target === editor.editorOBJ;
+  const opened = [];
+  let classifications = 0;
+  editor.api.openDroppedFilesOnly = async (paths) => {
+    classifications++;
+    return { accepted: true, paths };
+  };
+  editor.tabManager.openFilePaths = async (paths) => opened.push(paths);
+
+  const files = makeFileTransfer([{ path: "/tmp/a.js" }, { path: "/tmp/b.png", type: "image/png" }]);
+  controller.handleDragEnter({ target: editor.editorOBJ, dataTransfer: files });
+  assert.equal(controller.overlay.classList.contains("nce-open-files-feedback"), true);
+  controller.handleDrop({
+    target: editor.editorOBJ,
+    dataTransfer: files,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(JSON.stringify(opened), JSON.stringify([["/tmp/a.js", "/tmp/b.png"]]));
+  assert.equal(classifications, 1);
+  assert.deepEqual(openedDrops, []);
+
+  const folder = makeFileTransfer([{ path: "/tmp/folder", type: "inode/directory" }]);
+  controller.handleDragEnter({ target: editor.editorOBJ, dataTransfer: folder });
+  assert.equal(folder.dropEffect, "none");
+  assert.equal(controller.overlay.classList.contains("nce-external-drop-visible"), false);
+  controller.handleDrop({
+    target: editor.editorOBJ,
+    dataTransfer: folder,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(classifications, 1, "known folders are rejected before file opening");
+  assert.equal(workspaceSwitches.length, 0);
+  assert.deepEqual(openedDrops, []);
   controller.destroy();
 });
 

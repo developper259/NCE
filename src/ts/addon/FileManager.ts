@@ -166,9 +166,18 @@ function isProtectedWorkspacePath(rootPath: string, targetPath: string): boolean
   return firstSegment === ".git" || firstSegment === ".nce";
 }
 
-async function copyPathExclusive(sourcePath: string, destinationPath: string): Promise<void> {
+async function copyPathExclusive(
+  sourcePath: string,
+  destinationPath: string,
+  rejectSymbolicLinks = false,
+): Promise<void> {
   const sourceStats = await fs.lstat(sourcePath);
   if (sourceStats.isSymbolicLink()) {
+    if (rejectSymbolicLinks) {
+      const error: any = new Error("External imports cannot contain symbolic links.");
+      error.code = "SYMLINK_NOT_ALLOWED";
+      throw error;
+    }
     const target = await fs.readlink(sourcePath);
     await fs.symlink(target, destinationPath,
       process.platform === "win32" ? "junction" : undefined);
@@ -176,12 +185,18 @@ async function copyPathExclusive(sourcePath: string, destinationPath: string): P
   }
   if (sourceStats.isDirectory()) {
     await fs.mkdir(destinationPath);
-    const children = await fs.readdir(sourcePath, { withFileTypes: true });
-    for (const child of children)
-      await copyPathExclusive(
-        path.join(sourcePath, child.name),
-        path.join(destinationPath, child.name),
-      );
+    try {
+      const children = await fs.readdir(sourcePath, { withFileTypes: true });
+      for (const child of children)
+        await copyPathExclusive(
+          path.join(sourcePath, child.name),
+          path.join(destinationPath, child.name),
+          rejectSymbolicLinks,
+        );
+    } catch (error) {
+      await fs.rm(destinationPath, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
     return;
   }
   if (!sourceStats.isFile()) {
@@ -1758,13 +1773,14 @@ export class FileManager {
   async copyEntry(
     sourcePath: string,
     destPath: string,
+    { rejectSymbolicLinks = false }: { rejectSymbolicLinks?: boolean } = {},
   ): Promise<FileOperationResult> {
     if (!validPath(sourcePath) || !validPath(destPath)) return invalidPath();
     if (!(await this.canAccessPath(sourcePath)) ||
         !(await this.canAccessPath(destPath, { allowMissing: true })))
       return { success: false, code: "OUTSIDE_WORKSPACE", error: "The path must remain inside the authorized workspace." };
     try {
-      await copyPathExclusive(sourcePath, destPath);
+      await copyPathExclusive(sourcePath, destPath, rejectSymbolicLinks);
       this.clearFileCache(destPath);
       return { success: true, path: destPath };
     } catch (error: any) {
@@ -1866,6 +1882,104 @@ export class FileManager {
     modeValue: unknown,
     entriesValue: unknown,
   ): Promise<{ success: boolean; results: TransferEntryResult[]; code?: string }> {
+    return this.transferEntriesCore(modeValue, entriesValue, false);
+  }
+
+  async importExternalEntries(
+    sourcePathsValue: unknown,
+    destinationFolderValue: unknown,
+  ): Promise<{ success: boolean; results: TransferEntryResult[]; code?: string }> {
+    if (!Array.isArray(sourcePathsValue) || sourcePathsValue.length === 0 ||
+        sourcePathsValue.length > 1000 || !validPath(destinationFolderValue)) {
+      return { success: false, code: "INVALID_OPERATION", results: [] };
+    }
+    const activeRoot = this.window.watcher?.getWatchedPath?.();
+    if (!validPath(activeRoot))
+      return { success: false, code: "WORKSPACE_NOT_ACTIVE", results: [] };
+    const destinationFolder = path.resolve(destinationFolderValue);
+    const workspacePath = path.resolve(activeRoot);
+    let realRoot: string;
+    let realDestination: string;
+    try {
+      [realRoot, realDestination] = await Promise.all([
+        fs.realpath(activeRoot),
+        fs.realpath(destinationFolder),
+      ]);
+    } catch {
+      return { success: false, code: "INVALID_DESTINATION", results: [] };
+    }
+    if (!isPathInside(workspacePath, destinationFolder, path) ||
+        !isPathInside(realRoot, realDestination, path) ||
+        !(await this.canAccessPath(destinationFolder, { requireDirectory: true }))) {
+      return { success: false, code: "INVALID_DESTINATION", results: [] };
+    }
+
+    const requests: TransferEntryRequest[] = [];
+    const failures: TransferEntryResult[] = [];
+    const seen = new Set<string>();
+    for (const candidate of sourcePathsValue) {
+      if (!validPath(candidate) || candidate.length > 32768) {
+        failures.push({
+          sourcePath: typeof candidate === "string" ? candidate.slice(0, 32768) : "",
+          destinationPath: "",
+          success: false,
+          code: "INVALID_PATH",
+        });
+        continue;
+      }
+      let authorizedPath: string | null = null;
+      try {
+        authorizedPath = await this.window.pathAccess?.authorizeExternal?.(candidate) || null;
+      } catch {}
+      if (!authorizedPath) {
+        failures.push({
+          sourcePath: candidate,
+          destinationPath: "",
+          success: false,
+          code: "SOURCE_NOT_AUTHORIZED",
+        });
+        continue;
+      }
+      const sourcePath = path.resolve(authorizedPath);
+      const sourceKey = process.platform === "win32" ? sourcePath.toLowerCase() : sourcePath;
+      const name = pathImplementation(candidate).basename(candidate);
+      if (!name || name === "." || name === "..") {
+        failures.push({ sourcePath, destinationPath: "", success: false, code: "INVALID_PATH" });
+        continue;
+      }
+      const destinationPath = path.join(destinationFolder, name);
+      const destinationKey = process.platform === "win32"
+        ? destinationPath.toLowerCase()
+        : destinationPath;
+      const importKey = `${sourceKey}\n${destinationKey}`;
+      if (seen.has(importKey)) {
+        failures.push({
+          sourcePath,
+          destinationPath,
+          success: true,
+          noOp: true,
+          path: destinationPath,
+        });
+        continue;
+      }
+      seen.add(importKey);
+      requests.push({
+        sourcePath,
+        destinationPath,
+      });
+    }
+    const transferred = requests.length
+      ? await this.transferEntriesCore("copy", requests, true)
+      : { success: true, results: [] as TransferEntryResult[] };
+    const results = [...transferred.results, ...failures];
+    return { success: results.every((result) => result.success), results };
+  }
+
+  private async transferEntriesCore(
+    modeValue: unknown,
+    entriesValue: unknown,
+    allowExternalSources: boolean,
+  ): Promise<{ success: boolean; results: TransferEntryResult[]; code?: string }> {
     if ((modeValue !== "copy" && modeValue !== "move") ||
         !Array.isArray(entriesValue) || entriesValue.length === 0 ||
         entriesValue.length > 1000) {
@@ -1910,11 +2024,12 @@ export class FileManager {
       let collisionDetected = destinations.has(destinationKey);
       if (!collisionDetected) destinations.add(destinationKey);
 
-      if (sourcePath === workspacePath || sourcePath === rootResolved ||
+      const sourceInsideWorkspace = isPathInside(workspacePath, sourcePath, path);
+      if ((!allowExternalSources && !sourceInsideWorkspace) ||
+          sourcePath === workspacePath || sourcePath === rootResolved ||
           destinationPath === workspacePath || destinationPath === rootResolved ||
-          !isPathInside(workspacePath, sourcePath, path) ||
           !isPathInside(workspacePath, destinationPath, path) ||
-          isProtectedWorkspacePath(workspacePath, sourcePath) ||
+          (sourceInsideWorkspace && isProtectedWorkspacePath(workspacePath, sourcePath)) ||
           isProtectedWorkspacePath(workspacePath, destinationPath)) {
         results.push({ ...resultBase, success: false, code: "OUTSIDE_WORKSPACE" });
         continue;
@@ -1926,7 +2041,10 @@ export class FileManager {
           fs.realpath(path.dirname(destinationPath)),
           fs.lstat(sourcePath),
         ]);
-        if (!isPathInside(realRoot, realSource, path) ||
+        const sourceAuthorized = allowExternalSources
+          ? await this.canAccessPath(realSource)
+          : isPathInside(realRoot, realSource, path);
+        if (!sourceAuthorized ||
             !isPathInside(realRoot, realDestinationParent, path) ||
             !(await this.canAccessPath(sourcePath)) ||
             !(await this.canAccessPath(destinationPath, { allowMissing: true }))) {
@@ -2013,7 +2131,9 @@ export class FileManager {
           }
           const transferResult = modeValue === "move"
             ? await this.moveEntry(sourcePath, targetPath)
-            : await this.copyEntry(sourcePath, targetPath);
+            : await this.copyEntry(sourcePath, targetPath, {
+              rejectSymbolicLinks: allowExternalSources,
+            });
           if (transferResult.code === "DESTINATION_EXISTS") {
             collisionDetected = true;
             continue;

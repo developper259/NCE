@@ -19,7 +19,9 @@
 }
 
 .file-tree.drop-target::after,
-.sidebar-project-header.drop-target::after {
+.sidebar-project-header.drop-target::after,
+.file-tree.external-drop-target::after,
+.sidebar-project-header.external-drop-target::after {
   content: attr(data-drop-label);
   position: absolute;
   z-index: 3;
@@ -38,6 +40,12 @@
 }
 
 .sidebar-project-header.drop-target::after {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+.sidebar-project-header.external-drop-target::after {
   top: 50%;
   bottom: auto;
   transform: translateY(-50%);
@@ -103,6 +111,24 @@
 }
 
 .file-item.drop-target::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  right: 8px;
+  max-width: 46%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.file-item.external-drop-target {
+  background-color: var(--selection-bg);
+  box-shadow: inset 2px 0 var(--accent-primary);
+}
+
+.file-item.external-drop-target::after {
   content: attr(data-drop-label);
   position: absolute;
   right: 8px;

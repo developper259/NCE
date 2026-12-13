@@ -114,20 +114,20 @@ textarea {
   border-color: var(--accent-primary);
 }
 
-.nce-external-drop-overlay.nce-internal-open-feedback {
+.nce-external-drop-overlay.nce-open-files-feedback {
   border: 1px solid color-mix(in srgb, var(--accent-primary) 52%, transparent);
   border-radius: 0;
   background: color-mix(in srgb, var(--accent-primary) 3%, transparent);
 }
 
-.nce-internal-open-feedback .nce-external-drop-card {
+.nce-open-files-feedback .nce-external-drop-card {
   max-width: min(320px, calc(100% - 48px));
   padding: 7px 12px;
   border-color: color-mix(in srgb, var(--border-accent) 72%, transparent);
   box-shadow: 0 3px 12px var(--shadow-color);
 }
 
-.nce-internal-open-feedback .nce-external-drop-title {
+.nce-open-files-feedback .nce-external-drop-title {
   font-size: 12px;
 }
 

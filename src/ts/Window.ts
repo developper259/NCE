@@ -8,6 +8,7 @@ import {
   type WebContents,
 } from "electron";
 import path from "path";
+import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 
 import { getRendererDevUrl } from "./RendererDevUrl";
@@ -564,6 +565,10 @@ export class Window {
       }
       return this.app.externalOpenCoordinator.enqueueDrop(authorized, target);
     });
+    this.ipc.handle("ExternalOpen:filesOnly", async (event, paths) =>
+      this.openDroppedFilesOnly(event, paths));
+    this.ipc.handle("ExternalOpen:import", async (event, paths, destinationFolder) =>
+      this.importDroppedEntries(event, paths, destinationFolder));
     this.ipc.handle("ExternalOpen:ack", async (_event, requestId, attempt, rawResult) =>
       this.acknowledgeExternalOpen(requestId, attempt, rawResult));
     this.ipc.handle("ExternalOpen:progress", async (_event, requestId, attempt) =>
@@ -642,6 +647,56 @@ export class Window {
     this.lspManager?.handleIPC(this.ipc);
     this.app.installer?.handleIPC(this.ipc);
     this.app.versionManager?.handleIPC(this.ipc);
+  }
+
+  private isDropRequestFromThisWindow(event: IpcMainInvokeEvent): boolean {
+    const target = this.app.windowManager.getWindowByWebContents(event.sender);
+    return target === this && Boolean(this.window && !this.window.isDestroyed());
+  }
+
+  private async openDroppedFilesOnly(
+    event: IpcMainInvokeEvent,
+    paths: unknown,
+  ): Promise<{ accepted: boolean; paths: string[]; code?: string }> {
+    if (!this.isDropRequestFromThisWindow(event))
+      return { accepted: false, code: "WINDOW_UNAVAILABLE", paths: [] };
+    if (!Array.isArray(paths) || paths.length === 0 || paths.length > 1000)
+      return { accepted: false, code: "INVALID_PATHS", paths: [] };
+    const candidates: string[] = [];
+    for (const value of paths) {
+      if (typeof value !== "string" || !value.trim() || value.includes("\0") || value.length > 32768)
+        return { accepted: false, code: "INVALID_PATHS", paths: [] };
+      candidates.push(value);
+    }
+    try {
+      for (const candidate of candidates) {
+        const stats = await fs.stat(candidate);
+        if (!stats.isFile()) return { accepted: false, code: "NOT_FILES", paths: [] };
+      }
+    } catch {
+      return { accepted: false, code: "UNREADABLE", paths: [] };
+    }
+    const authorized: string[] = [];
+    for (const candidate of candidates) {
+      const filePath = await this.pathAccess.authorizeExternal(candidate);
+      if (!filePath) return { accepted: false, code: "UNAUTHORIZED", paths: [] };
+      authorized.push(filePath);
+    }
+    return { accepted: true, paths: authorized };
+  }
+
+  private async importDroppedEntries(
+    event: IpcMainInvokeEvent,
+    paths: unknown,
+    destinationFolder: unknown,
+  ) {
+    if (!this.isDropRequestFromThisWindow(event))
+      return { success: false, code: "WINDOW_UNAVAILABLE", results: [] };
+    return this.fileManager?.importExternalEntries(paths, destinationFolder) || {
+      success: false,
+      code: "FILE_MANAGER_UNAVAILABLE",
+      results: [],
+    };
   }
 
   private async authorizeDroppedPaths(paths: unknown): Promise<string[] | null> {

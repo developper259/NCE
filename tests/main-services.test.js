@@ -27,6 +27,7 @@ const {
   NceWorkspaceStorage,
   MAX_WORKSPACE_STATE_BYTES,
 } = require("../dist/ts/addon/NceWorkspaceStorage.js");
+const { PathAccess } = require("../dist/ts/manager/PathAccess.js");
 
 async function tempWorkspace() {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-workspace-"));
@@ -2901,6 +2902,77 @@ test("batch transfer conflicts support Keep Both, Skip, Cancel and shared choice
     await assert.rejects(fsp.stat(afterCancel), { code: "ENOENT" });
   } finally {
     await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("external imports copy files and nested empty folders without moving their sources", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-external-import-workspace-"));
+  const outside = await fsp.mkdtemp(path.join(os.tmpdir(), "nce-external-import-source-"));
+  const destination = path.join(root, "imports");
+  const sourceFile = path.join(outside, "notes.txt");
+  const whitespaceFile = path.join(outside, "notes with space.txt ");
+  const sourceFolder = path.join(outside, "assets");
+  await fsp.mkdir(destination);
+  await fsp.mkdir(path.join(sourceFolder, "empty"), { recursive: true });
+  await fsp.mkdir(path.join(sourceFolder, "nested"));
+  await fsp.writeFile(sourceFile, "keep source");
+  await fsp.writeFile(whitespaceFile, "keep trailing whitespace");
+  await fsp.writeFile(path.join(sourceFolder, "nested", "image.txt"), "image bytes");
+  const pathAccess = new PathAccess(() => root);
+  const manager = new FileManager({
+    watcher: { getWatchedPath: () => root },
+    pathAccess,
+  });
+  try {
+    const result = await manager.importExternalEntries(
+      [sourceFile, sourceFolder, whitespaceFile], destination,
+    );
+    assert.equal(result.success, true);
+    assert.deepEqual(result.results.map((item) => item.success), [true, true, true]);
+    assert.equal(await fsp.readFile(path.join(destination, "notes.txt"), "utf8"), "keep source");
+    assert.equal(await fsp.readFile(path.join(destination, "assets", "nested", "image.txt"), "utf8"), "image bytes");
+    assert.equal((await fsp.stat(path.join(destination, "assets", "empty"))).isDirectory(), true);
+    assert.equal(
+      await fsp.readFile(path.join(destination, "notes with space.txt "), "utf8"),
+      "keep trailing whitespace",
+    );
+    assert.equal(await fsp.readFile(sourceFile, "utf8"), "keep source");
+    assert.equal((await fsp.stat(path.join(sourceFolder, "nested", "image.txt"))).isFile(), true);
+
+    await fsp.writeFile(path.join(destination, "notes.txt"), "destination data");
+    manager.requestTransferConflictDecision = async () => ({
+      action: "keep-both",
+      applyToRemaining: false,
+    });
+    const conflict = await manager.importExternalEntries([sourceFile], destination);
+    assert.equal(conflict.results[0].success, true);
+    assert.equal(path.basename(conflict.results[0].destinationPath), "notes copy.txt");
+    assert.equal(await fsp.readFile(path.join(destination, "notes.txt"), "utf8"), "destination data");
+    assert.equal(await fsp.readFile(path.join(destination, "notes copy.txt"), "utf8"), "keep source");
+
+    const outsideDestination = path.join(outside, "elsewhere");
+    const accessBeforeInvalidDestination = pathAccess.getAuthorizedFiles();
+    const rejectedDestination = await manager.importExternalEntries([sourceFile], outsideDestination);
+    assert.equal(rejectedDestination.code, "INVALID_DESTINATION");
+    assert.deepEqual(pathAccess.getAuthorizedFiles(), accessBeforeInvalidDestination);
+
+    const linkedFolder = path.join(outside, "linked-assets");
+    const outsideFile = path.join(outside, "private.txt");
+    await fsp.mkdir(linkedFolder);
+    await fsp.writeFile(outsideFile, "private");
+    try {
+      await fsp.symlink(outsideFile, path.join(linkedFolder, "private.txt"));
+      const linkResult = await manager.importExternalEntries([linkedFolder], destination);
+      assert.equal(linkResult.results[0].success, false);
+      assert.equal(linkResult.results[0].code, "SYMLINK_NOT_ALLOWED");
+      await assert.rejects(fsp.stat(path.join(destination, "linked-assets")), { code: "ENOENT" });
+      assert.equal(await fsp.readFile(outsideFile, "utf8"), "private");
+    } catch (error) {
+      if (error?.code !== "EPERM" && error?.code !== "EACCES") throw error;
+    }
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+    await fsp.rm(outside, { recursive: true, force: true });
   }
 });
 

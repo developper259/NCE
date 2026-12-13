@@ -430,8 +430,8 @@ test("Output Editor opens only file selections and silently rejects folders", as
   const feedback = [];
   explorer.outputDropZone = {};
   explorer.editor.externalFileDropController = {
-    showInternalOpenFeedback(count) { feedback.push(["show", count]); },
-    hideInternalOpenFeedback() { feedback.push(["hide"]); },
+    showOpenFilesFeedback(count) { feedback.push(["show", count]); },
+    hideOpenFilesFeedback() { feedback.push(["hide"]); },
   };
   const dataTransfer = {
     types: ["application/x-nce-file-explorer"],

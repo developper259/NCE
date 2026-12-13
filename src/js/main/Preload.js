@@ -258,6 +258,9 @@ contextBridge.exposeInMainWorld("api", {
     }
   },
   openDroppedFiles: (paths) => ipcRenderer.invoke("ExternalOpen:drop", paths),
+  openDroppedFilesOnly: (paths) => ipcRenderer.invoke("ExternalOpen:filesOnly", paths),
+  importDroppedEntries: (paths, destinationFolder) =>
+    ipcRenderer.invoke("ExternalOpen:import", paths, destinationFolder),
   acknowledgeExternalOpen: (requestId, attempt, result) =>
     ipcRenderer.invoke("ExternalOpen:ack", requestId, attempt, result),
   reportExternalOpenProgress: (requestId, attempt) =>

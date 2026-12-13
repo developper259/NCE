@@ -506,6 +506,37 @@ test("POSIX paths preserve significant leading and trailing whitespace and dedup
   coordinator.dispose();
 });
 
+test("the editor-only external endpoint rejects folders before granting access", async (t) => {
+  const { root, file, folder } = await makeFixture(t);
+  const { Window } = loadWindowWithTimers();
+  const sender = {};
+  let window;
+  const app = {
+    windowManager: {
+      getWindowByWebContents: (candidate) => candidate === sender ? window : null,
+    },
+    recentFolders: { getAll: () => [] },
+  };
+  window = new Window(app);
+  window.window = { isDestroyed: () => false };
+  window.watcher = { getWatchedPath: () => root };
+
+  const rejectedFolder = await window.openDroppedFilesOnly({ sender }, [folder]);
+  assert.equal(JSON.stringify(rejectedFolder), JSON.stringify({ accepted: false, code: "NOT_FILES", paths: [] }));
+  assert.deepEqual(window.pathAccess.getAuthorizedFiles(), []);
+
+  const rejectedMixed = await window.openDroppedFilesOnly({ sender }, [file, folder]);
+  assert.equal(JSON.stringify(rejectedMixed), JSON.stringify({ accepted: false, code: "NOT_FILES", paths: [] }));
+  assert.deepEqual(window.pathAccess.getAuthorizedFiles(), [], "mixed drops receive no partial file grants");
+
+  const acceptedFile = await window.openDroppedFilesOnly({ sender }, [file]);
+  assert.equal(acceptedFile.accepted, true);
+  assert.equal(JSON.stringify(acceptedFile.paths), JSON.stringify([await fs.realpath(file)]));
+  assert.equal(window.pathAccess.getAuthorizedFiles().includes(await fs.realpath(file)), true);
+  assert.equal(JSON.stringify(await window.openDroppedFilesOnly({ sender: {} }, [file])),
+    JSON.stringify({ accepted: false, code: "WINDOW_UNAVAILABLE", paths: [] }));
+});
+
 test("renderer reload attempts reject stale ACKs and a late ACK after timeout is ignored", async () => {
   const { Window, EXTERNAL_OPEN_TIMEOUTS_MS, timers, clearedTimers } = loadWindowWithTimers();
   assert.equal(JSON.stringify(EXTERNAL_OPEN_TIMEOUTS_MS), JSON.stringify({
