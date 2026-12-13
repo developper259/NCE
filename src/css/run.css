@@ -287,6 +287,8 @@
   padding: 6px 10px 10px;
   overflow: auto;
   box-sizing: border-box;
+  user-select: text;
+  -webkit-user-select: text;
   font-family: var(--font-mono);
   font-size: var(--font-size-terminal);
   line-height: 1.5;

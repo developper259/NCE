@@ -930,6 +930,20 @@ class FileExplorer extends Sidebar {
     });
   }
 
+  handleInlineEditKeyDown(event) {
+    const session = this.editingState;
+    if (
+      event?.key !== "Escape" ||
+      !session?.input ||
+      event.target !== session.input
+    ) return false;
+
+    event.preventDefault();
+    event.stopPropagation();
+    this.cancelEdit();
+    return true;
+  }
+
   setActiveFile(path) {
     if (!this.rootPath) return;
     const previous = this.activeFilePath;

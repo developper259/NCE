@@ -350,6 +350,7 @@ class Events {
     if (this.editor.fileExplorer?.handleFileExplorerRemovalShortcut?.(event)) return;
     if (this.editor.quickPanel?.handleKeyDownEvent?.(event)) return;
     if (this.editor.fileExplorer?.handleWorkspaceModeKeyDown?.(event)) return;
+    if (this.editor.fileExplorer?.handleInlineEditKeyDown?.(event)) return;
     this.editor.keyBindingManager?.onKey(event);
   }
 
