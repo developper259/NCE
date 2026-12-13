@@ -57,6 +57,11 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
   // the trigger hides itself, and a hidden element has no box to measure.
   await openFile(pythonFile);
 
+  await waitFor(
+    () => actionElement.dataset.mode !== "checking",
+    () => `the Python runtime check to finish (mode=${actionElement.dataset.mode})`,
+  );
+
   if (actionElement.dataset.mode !== "run")
     throw new Error(`Run should be enabled for a .py file, mode=${actionElement.dataset.mode}`);
   if (actionButton.title !== "Run") throw new Error(`Run title was "${actionButton.title}"`);
