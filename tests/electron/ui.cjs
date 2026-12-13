@@ -77,7 +77,10 @@ module.exports = async function exerciseUI() {
       'macOS keeps the native traffic-light drag inset',
     );
   }
-  editor.titleBar.destroy();
+  const originalTitleBar = editor.titleBar;
+  originalTitleBar.destroy();
+  let titleBar;
+  let layoutFrame;
   const commandCalls = [];
   const recentFolderCalls = [];
   const titleEditor = {
@@ -104,162 +107,222 @@ module.exports = async function exerciseUI() {
       control_quit_app: () => commandCalls.push('exit'),
     },
   };
-  const titleBar = new TitleBar(titleEditor);
-  check(
-    JSON.stringify(titleBar.menuButtons.map(button => button.dataset.menu)) ===
-      JSON.stringify(['file', 'edit', 'view', 'go', 'run', 'terminal', 'help']),
-    'Windows renderer menus appear in the cross-platform order',
-  );
-  const content = titleBar.root.querySelector('.nce-titlebar-content');
-  const waitForStableLayout = expectedWidth => new Promise((resolve, reject) => {
-    let previousGeometry = '';
-    let stableFrames = 0;
-    let frameCount = 0;
-    const sample = () => {
-      const rects = [content, titleBar.menubar, titleBar.title, ...titleBar.menuButtons]
-        .map(node => {
-          const rect = node.getBoundingClientRect();
-          return [rect.left, rect.top, rect.right, rect.bottom, rect.width, rect.height]
-            .map(value => Math.round(value * 100) / 100).join(',');
-        }).join('|');
-      if (window.innerWidth === expectedWidth && rects === previousGeometry) stableFrames++;
-      else stableFrames = 0;
-      previousGeometry = rects;
-      if (stableFrames >= 2) resolve();
-      else if (++frameCount >= 240) reject(Error(
-        `Title Bar layout did not settle at ${expectedWidth}px (viewport=${window.innerWidth}, geometry=${rects})`,
-      ));
-      else requestAnimationFrame(sample);
+  try {
+    titleBar = new TitleBar(titleEditor);
+    check(
+      JSON.stringify(titleBar.menuButtons.map(button => button.dataset.menu)) ===
+        JSON.stringify(['file', 'edit', 'view', 'go', 'run', 'terminal', 'help']),
+      'Windows renderer menus appear in the cross-platform order',
+    );
+    layoutFrame = document.createElement('iframe');
+    layoutFrame.setAttribute('aria-hidden', 'true');
+    layoutFrame.tabIndex = -1;
+    layoutFrame.style.cssText =
+      'position:fixed;left:0;top:0;width:1280px;height:60px;border:0;opacity:0;pointer-events:none;z-index:-1';
+    const frameLoaded = new Promise((resolve, reject) => {
+      layoutFrame.addEventListener('load', resolve, { once: true });
+      layoutFrame.addEventListener('error', reject, { once: true });
+    });
+    layoutFrame.srcdoc = '<!doctype html><html><head></head><body></body></html>';
+    document.body.append(layoutFrame);
+    await frameLoaded;
+    const layoutDocument = layoutFrame.contentDocument;
+    const layoutWindow = layoutFrame.contentWindow;
+    for (const [name, value] of Array.from(document.documentElement.attributes, attr => [attr.name, attr.value]))
+      layoutDocument.documentElement.setAttribute(name, value);
+    layoutDocument.documentElement.style.cssText = document.documentElement.style.cssText;
+    for (const attr of Array.from(document.body.attributes))
+      layoutDocument.body.setAttribute(attr.name, attr.value);
+    layoutDocument.body.style.cssText = `${document.body.style.cssText};margin:0`;
+    const stylesheets = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+      .filter(link => link.href);
+    check(stylesheets.length > 0, 'Title Bar layout fixture can load the application stylesheet');
+    await Promise.all(stylesheets.map(source => new Promise((resolve, reject) => {
+      const link = layoutDocument.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = source.href;
+      link.onload = resolve;
+      link.onerror = () => reject(Error(`Could not load Title Bar fixture stylesheet: ${source.href}`));
+      layoutDocument.head.append(link);
+    })));
+    await layoutDocument.fonts.ready;
+    let fixtureRoot;
+    let content;
+    let fixtureMenubar;
+    let fixtureTitle;
+    let fixtureButtons;
+    const syncTitleBarFixture = () => {
+      fixtureRoot?.remove();
+      fixtureRoot = titleBar.root.cloneNode(true);
+      layoutDocument.body.append(fixtureRoot);
+      content = fixtureRoot.querySelector('.nce-titlebar-content');
+      fixtureMenubar = fixtureRoot.querySelector('.nce-titlebar-menubar');
+      fixtureTitle = fixtureRoot.querySelector('.nce-titlebar-title');
+      fixtureButtons = Array.from(fixtureRoot.querySelectorAll('.nce-titlebar-menu-button'));
+      content.style.left = '0px';
+      content.style.right = '0px';
+      content.style.width = '100%';
+      return fixtureRoot;
     };
-    requestAnimationFrame(sample);
-  });
-  const assertMenuGeometry = label => {
-    const area = content.getBoundingClientRect();
-    const menu = titleBar.menubar.getBoundingClientRect();
-    const title = titleBar.title.getBoundingClientRect();
-    const buttons = titleBar.menuButtons.map(button => button.getBoundingClientRect());
-    check(buttons.length === 7, `${label}: seven menus remain present`);
-    check(titleBar.menuButtons.every(button =>
-      button.getClientRects().length > 0 && button.getAttribute('aria-haspopup') === 'true'),
-    `${label}: all seven menus remain visible and accessible`);
-    check(menu.left >= area.left - 1, `${label}: menus stay inside the usable title bar area`);
-    check(menu.right <= title.left + 1,
-      `${label}: menus do not overlap the title (menus=${menu.right}, title=${title.left}, area=${area.left}..${area.right})`);
-    check(menu.right <= area.right + 1, `${label}: menus do not reach native window controls`);
-    check(title.right <= area.right + 1, `${label}: title stays inside the usable title bar area`);
-    check(getComputedStyle(titleBar.title).textOverflow === 'ellipsis', `${label}: title truncates with ellipsis`);
-    check(getComputedStyle(content).webkitAppRegion === 'drag', `${label}: title bar remains draggable`);
-    check(getComputedStyle(titleBar.menubar).webkitAppRegion === 'no-drag', `${label}: menu bar remains interactive`);
-    check(titleBar.menuButtons.every(button => getComputedStyle(button).webkitAppRegion === 'no-drag'),
-      `${label}: menu buttons remain interactive`);
-  };
-  const previousWindowSize = { width: window.innerWidth, height: window.innerHeight };
-  for (const width of [800, 860, 861, 980, 981, 1280]) {
-    window.resizeTo(width, previousWindowSize.height);
-    await waitForStableLayout(width);
-    assertMenuGeometry(`Title Bar at ${width}px`);
+    syncTitleBarFixture();
+    const waitForStableLayout = requestedWidth => new Promise((resolve, reject) => {
+      let previousGeometry = '';
+      let stableFrames = 0;
+      let frameCount = 0;
+      const sample = () => {
+        const rects = [content, fixtureMenubar, fixtureTitle, ...fixtureButtons]
+          .map(node => {
+            const rect = node.getBoundingClientRect();
+            return [rect.left, rect.top, rect.right, rect.bottom, rect.width, rect.height]
+              .map(value => Math.round(value * 100) / 100).join(',');
+          }).join('|');
+        if (layoutWindow.innerWidth === requestedWidth && rects === previousGeometry) stableFrames++;
+        else stableFrames = 0;
+        previousGeometry = rects;
+        if (stableFrames >= 2) resolve();
+        else if (++frameCount >= 240) reject(Error(
+          `Title Bar fixture layout did not settle (requested=${requestedWidth}, fixture=${layoutWindow.innerWidth}, ` +
+            `host=${window.innerWidth}, available=${layoutWindow.screen.availWidth}, geometry=${rects})`,
+        ));
+        else requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    const setFixtureWidth = async width => {
+      layoutFrame.style.width = `${width}px`;
+      await waitForStableLayout(width);
+    };
+    const assertMenuGeometry = label => {
+      const area = content.getBoundingClientRect();
+      const menu = fixtureMenubar.getBoundingClientRect();
+      const title = fixtureTitle.getBoundingClientRect();
+      const buttons = fixtureButtons.map(button => button.getBoundingClientRect());
+      check(buttons.length === 7, `${label}: seven menus remain present`);
+      check(fixtureButtons.every(button =>
+        button.getClientRects().length > 0 && button.getAttribute('aria-haspopup') === 'true'),
+      `${label}: all seven menus remain visible and accessible`);
+      check(menu.left >= area.left - 1, `${label}: menus stay inside the usable title bar area`);
+      check(menu.right <= title.left + 1,
+        `${label}: menus do not overlap the title (menus=${menu.right}, title=${title.left}, area=${area.left}..${area.right})`);
+      check(menu.right <= area.right + 1, `${label}: menus do not reach native window controls`);
+      check(title.right <= area.right + 1, `${label}: title stays inside the usable title bar area`);
+      check(layoutWindow.getComputedStyle(fixtureTitle).textOverflow === 'ellipsis', `${label}: title truncates with ellipsis`);
+      check(layoutWindow.getComputedStyle(content).webkitAppRegion === 'drag', `${label}: title bar remains draggable`);
+      check(layoutWindow.getComputedStyle(fixtureMenubar).webkitAppRegion === 'no-drag', `${label}: menu bar remains interactive`);
+      check(fixtureButtons.every(button => layoutWindow.getComputedStyle(button).webkitAppRegion === 'no-drag'),
+        `${label}: menu buttons remain interactive`);
+    };
+    for (const width of [800, 860, 861, 980, 981, 1280]) {
+      await setFixtureWidth(width);
+      assertMenuGeometry(`Title Bar at ${width}px`);
+    }
+
+    const originalContentStyle = content.style.cssText;
+    for (const [left, width] of [[24, 'calc(100% - 96px)'], [32, 'calc(100% - 700px)']]) {
+      content.style.left = `${left}px`;
+      content.style.right = 'auto';
+      content.style.width = width;
+      await setFixtureWidth(1280);
+      assertMenuGeometry(`Title Bar with Window Controls Overlay inset ${left}px and width ${width}`);
+    }
+    content.style.cssText = originalContentStyle;
+    await setFixtureWidth(1280);
+
+    titleEditor.tabManager.activeFile = {
+      name: 'a-very-long-file-name-that-must-be-truncated-by-the-responsive-titlebar.ts',
+      isVisuallyDirty() { return true; },
+    };
+    titleEditor.fileExplorer.projectName = 'A very long project name '.repeat(12);
+    titleBar.refreshDocumentTitle();
+    syncTitleBarFixture();
+    await setFixtureWidth(800);
+    check(fixtureTitle.textContent.startsWith('● '), 'long file title retains the dirty indicator');
+    check(fixtureTitle.scrollWidth > fixtureTitle.clientWidth, 'long file and project title is ellipsized');
+    assertMenuGeometry('Title Bar with a long dirty file and project title');
+    titleEditor.tabManager.activeFile = null;
+    titleBar.refreshDocumentTitle();
+    syncTitleBarFixture();
+    check(fixtureTitle.scrollWidth > fixtureTitle.clientWidth, 'long project title is ellipsized');
+    titleEditor.tabManager.activeFile = {
+      name: 'dirty.ts',
+      isVisuallyDirty() { return true; },
+    };
+    titleBar.refreshDocumentTitle();
+    syncTitleBarFixture();
+
+    const assertDropdownAnchor = id => {
+      const button = fixtureButtons.find(item => item.dataset.menu === id);
+      const group = button.parentElement;
+      const dropdown = button.nextElementSibling;
+      const groupRect = group.getBoundingClientRect();
+      const dropdownRect = dropdown.getBoundingClientRect();
+      check(!dropdown.hidden, `${id} dropdown opens at minimum width`);
+      check(Math.abs(dropdownRect.left - groupRect.left) <= 1, `${id} dropdown remains aligned to its menu`);
+      check(Math.abs(dropdownRect.top - groupRect.bottom + 1) <= 1, `${id} dropdown remains below its menu`);
+      check(dropdownRect.right <= layoutWindow.innerWidth + 1, `${id} dropdown stays within the window`);
+      check(layoutWindow.getComputedStyle(dropdown).webkitAppRegion === 'no-drag', `${id} dropdown remains interactive`);
+    };
+    await setFixtureWidth(800);
+    titleBar.openMenu('go');
+    syncTitleBarFixture();
+    assertDropdownAnchor('go');
+    titleBar.openMenu('run');
+    syncTitleBarFixture();
+    assertDropdownAnchor('run');
+    await setFixtureWidth(860);
+    assertDropdownAnchor('run');
+    titleBar.closeMenus({ restoreFocus: false });
+
+    titleBar.openMenu('go');
+    check(
+      Array.from(titleBar.root.querySelector('[data-menu-panel="go"]')?.querySelectorAll('.nce-titlebar-menu-item') || [])
+        .some(item => item.dataset.command === 'quick_open'),
+      'Go menu renders navigation commands',
+    );
+    titleBar.openMenu('run');
+    check(
+      Array.from(titleBar.root.querySelector('[data-menu-panel="run"]')?.querySelectorAll('.nce-titlebar-menu-item') || [])
+        .some(item => item.dataset.command === 'run'),
+      'Run menu renders execution commands',
+    );
+    check(titleBar.root.querySelector('[data-command="open_recent_menu"]'), 'Open Recent renderer submenu');
+    check(titleBar.root.querySelector('.nce-titlebar-submenu .nce-titlebar-menu-item')?.disabled === true, 'Empty Open Recent state');
+    titleBar.setRecentFolders(['/tmp/workspace']);
+    titleBar.openMenu('file');
+    const recentTrigger = titleBar.root.querySelector('[data-command="open_recent_menu"]');
+    recentTrigger.focus();
+    titleBar.handleDocumentKeyDown({ key: 'ArrowRight', preventDefault() {}, stopPropagation() {} });
+    check(document.activeElement?.textContent.startsWith('/tmp/workspace'), 'Open Recent keyboard submenu entry');
+    titleBar.handleDocumentKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    check(recentFolderCalls[0] === '/tmp/workspace', 'Open Recent keyboard selection dispatches the configured action');
+    titleBar.setRecentFolders([]);
+    titleBar.closeMenus({ restoreFocus: false });
+    check(!titleBar.root.querySelector('[data-command="view.devtools"]'), 'No renderer DevTools menu item');
+    check(titleBar.title.textContent.startsWith('● '), 'Dirty title indicator');
+    titleBar.toggleMenu('file'); check(titleBar.openMenuId === 'file', 'Open File menu');
+    const autoSaveItem = titleBar.root.querySelector('[data-command="auto_save"]');
+    check(autoSaveItem?.getAttribute('role') === 'menuitemcheckbox', 'Auto Save checkbox role');
+    check(autoSaveItem.getAttribute('aria-checked') === 'false', 'Auto Save initially off');
+    autoSaveItem.click(); check(titleEditor.autoSaveEnabled && autoSaveItem.getAttribute('aria-checked') === 'true', 'Auto Save mouse toggle on');
+    titleBar.openMenu('file'); autoSaveItem.focus();
+    titleBar.handleDocumentKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    check(!titleEditor.autoSaveEnabled && autoSaveItem.getAttribute('aria-checked') === 'false', 'Auto Save keyboard toggle off');
+    titleBar.openMenu('edit'); check(titleBar.openMenuId === 'edit', 'Switch menu');
+    titleBar.handleDocumentKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    check(titleBar.openMenuId === null, 'Escape closes menu');
+    titleBar.openMenu('file');
+    titleBar.handleDocumentPointerDown({ target: document.body });
+    check(titleBar.openMenuId === null, 'Outside click closes menu');
+    titleBar.execute('save'); titleBar.execute('undo');
+    titleBar.execute('toggle_file_explorer'); titleBar.execute('open_command');
+    titleBar.execute('quit_app');
+    titleBar.execute('help.about');
+    check(commandCalls.join(',') === 'save,undo,toggle_file_explorer,open_command,quit_app,help.about', 'Title Bar command dispatch');
+  } finally {
+    titleBar?.destroy();
+    layoutFrame?.remove();
+    editor.titleBar = new TitleBar(editor);
   }
-
-  const originalContentStyle = content.style.cssText;
-  for (const [left, width] of [[24, 'calc(100% - 96px)'], [32, 'calc(100% - 700px)']]) {
-    content.style.left = `${left}px`;
-    content.style.right = 'auto';
-    content.style.width = width;
-    await waitForStableLayout(1280);
-    assertMenuGeometry(`Title Bar with Window Controls Overlay inset ${left}px and width ${width}`);
-  }
-  content.style.cssText = originalContentStyle;
-  await waitForStableLayout(1280);
-
-  titleEditor.tabManager.activeFile = {
-    name: 'a-very-long-file-name-that-must-be-truncated-by-the-responsive-titlebar.ts',
-    isVisuallyDirty() { return true; },
-  };
-  titleEditor.fileExplorer.projectName = 'A very long project name '.repeat(12);
-  titleBar.refreshDocumentTitle();
-  check(titleBar.title.textContent.startsWith('● '), 'long file title retains the dirty indicator');
-  check(titleBar.title.scrollWidth > titleBar.title.clientWidth, 'long file and project title is ellipsized');
-  titleEditor.tabManager.activeFile = null;
-  titleBar.refreshDocumentTitle();
-  check(titleBar.title.scrollWidth > titleBar.title.clientWidth, 'long project title is ellipsized');
-  titleEditor.tabManager.activeFile = {
-    name: 'dirty.ts',
-    isVisuallyDirty() { return true; },
-  };
-  titleBar.refreshDocumentTitle();
-
-  const assertDropdownAnchor = id => {
-    const button = titleBar.menuButtons.find(item => item.dataset.menu === id);
-    const group = button.parentElement;
-    const dropdown = button.nextElementSibling;
-    const groupRect = group.getBoundingClientRect();
-    const dropdownRect = dropdown.getBoundingClientRect();
-    check(!dropdown.hidden, `${id} dropdown opens at minimum width`);
-    check(Math.abs(dropdownRect.left - groupRect.left) <= 1, `${id} dropdown remains aligned to its menu`);
-    check(Math.abs(dropdownRect.top - groupRect.bottom + 1) <= 1, `${id} dropdown remains below its menu`);
-    check(dropdownRect.right <= window.innerWidth + 1, `${id} dropdown stays within the window`);
-    check(getComputedStyle(dropdown).webkitAppRegion === 'no-drag', `${id} dropdown remains interactive`);
-  };
-  window.resizeTo(800, previousWindowSize.height);
-  await waitForStableLayout(800);
-  titleBar.openMenu('go');
-  assertDropdownAnchor('go');
-  titleBar.openMenu('run');
-  assertDropdownAnchor('run');
-  window.resizeTo(860, previousWindowSize.height);
-  await waitForStableLayout(860);
-  assertDropdownAnchor('run');
-  titleBar.closeMenus({ restoreFocus: false });
-  window.resizeTo(previousWindowSize.width, previousWindowSize.height);
-  await waitForStableLayout(previousWindowSize.width);
-
-  titleBar.openMenu('go');
-  check(
-    Array.from(titleBar.root.querySelector('[data-menu-panel="go"]')?.querySelectorAll('.nce-titlebar-menu-item') || [])
-      .some(item => item.dataset.command === 'quick_open'),
-    'Go menu renders navigation commands',
-  );
-  titleBar.openMenu('run');
-  check(
-    Array.from(titleBar.root.querySelector('[data-menu-panel="run"]')?.querySelectorAll('.nce-titlebar-menu-item') || [])
-      .some(item => item.dataset.command === 'run'),
-    'Run menu renders execution commands',
-  );
-  check(titleBar.root.querySelector('[data-command="open_recent_menu"]'), 'Open Recent renderer submenu');
-  check(titleBar.root.querySelector('.nce-titlebar-submenu .nce-titlebar-menu-item')?.disabled === true, 'Empty Open Recent state');
-  titleBar.setRecentFolders(['/tmp/workspace']);
-  titleBar.openMenu('file');
-  const recentTrigger = titleBar.root.querySelector('[data-command="open_recent_menu"]');
-  recentTrigger.focus();
-  titleBar.handleDocumentKeyDown({ key: 'ArrowRight', preventDefault() {}, stopPropagation() {} });
-  check(document.activeElement?.textContent.startsWith('/tmp/workspace'), 'Open Recent keyboard submenu entry');
-  titleBar.handleDocumentKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
-  check(recentFolderCalls[0] === '/tmp/workspace', 'Open Recent keyboard selection dispatches the configured action');
-  titleBar.setRecentFolders([]);
-  titleBar.closeMenus({ restoreFocus: false });
-  check(!titleBar.root.querySelector('[data-command="view.devtools"]'), 'No renderer DevTools menu item');
-  check(titleBar.title.textContent.startsWith('● '), 'Dirty title indicator');
-  titleBar.toggleMenu('file'); check(titleBar.openMenuId === 'file', 'Open File menu');
-  const autoSaveItem = titleBar.root.querySelector('[data-command="auto_save"]');
-  check(autoSaveItem?.getAttribute('role') === 'menuitemcheckbox', 'Auto Save checkbox role');
-  check(autoSaveItem.getAttribute('aria-checked') === 'false', 'Auto Save initially off');
-  autoSaveItem.click(); check(titleEditor.autoSaveEnabled && autoSaveItem.getAttribute('aria-checked') === 'true', 'Auto Save mouse toggle on');
-  titleBar.openMenu('file'); autoSaveItem.focus();
-  titleBar.handleDocumentKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
-  check(!titleEditor.autoSaveEnabled && autoSaveItem.getAttribute('aria-checked') === 'false', 'Auto Save keyboard toggle off');
-  titleBar.openMenu('edit'); check(titleBar.openMenuId === 'edit', 'Switch menu');
-  titleBar.handleDocumentKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
-  check(titleBar.openMenuId === null, 'Escape closes menu');
-  titleBar.openMenu('file');
-  titleBar.handleDocumentPointerDown({ target: document.body });
-  check(titleBar.openMenuId === null, 'Outside click closes menu');
-  titleBar.execute('save'); titleBar.execute('undo');
-  titleBar.execute('toggle_file_explorer'); titleBar.execute('open_command');
-  titleBar.execute('quit_app');
-  titleBar.execute('help.about');
-  check(commandCalls.join(',') === 'save,undo,toggle_file_explorer,open_command,quit_app,help.about', 'Title Bar command dispatch');
-  titleBar.destroy();
-  editor.titleBar = new TitleBar(editor);
 
   const file = editor.tabManager.createEmptyFile();
   await editor.tabManager.setFocusFile(file);
