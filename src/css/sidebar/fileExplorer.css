@@ -110,6 +110,15 @@
   box-shadow: inset 2px 0 var(--accent-primary);
 }
 
+.file-item.drop-target-content {
+  background-color: var(--selection-bg);
+}
+
+.file-item.active-file.drop-target-content {
+  background-color: var(--bg-active);
+  box-shadow: inset 2px 0 var(--accent-primary);
+}
+
 .file-item.drop-target::after {
   content: attr(data-drop-label);
   position: absolute;

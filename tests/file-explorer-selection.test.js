@@ -22,6 +22,8 @@ function makeExplorer({ platform = "linux", files = [], visibleRows = null } = {
   };
   explorer.files = files;
   explorer.visibleRows = visibleRows || files.map((file) => ({ file, depth: 0 }));
+  explorer.visibleRowByPath = new Map(explorer.visibleRows
+    .map(({ file: entry }) => [entry.path, entry]));
   explorer.visibleRowIndexByPath = new Map(explorer.visibleRows
     .map(({ file }, index) => [NCEPath.comparisonKey(file.path), index]));
   explorer.selectedPaths = new Set();
@@ -349,6 +351,109 @@ test("internal drag validates folders and rejects files, no-op destinations and 
   assert.equal(explorer.isValidInternalDestination(plainFile.path, entries), false);
   assert.equal(explorer.isValidInternalDestination("/project/src", entries), false);
   assert.equal(explorer.isValidInternalDestination("/project/src/deep", [sourceFolder]), false);
+});
+
+test("dragging over a folder highlights its mounted subtree and virtual rows inherit the highlight", () => {
+  const source = file("source.js", "/project/source.js");
+  const destination = { ...file("lib", "/project/lib", "folder"), expanded: true, children: [] };
+  const child = file("child.js", "/project/lib/child.js");
+  const nestedFolder = { ...file("nested", "/project/lib/nested", "folder"), expanded: true, children: [] };
+  const nestedChild = file("deep.js", "/project/lib/nested/deep.js");
+  const unrelated = file("other.js", "/project/other.js");
+  const files = [source, destination, child, nestedFolder, nestedChild, unrelated];
+  const visibleRows = [
+    { file: source, depth: 0 },
+    { file: destination, depth: 0 },
+    { file: child, depth: 1 },
+    { file: nestedFolder, depth: 1 },
+    { file: nestedChild, depth: 2 },
+    { file: unrelated, depth: 0 },
+  ];
+  const explorer = makeExplorer({ files, visibleRows });
+  const makeRow = (entry) => {
+    const classes = new Set();
+    return {
+      dataset: { path: entry.path },
+      classList: {
+        add(name) { classes.add(name); },
+        remove(name) { classes.delete(name); },
+        contains(name) { return classes.has(name); },
+      },
+      hasClass(name) { return classes.has(name); },
+    };
+  };
+  const rows = visibleRows.map(({ file: entry }) => makeRow(entry));
+  const rowByPath = new Map(rows.map((row) => [row.dataset.path, row]));
+  explorer.treeLayer = {
+    children: rows,
+    querySelectorAll() {
+      return rows.filter((row) => row.hasClass("drop-target") || row.hasClass("drop-target-content"));
+    },
+  };
+  explorer.treeViewport = {
+    contains: () => false,
+    classList: { add() {}, remove() {} },
+    removeAttribute() {},
+  };
+  explorer.projectHeader = { contains: () => false, classList: { remove() {} } };
+  explorer.internalDrag = {
+    id: "subtree-highlight",
+    rootPath: "/project",
+    entries: [source],
+    mode: "move",
+  };
+  const event = {
+    dataTransfer: {
+      types: ["application/x-nce-file-explorer"],
+      getData: () => "",
+      dropEffect: "none",
+    },
+    target: rowByPath.get(destination.path),
+    preventDefault() {},
+    stopPropagation() {},
+  };
+
+  assert.equal(explorer.updateInternalDragTarget(event, destination.path, rowByPath.get(destination.path)), true);
+  assert.equal(rowByPath.get(destination.path).hasClass("drop-target"), true);
+  for (const entry of [child, nestedFolder, nestedChild])
+    assert.equal(rowByPath.get(entry.path).hasClass("drop-target-content"), true, entry.path);
+  assert.equal(rowByPath.get(source.path).hasClass("drop-target-content"), false);
+  assert.equal(rowByPath.get(unrelated.path).hasClass("drop-target-content"), false);
+
+  const virtualChild = file("offscreen.js", "/project/lib/offscreen.js");
+  explorer.visibleRowByPath.set(virtualChild.path, virtualChild);
+  assert.equal(explorer.isInternalDropContent(virtualChild.path), true,
+    "a row mounted later by the virtual scroller inherits the active folder highlight");
+  const fastRows = [];
+  explorer.editor.domManager = {
+    createFastElement() {
+      const classes = new Set();
+      const fast = {
+        domNode: { dataset: {}, children: [] },
+        classes,
+        setClassName(value) { value.split(/\s+/).filter(Boolean).forEach((name) => classes.add(name)); },
+        setDataset(name, value) { this.domNode.dataset[name] = value; },
+        setAttribute(name, value) { this.domNode[name] = value; },
+        setCSSVariable() {},
+        toggleClass(name, enabled) { enabled ? classes.add(name) : classes.delete(name); },
+        appendChild(child) { this.domNode.children.push(child?.domNode || child); },
+        setTextContent(value) { this.domNode.textContent = value; },
+      };
+      fastRows.push(fast);
+      return fast;
+    },
+  };
+  explorer.getFileIcon = () => "fi fi-rr-document";
+  explorer.applyIconColor = () => {};
+  explorer.createFileRow(virtualChild, 2);
+  assert.equal(fastRows[0].classes.has("drop-target-content"), true,
+    "newly rendered virtual rows carry the current subtree highlight class");
+
+  assert.equal(explorer.updateInternalDragTarget(event, source.path, rowByPath.get(source.path)), false);
+  assert.equal(rowByPath.get(destination.path).hasClass("drop-target"), false);
+  for (const entry of [child, nestedFolder, nestedChild])
+    assert.equal(rowByPath.get(entry.path).hasClass("drop-target-content"), false, entry.path);
+  assert.equal(explorer.isInternalDropContent(virtualChild.path), false);
 });
 
 test("internal drag honors platform copy modifiers and routes a valid drop through batch transfer", () => {

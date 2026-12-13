@@ -1037,27 +1037,48 @@ class FileExplorer extends Sidebar {
     const valid = this.isValidInternalDestination(destinationPath, drag.entries, drag.mode);
     const targetChanged = !NCEPath.equals(this.dragTargetPath, destinationPath);
     if (event.dataTransfer) event.dataTransfer.dropEffect = valid ? drag.mode : "none";
-    this.clearInternalDropTarget();
     if (targetChanged || !valid) this.cancelDragAutoExpand();
-    this.dragTargetPath = valid ? destinationPath : null;
-    if (valid && row) {
-      row.classList?.add?.("drop-target");
-      row.dataset.dropLabel = `${drag.mode === "copy" ? "Copy" : "Move"} ${drag.entries.length} item${drag.entries.length === 1 ? "" : "s"}`;
-      const folder = this.visibleRowByPath?.get(row.dataset?.path);
-      if (folder?.type === "folder" && !folder.expanded && !this.dragAutoExpandTimer)
-        this.scheduleDragAutoExpand(folder.path);
-    } else if (valid && NCEPath.equals(destinationPath, this.rootPath)) {
-      const onHeader = this.projectHeader?.contains?.(event.target);
-      const rootTarget = onHeader ? this.projectHeader : this.treeViewport;
-      rootTarget?.classList?.add?.("drop-target");
-      if (rootTarget?.dataset)
-        rootTarget.dataset.dropLabel = `${drag.mode === "copy" ? "Copy" : "Move"} ${drag.entries.length} item${drag.entries.length === 1 ? "" : "s"}`;
-    }
+    this.applyInternalDropTarget(event, destinationPath, row, valid);
+    const folder = valid && row ? this.visibleRowByPath?.get(row.dataset?.path) : null;
+    if (folder?.type === "folder" && !folder.expanded && !this.dragAutoExpandTimer)
+      this.scheduleDragAutoExpand(folder.path);
     this.dragPointerY = Number.isFinite(event.clientY) ? event.clientY : null;
     this.dragPointerX = Number.isFinite(event.clientX) ? event.clientX : null;
     if (valid && this.treeViewport?.contains?.(event.target)) this.startDragAutoScroll();
     else this.stopDragAutoScroll();
     return valid;
+  }
+
+  applyInternalDropTarget(event, destinationPath, row, valid) {
+    const drag = this.internalDrag;
+    this.clearInternalDropTarget();
+    this.dragTargetPath = valid ? destinationPath : null;
+    if (!valid || !drag) return;
+    const label = `${drag.mode === "copy" ? "Copy" : "Move"} ${drag.entries.length} item${drag.entries.length === 1 ? "" : "s"}`;
+    if (row) {
+      row.classList?.add?.("drop-target");
+      if (row.dataset) row.dataset.dropLabel = label;
+      const folder = this.visibleRowByPath?.get(row.dataset?.path);
+      if (folder?.type === "folder") {
+        for (const mountedRow of this.treeLayer?.children || []) {
+          if (this.isInternalDropContent(mountedRow.dataset?.path))
+            mountedRow.classList?.add?.("drop-target-content");
+        }
+      }
+    } else if (NCEPath.equals(destinationPath, this.rootPath)) {
+      const onHeader = this.projectHeader?.contains?.(event?.target);
+      const rootTarget = onHeader ? this.projectHeader : this.treeViewport;
+      rootTarget?.classList?.add?.("drop-target");
+      if (rootTarget?.dataset) rootTarget.dataset.dropLabel = label;
+    }
+  }
+
+  isInternalDropContent(filePath) {
+    if (!this.internalDrag || !this.dragTargetPath || !filePath) return false;
+    const folder = this.visibleRowByPath?.get(this.dragTargetPath);
+    return folder?.type === "folder" &&
+      !NCEPath.equals(filePath, folder.path) &&
+      NCEPath.isInside(filePath, folder.path);
   }
 
   handleInternalDragOver(event) {
@@ -1103,8 +1124,11 @@ class FileExplorer extends Sidebar {
   }
 
   clearInternalDropTarget() {
-    for (const row of this.treeLayer?.querySelectorAll?.(".file-item.drop-target") || []) {
+    for (const row of this.treeLayer?.querySelectorAll?.(
+      ".file-item.drop-target, .file-item.drop-target-content",
+    ) || []) {
       row.classList.remove("drop-target");
+      row.classList.remove("drop-target-content");
       delete row.dataset.dropLabel;
     }
     for (const target of [this.projectHeader, this.treeViewport]) {
@@ -1156,20 +1180,13 @@ class FileExplorer extends Sidebar {
             resolved.path, this.internalDrag.entries, this.internalDrag.mode,
           );
           const targetChanged = !NCEPath.equals(this.dragTargetPath, resolved.path);
-          this.clearInternalDropTarget();
           if (targetChanged || !valid) this.cancelDragAutoExpand();
-          this.dragTargetPath = valid ? resolved.path : null;
-          if (valid && resolved.row) {
-            resolved.row.classList?.add?.("drop-target");
-            resolved.row.dataset.dropLabel = `${this.internalDrag.mode === "copy" ? "Copy" : "Move"} ${this.internalDrag.entries.length} item${this.internalDrag.entries.length === 1 ? "" : "s"}`;
-            const folder = this.visibleRowByPath?.get(resolved.row.dataset?.path);
-            if (folder?.type === "folder" && !folder.expanded && !this.dragAutoExpandTimer)
-              this.scheduleDragAutoExpand(folder.path);
-          } else if (valid && NCEPath.equals(resolved.path, this.rootPath)) {
-            this.treeViewport?.classList?.add?.("drop-target");
-            if (this.treeViewport?.dataset)
-              this.treeViewport.dataset.dropLabel = `${this.internalDrag.mode === "copy" ? "Copy" : "Move"} ${this.internalDrag.entries.length} item${this.internalDrag.entries.length === 1 ? "" : "s"}`;
-          }
+          this.applyInternalDropTarget({ target }, resolved.path, resolved.row, valid);
+          const folder = valid && resolved.row
+            ? this.visibleRowByPath?.get(resolved.row.dataset?.path)
+            : null;
+          if (folder?.type === "folder" && !folder.expanded && !this.dragAutoExpandTimer)
+            this.scheduleDragAutoExpand(folder.path);
         }
         this.dragAutoScrollFrame = requestAnimationFrame(tick);
       }
@@ -1354,6 +1371,7 @@ class FileExplorer extends Sidebar {
     fileItem.toggleClass("drag-source", this.isInternalDragSource(key));
     const dropTarget = this.internalDrag && NCEPath.equals(this.dragTargetPath, file.path);
     fileItem.toggleClass("drop-target", dropTarget);
+    fileItem.toggleClass("drop-target-content", this.isInternalDropContent(file.path));
     if (dropTarget) {
       fileItem.setDataset("dropLabel", `${this.internalDrag.mode === "copy" ? "Copy" : "Move"} ${this.internalDrag.entries.length} item${this.internalDrag.entries.length === 1 ? "" : "s"}`);
     }
