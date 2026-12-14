@@ -151,24 +151,20 @@
 .git-sidebar-header,
 .agent-sidebar-header {
   display: flex;
-  /*
-   * Same height as the tab bar so the sidebar header and the tab strip read as
-   * one horizontal band across the window.
-   */
-  flex: 0 0 var(--tab-bar-height);
+  flex: 0 0 34px;
   min-width: 0;
-  height: var(--tab-bar-height);
+  height: 34px;
   box-sizing: border-box;
   align-items: center;
   gap: var(--space-2);
   /*
-   * Same 8px inset on both sides, so the title lines up with the rows below and
-   * the bottom border still spans the whole sidebar. The 6px extra on the left
-   * used to come from the sidebar container's own padding, which cut the rule
-   * short on that side.
+   * Same 8px inset on both sides, so the title lines up with the rows below.
+   * The 6px extra on the left used to come from the sidebar container's own
+   * padding, which shifted the whole header and cut its rule short on that side.
+   * The header carries no bottom border: the sidebar reads as one surface, and
+   * the tab strip already separates the header band from the editor.
    */
   padding: 0 var(--space-2) 0 calc(var(--space-2) + 6px);
-  border-bottom: 1px solid var(--border-secondary);
 }
 
 .search-sidebar-header .sidebar-main-title,

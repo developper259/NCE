@@ -436,7 +436,10 @@
   align-items: center;
   gap: 6px;
   padding: 0 8px;
-  border-bottom: 1px solid var(--border-secondary);
+  /*
+   * No bottom border, like the sidebar headers: the conversation reads as one
+   * surface instead of a header boxed off from its messages.
+   */
 }
 .agent-conversation-back,
 .agent-conversation-more {

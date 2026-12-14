@@ -1992,7 +1992,7 @@ app.whenReady().then(() => {
             agentHeaderHeight: sidebar.container.querySelector(".agent-sidebar-header").getBoundingClientRect().height,
             conversationHeaderHeight: sidebar.container.querySelector(".agent-conversation-header").getBoundingClientRect().height,
           };
-        })()`), { agentHeaderHeight: 0, conversationHeaderHeight: 35 });
+        })()`), { agentHeaderHeight: 0, conversationHeaderHeight: 34 });
         const firstSessionId = await run(`editor.agentSidebar.activeSessionId`);
         const workHeaderLayout = await run(`(async () => {
           const sidebar = editor.agentSidebar;

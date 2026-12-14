@@ -310,35 +310,40 @@ test("opening and closing a sidebar refreshes after layout on the next frame", (
 });
 
 /**
- * The sidebar headers and the tab strip sit on the same horizontal band, so a
- * header rule that stops short of the sidebar edge reads as a broken separator.
- * The 6px inset used to live on the sidebar container, which shifted the whole
- * header and cut its bottom border on the left; it now lives on the header
- * itself, and every header is as tall as the tab bar.
+ * A header rule that stops short of the sidebar edge reads as a broken
+ * separator. The 6px inset used to live on the sidebar container, which shifted
+ * the whole header and cut its bottom border on the left; it now lives on the
+ * header itself. The headers carry no bottom border at all, so the sidebar and
+ * the agent conversation read as one surface.
  */
-test("sidebar headers span the full width and match the tab bar height", () => {
+test("sidebar headers span the full width of their sidebar", () => {
   const root = path.join(__dirname, "..");
   const sidebarCss = fs.readFileSync(path.join(root, "src/css/sidebar.css"), "utf8");
   const explorerCss = fs.readFileSync(path.join(root, "src/css/sidebar/fileExplorer.css"), "utf8");
   const searchCss = fs.readFileSync(path.join(root, "src/css/sidebar/search.css"), "utf8");
   const gitCss = fs.readFileSync(path.join(root, "src/css/sidebar/git.css"), "utf8");
-  const variables = fs.readFileSync(path.join(root, "src/css/var.css"), "utf8");
-
-  assert.match(variables, /--tab-bar-height:\s*38px/);
+  const agentCss = fs.readFileSync(path.join(root, "src/css/sidebar/agent.css"), "utf8");
 
   const headerRule = sidebarCss.match(
     /\.search-sidebar-header,\s*\.git-sidebar-header,\s*\.agent-sidebar-header\s*\{([\s\S]*?)\}/,
   );
   assert.ok(headerRule, "the shared sidebar header rule must exist");
-  assert.match(headerRule[1], /height:\s*var\(--tab-bar-height\)/,
-    "the header must be as tall as the tab bar");
-  assert.match(headerRule[1], /flex:\s*0 0 var\(--tab-bar-height\)/,
-    "the header must not shrink away from the tab bar height");
+  assert.match(headerRule[1], /height:\s*34px/,
+    "the header keeps its own 34px height");
+  assert.match(headerRule[1], /flex:\s*0 0 34px/,
+    "the header must not shrink away from its height");
+  assert.doesNotMatch(headerRule[1], /border-bottom/,
+    "the sidebar header must not draw a bottom border");
 
   const projectRule = explorerCss.match(/\.sidebar-project-header\s*\{([\s\S]*?)\}/);
   assert.ok(projectRule, "the explorer project header rule must exist");
-  assert.match(projectRule[1], /height:\s*var\(--tab-bar-height\)/,
-    "the explorer header must be as tall as the tab bar");
+  assert.match(projectRule[1], /height:\s*34px/,
+    "the explorer header keeps its own 34px height");
+
+  const conversationRule = agentCss.match(/\.agent-conversation-header\s*\{([\s\S]*?)\}/);
+  assert.ok(conversationRule, "the agent conversation header rule must exist");
+  assert.doesNotMatch(conversationRule[1], /border-bottom/,
+    "the agent conversation header must not draw a bottom border");
 
   // A container padding shifts every child, so the header border could never
   // reach the sidebar edge. The inset belongs on the header.

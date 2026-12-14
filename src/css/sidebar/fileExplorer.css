@@ -258,11 +258,10 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  /* Matches the tab bar, like the other sidebar headers. */
-  flex: 0 0 var(--tab-bar-height);
+  flex: 0 0 34px;
   width: 100%;
   min-width: 0;
-  height: var(--tab-bar-height);
+  height: 34px;
   padding: 0 8px;
   gap: 3px;
   font-size: var(--font-size-secondary);
