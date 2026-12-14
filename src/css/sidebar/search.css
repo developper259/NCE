@@ -4,7 +4,13 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 0 0 12px 6px;
+  /*
+   * The inset lives on the header, not here. A container padding shifts every
+   * child, so the header's bottom border stopped 6px short of the sidebar's
+   * left edge and the separator read as too short on that side. Keeping the
+   * container flush lets the header rule span the full width.
+   */
+  padding: 0 0 12px;
   color: var(--text-secondary);
   font-family: var(--font-ui);
 }

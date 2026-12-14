@@ -151,13 +151,23 @@
 .git-sidebar-header,
 .agent-sidebar-header {
   display: flex;
-  flex: 0 0 34px;
+  /*
+   * Same height as the tab bar so the sidebar header and the tab strip read as
+   * one horizontal band across the window.
+   */
+  flex: 0 0 var(--tab-bar-height);
   min-width: 0;
-  height: 34px;
+  height: var(--tab-bar-height);
   box-sizing: border-box;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 var(--space-2);
+  /*
+   * Same 8px inset on both sides, so the title lines up with the rows below and
+   * the bottom border still spans the whole sidebar. The 6px extra on the left
+   * used to come from the sidebar container's own padding, which cut the rule
+   * short on that side.
+   */
+  padding: 0 var(--space-2) 0 calc(var(--space-2) + 6px);
   border-bottom: 1px solid var(--border-secondary);
 }
 
