@@ -1,5 +1,5 @@
 .nsh-theme-light.nsh-highlighter {
-  color: #202833;
+  color: #000000;
 }
 
 .nsh-theme-light .nsh-line {
@@ -23,11 +23,11 @@
 }
 
 .nsh-theme-light .nsh-number {
-  color: #087346;
+  color: #098658;
 }
 
 .nsh-theme-light .nsh-comment {
-  color: #007000;
+  color: #008000;
   font-style: italic;
 }
 
@@ -44,14 +44,14 @@
 }
 
 .nsh-theme-light .nsh-type {
-  color: #1f657a;
+  color: #267f99;
 }
 
 .nsh-theme-light .nsh-operator {
-  color: #202833;
+  color: #000000;
 }
 
 .nsh-theme-light .nsh-bracket {
-  color: #202833;
+  color: #000000;
 }
 
