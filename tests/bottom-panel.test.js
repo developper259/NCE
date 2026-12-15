@@ -552,3 +552,55 @@ test("the left button turns into Stop while a run is live, with no second stop",
   manager.syncControls();
   assert.equal(newButton.disabled, true);
 });
+
+test("restoring a workspace swaps the panel content to the restored active panel", async () => {
+  // Regression: the Output panel was open in the previous workspace, the new
+  // workspace's saved state says the Terminal is active. restoreState set
+  // activePanelId before calling openPanel, so openPanel saw "already on this
+  // panel" and never replaced the content element. The header said Terminal
+  // while the Output panel's empty state stayed on screen.
+  const { manager } = createManagerHarness();
+  const outputView = {
+    element: new ElementStub(),
+    onOpen() {},
+    onActivate() {},
+    onDeactivate() {},
+  };
+  const terminalView = {
+    element: new ElementStub(),
+    onOpen() {},
+    onActivate() {},
+    onDeactivate() {},
+  };
+  manager.registerPanel({
+    id: "run",
+    title: "Output",
+    createView: async () => outputView,
+  });
+  manager.registerPanel({
+    id: "terminal",
+    title: "Terminal",
+    createView: async () => terminalView,
+  });
+
+  // Both views already exist: the terminal was opened earlier in the session,
+  // then the Output panel took over. That is the state the switch starts from.
+  assert.equal(await manager.openPanel("terminal"), true);
+  assert.equal(await manager.openPanel("run"), true);
+  assert.deepEqual(manager.contentElement.children, [outputView.element]);
+
+  manager.restoreState({
+    visible: true,
+    height: 250,
+    activePanelId: "terminal",
+    terminal: { version: 1, activeTabIndex: 0, tabs: [] },
+  }, "workspace-b", "C:/workspace-b");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(manager.activePanelId, "terminal");
+  assert.deepEqual(
+    manager.contentElement.children,
+    [terminalView.element],
+    "the content element must show the restored active panel, not the previous one",
+  );
+});

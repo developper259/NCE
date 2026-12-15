@@ -168,9 +168,14 @@ class BottomPanelManager {
       previous?.view?.onDeactivate?.();
       if (previous) previous.viewActive = false;
       this.activePanelId = panelId;
-      if (this.contentElement && panel.view?.element) {
-        this.contentElement.replaceChildren(panel.view.element);
-      }
+    }
+    // The content element has to show this panel's view even when activePanelId
+    // already names it. A restored workspace can set the active id while the
+    // previous panel's view is still mounted, and trusting the id alone left
+    // that view on screen under the new panel's tab.
+    if (this.contentElement && panel.view?.element &&
+        !this.contentShows(panel.view.element)) {
+      this.contentElement.replaceChildren(panel.view.element);
     }
 
     this.syncControls();
@@ -216,6 +221,11 @@ class BottomPanelManager {
         this.showLoadError(panel, error);
       return false;
     }
+  }
+
+  contentShows(element) {
+    const children = this.contentElement?.children;
+    return Boolean(element) && children?.length === 1 && children[0] === element;
   }
 
   async ensurePanelView(panel, { retry = false } = {}) {
@@ -465,7 +475,6 @@ class BottomPanelManager {
       : this.panels.has("terminal") ? "terminal" : null;
 
     this.visible = safe.visible === true && Boolean(activePanelId);
-    this.activePanelId = activePanelId;
     this.preferredHeight = Math.round(height);
     this.height = this.preferredHeight;
     this.workspaceSnapshots.set(this.workspaceKey, {
@@ -481,11 +490,17 @@ class BottomPanelManager {
       this.workspaceRoot,
       safe.terminal,
     );
+    if (this.visible) {
+      // openPanel performs the transition: it deactivates the panel that was
+      // showing, assigns activePanelId and mounts the restored panel's view.
+      // Assigning activePanelId first made openPanel believe the restored panel
+      // was already showing, so the previous panel's view stayed mounted.
+      void this.openPanel(activePanelId, { restoring: true, focus: false });
+    } else {
+      this.activePanelId = activePanelId;
+    }
     this.syncControls();
     this.scheduleLayout();
-    if (this.visible) {
-      void this.openPanel(activePanelId, { restoring: true, focus: false });
-    }
     return this.getPanelState();
   }
 
