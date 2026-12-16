@@ -422,7 +422,9 @@ class IndentationGuideController {
     const depth = row?.depth || 0;
     // Depth is a guide count. Rendering uses zero-based indexes, so a line
     // with one indentation level draws level 0 at the start of its indent.
-    if (!depth || row.info?.blank) return 0;
+    if (!depth) return 0;
+    // Keep the first guide continuous through blank rows in an indented block.
+    if (row.info?.blank) return 1;
     return depth;
   }
 
