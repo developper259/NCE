@@ -115,7 +115,7 @@ function strokeSegments(color = null) {
     });
 }
 
-test("blank lines keep parent guides and omit their final indentation guide", () => {
+test("draws zero-based guides for each indentation level and none on blank lines", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
@@ -129,24 +129,28 @@ test("blank lines keep parent guides and omit their final indentation guide", ()
     Array.from(controller.visibleRows, (row) => row.depth),
     [0, 1, 2, 2],
   );
-  assert.equal(controller.getDrawableGuideDepth(controller.visibleRows[3]), 1);
+  assert.deepEqual(
+    Array.from(controller.visibleRows, (row) => controller.getDrawableGuideDepth(row)),
+    [0, 1, 2, 0],
+  );
   assert.equal(strokes.length, 1);
   assert.equal(strokes[0].color, "--editor-indent-guide");
   assert.equal(strokes[0].lineWidth, 1);
+  assert.deepEqual(strokeSegments().map(({ from }) => from), [
+    [40.5, 20],
+    [40.5, 40],
+    [60.5, 40],
+  ]);
   assert.deepEqual(
     strokeSegments().filter(({ from }) => from[1] === 60),
-    [{
-      color: "--editor-indent-guide",
-      from: [60.5, 60],
-      to: [60.5, 80],
-    }],
-    "the blank row keeps the parent guide and omits the deeper guide",
+    [],
+    "blank rows do not draw indentation guides",
   );
   assert.equal(file.lines.map((line) => line.getText()).join("\n"),
     "root\n  child\n    nested\n\n    sibling\nrootEnd");
 });
 
-test("spaces-only and tabs-only rows keep their content and suppress the final normal and active guide", () => {
+test("whitespace-only rows keep their content but draw no normal or active guides", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
@@ -161,14 +165,12 @@ test("spaces-only and tabs-only rows keep their content and suppress the final n
   const tabBlank = controller.visibleRows[3];
   assert.equal(spaceBlank.info.blank, true);
   assert.equal(tabBlank.info.blank, true);
-  assert.equal(controller.getDrawableGuideDepth(spaceBlank), 3);
-  assert.equal(controller.getDrawableGuideDepth(tabBlank), 3);
-  assert.equal(controller.getActiveGuideDepth(), 3);
+  assert.equal(controller.getDrawableGuideDepth(spaceBlank), 0);
+  assert.equal(controller.getDrawableGuideDepth(tabBlank), 0);
+  assert.equal(controller.getActiveGuideDepth(), 0);
   for (const row of [spaceBlank, tabBlank]) {
     const blankSegments = strokeSegments().filter(({ from }) => from[1] === row.top);
-    assert.deepEqual(blankSegments.map(({ from }) => from[0]), [60.5, 80.5, 100.5]);
-    assert.ok(blankSegments.every(({ color }) => color === "--editor-indent-guide" ||
-      color === "--editor-indent-guide-active"));
+    assert.deepEqual(blankSegments, []);
   }
   assert.equal(file.lines.map((line) => line.getText()).join("\n"),
     `root\n${" ".repeat(8)}child\n${" ".repeat(4)}\n\t\t\n${" ".repeat(8)}sibling`);
@@ -176,11 +178,12 @@ test("spaces-only and tabs-only rows keep their content and suppress the final n
   strokes.length = 0;
   editor.cursorController.row = 4;
   controller.refreshActive();
-  assert.equal(controller.getActiveGuideDepth(), 3);
-  const activeSegments = strokeSegments("--editor-indent-guide-active");
-  assert.ok(activeSegments.some(({ from }) => from[1] === tabBlank.top && from[0] === 100.5));
-  assert.ok(!activeSegments.some(({ from }) => from[1] === tabBlank.top && from[0] === 120.5),
-    "the deepest, unanchored guide is not active on a tabs-only row");
+  assert.equal(controller.getActiveGuideDepth(), 0);
+  assert.deepEqual(
+    strokeSegments().filter(({ from }) => from[1] === tabBlank.top),
+    [],
+    "a tabs-only cursor row does not receive an active guide",
+  );
 });
 
 test("uses configured tab columns for mixed spaces and tabs", () => {
@@ -192,8 +195,34 @@ test("uses configured tab columns for mixed spaces and tabs", () => {
   controller.refresh();
 
   assert.deepEqual(Array.from(controller.visibleRows, (row) => row.depth), [0, 1, 1]);
-  assert.equal(strokes[0].lines.length, 2);
-  assert.ok(strokes[0].lines.every(([x]) => x === 80.5));
+  assert.equal(strokes[0].lines.length, 4);
+  assert.ok(strokes[0].lines.every(([x]) => x === 40.5));
+});
+
+test("highlights the first guide at the code edge without entering the gutter", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller } = makeFixture(
+    "root\n  child\n  sibling\nroot end",
+    { cursorRow: 2, cursorColumn: 2, viewportHeight: 100 },
+  );
+
+  controller.refresh();
+
+  assert.equal(controller.getActiveGuideDepth(), 1);
+  assert.deepEqual(
+    strokeSegments("--editor-indent-guide-active").map(({ from, to }) => [from, to]),
+    [
+      [[40.5, 20], [40.5, 40]],
+      [[40.5, 40], [40.5, 60]],
+    ],
+    "the zero-index guide is active throughout the one-level block",
+  );
+  assert.ok(strokeSegments().every(({ from }) => from[0] >= 40),
+    "guides never extend into the line number gutter");
+  assert.ok(!strokeSegments().some(({ from }) => from[1] === 0 || from[1] === 60),
+    "unindented rows do not receive guides");
 });
 
 test("keeps guide strokes to one physical pixel on Retina displays", () => {
@@ -309,7 +338,7 @@ test("an outer active guide continues through its child block while a child guid
   assert.ok(strokeSegments("--editor-indent-guide").some(({ from }) => from[1] === 80));
 });
 
-test("an indented blank cursor row inherits the surrounding block without ending it", () => {
+test("blank cursor rows do not draw guides or become active", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
@@ -320,12 +349,17 @@ test("an indented blank cursor row inherits the surrounding block without ending
 
   controller.refresh();
 
-  assert.deepEqual(
-    strokeSegments("--editor-indent-guide-active").map(({ from }) => from[1]),
-    [40, 60, 80, 100],
-    "the active parent guide crosses both whitespace-only rows",
-  );
-  assert.equal(controller.getActiveGuideDepth(), 1);
+  assert.equal(controller.getActiveGuideDepth(), 0);
+  const blankRows = controller.visibleRows.filter((row) => row.info.blank);
+  assert.equal(blankRows.length, 2);
+  for (const row of blankRows) {
+    assert.deepEqual(
+      strokeSegments().filter(({ from }) => from[1] === row.top),
+      [],
+      "empty and whitespace-only rows do not draw guides",
+    );
+  }
+  assert.deepEqual(strokeSegments("--editor-indent-guide-active"), []);
 });
 
 test("editing an indentation boundary invalidates the cached active block", () => {
@@ -366,13 +400,13 @@ test("active guide levels follow a dynamic tab-width change", () => {
 
   controller.refresh();
   assert.ok(strokeSegments("--editor-indent-guide-active")
-    .some(({ from }) => from[0] === 100.5));
+    .some(({ from }) => from[0] === 80.5));
 
   tabWidth = 4;
   strokes.length = 0;
-  controller.refresh();
+  controller.refreshActive();
   assert.ok(strokeSegments("--editor-indent-guide-active")
-    .some(({ from }) => from[0] === 120.5));
+    .some(({ from }) => from[0] === 80.5));
   assert.ok(!strokeSegments("--editor-indent-guide-active")
     .some(({ from }) => from[0] === 100.5));
 });
@@ -405,7 +439,7 @@ test("keeps the active block highlighted after its cursor row scrolls away, not 
   assert.ok(controller.visibleRows.every((row) => row.displayIndex !== 1));
   const activeStroke = strokes.find((stroke) => stroke.color === "--editor-indent-guide-active");
   assert.ok(activeStroke, "visible guides retain the cursor's active depth");
-  assert.ok(activeStroke.lines.some(([x]) => x === 50.5),
+  assert.ok(activeStroke.lines.some(([x]) => x === 30.5),
     "the active guide follows horizontal scrolling while the cursor is offscreen");
 
   editor.lineController.startIndex = lines.length - 2;
@@ -451,7 +485,7 @@ test("recomputes edited indentation and shifts guides with horizontal scrolling"
 
   controller.refresh();
   assert.deepEqual(Array.from(controller.visibleRows, (row) => row.depth), [6]);
-  assert.ok(strokes[0].lines.every(([x]) => x >= 0 && x <= 240));
+  assert.ok(strokes.every((stroke) => stroke.lines.every(([x]) => x >= 0 && x <= 240)));
 
   file.lines[0].setText("   deep");
   editor.lineController.startIndex = 0;
@@ -483,7 +517,7 @@ test("uses only viewport rows and updates vertical scrolling and line geometry",
     [true, true, true], "visible indentation metrics stay cached by their LineNodes");
   assert.ok(calls.length <= 3, `expected viewport-only reads, saw ${calls.length}: ${calls.join(",")}`);
   assert.equal(controller.visibleRows[1].top, 30);
-  assert.ok(strokes[0].lines.every(([x]) => x === 64.5));
+  assert.ok(strokes[0].lines.every(([x]) => x === 40.5));
   assert.equal(editor.cursorController.row, 102);
 
   editor.lineController.startIndex = 101;
@@ -492,7 +526,7 @@ test("uses only viewport rows and updates vertical scrolling and line geometry",
   controller.refresh();
   assert.deepEqual(Array.from(controller.visibleRows, (row) => row.displayIndex), [101, 102, 103]);
   assert.ok(calls.length <= 3);
-  assert.ok(strokes.at(-1).lines.every(([x]) => x === 52.5));
+  assert.ok(strokes.at(-1).lines.every(([x]) => x === 28.5));
 });
 
 test("clears the canvas when disabled", () => {

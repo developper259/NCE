@@ -17,6 +17,7 @@ class IndentationGuideController {
     this.cacheFile = null;
     this.cacheLineCount = null;
     this.cacheDiffRows = null;
+    this.cacheTabWidth = null;
   }
 
   getLineController() {
@@ -49,13 +50,15 @@ class IndentationGuideController {
     const file = this.editor?.tabManager?.activeFile || null;
     const lineCount = lineController?.getDisplayLineCount?.() ?? 0;
     const diffRows = lineController?.diffRows || null;
+    const tabWidth = this.getTabWidth();
     const changed = file !== this.cacheFile || lineCount !== this.cacheLineCount ||
-      diffRows !== this.cacheDiffRows;
+      diffRows !== this.cacheDiffRows || tabWidth !== this.cacheTabWidth;
     if (changed) {
       this.resetCache();
       this.cacheFile = file;
       this.cacheLineCount = lineCount;
       this.cacheDiffRows = diffRows;
+      this.cacheTabWidth = tabWidth;
     }
     return changed;
   }
@@ -279,7 +282,7 @@ class IndentationGuideController {
         block.diffRows !== this.cacheDiffRows || block.tabWidth !== this.getTabWidth()) {
       return false;
     }
-    const threshold = block.depth * block.tabWidth;
+    const threshold = (block.depth - 1) * block.tabWidth;
     const isBoundary = (index) => {
       if (index === null) return true;
       const info = this.getCachedRowInfo(index) || this.getRowInfo(index);
@@ -311,7 +314,7 @@ class IndentationGuideController {
     }
 
     const tabWidth = this.getTabWidth();
-    const threshold = depth * tabWidth;
+    const threshold = (depth - 1) * tabWidth;
     activeInfo ||= this.getCachedRowInfo(displayIndex) || this.getRowInfo(displayIndex);
     if (!activeInfo || (!activeInfo.blank && activeInfo.indentColumns <= threshold))
       return null;
@@ -417,17 +420,10 @@ class IndentationGuideController {
 
   getDrawableGuideDepth(row) {
     const depth = row?.depth || 0;
-    if (!depth) return 0;
-    // A blank line has no content edge to anchor its deepest guide. Keep the
-    // parent guides continuous and stop the final level for visual rendering.
-    if (row.info?.blank) return Math.max(0, depth - 1);
-    const step = this.getTabWidth();
-    // Keep only guides whose column is still inside the leading whitespace.
-    const whitespaceDepth = Math.max(
-      0,
-      Math.ceil((row.info?.indentColumns || 0) / step) - 1,
-    );
-    return Math.min(depth, whitespaceDepth);
+    // Depth is a guide count. Rendering uses zero-based indexes, so a line
+    // with one indentation level draws level 0 at the start of its indent.
+    if (!depth || row.info?.blank) return 0;
+    return depth;
   }
 
   getActiveGuideContext() {
@@ -452,7 +448,8 @@ class IndentationGuideController {
     if (!depth) return null;
     let activeDepth = depth;
     if (!row.info?.blank) {
-      // Cursor position inside leading whitespace selects its parent guide.
+      // Active depth stays a one-based guide count; drawing maps it to index
+      // `activeDepth - 1` so the first indentation guides can be highlighted.
       const viewColumn = cursor.getViewPosition?.(cursor.row, cursor.column)?.column ??
         cursor.column ?? 0;
       const step = this.getTabWidth();
@@ -518,7 +515,7 @@ class IndentationGuideController {
     const activeBlock = this.getActiveGuideContext();
     const activeDepth = activeBlock?.depth ?? 0;
     const minVisibleLevel = Math.max(
-      1,
+      0,
       Math.ceil((horizontalOffset * letterWidth - baseX) /
         (step * letterWidth)),
     );
@@ -548,14 +545,14 @@ class IndentationGuideController {
         row.displayIndex <= activeBlock.endIndex;
       for (
         let level = minVisibleLevel;
-        level <= Math.min(depth, maxVisibleLevel);
+        level < depth && level <= maxVisibleLevel;
         level++
       ) {
         const x = baseX + level * step * letterWidth -
           horizontalOffset * letterWidth;
         const alignedX =
           (Math.round(x * pixelRatio - 0.5) + 0.5) / pixelRatio;
-        const isActive = rowIsInActiveBlock && level === activeDepth;
+        const isActive = rowIsInActiveBlock && level + 1 === activeDepth;
         const path = isActive ? activePath : normalPath;
         path.moveTo(alignedX, row.top);
         path.lineTo(alignedX, bottom);
