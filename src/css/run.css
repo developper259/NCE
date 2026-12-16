@@ -353,8 +353,9 @@
   color: var(--state-error);
 }
 
-/* The empty state sits at the bottom of the panel, the same place the
-   Problems panel holds its own empty state: same padding, same corner. */
+/* The empty state sits in the same corner the text describes: a prompt at the
+   top-left where the log starts, a result ("No output.") at the bottom-left
+   where the run ended. Same 16px padding either way. */
 .run-panel-empty {
   flex: 0 0 auto;
   padding: 16px;
@@ -362,6 +363,17 @@
   color: var(--text-tertiary);
   font-family: var(--font-ui);
   font-size: 12px;
+}
+
+.run-panel-empty-top {
+  order: -1;
+  /* The prompt hugs the top-left corner: it names where the output will
+     start, so it sits where the first line of the log will be. */
+  padding: 4px 8px;
+}
+
+.run-panel-empty-bottom {
+  order: 999;
 }
 
 .run-panel-empty[hidden] {

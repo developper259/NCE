@@ -561,7 +561,7 @@ class RunPanel {
 
     this.renderInfo();
     this.renderError();
-    this.renderEmptyState();
+    this.refreshEmptyState();
   }
 
   renderInfo() {
@@ -671,18 +671,28 @@ class RunPanel {
   buildEmptyState() {
     const empty = document.createElement("p");
     empty.className = "run-panel-empty";
-    empty.textContent = this.emptyText();
+    this.refreshEmptyState(empty);
     return empty;
   }
 
-  /** A quiet line when there is nothing to show yet. */
-  renderEmptyState() {
+  /**
+   * Write the quiet line, and pick its position with it.
+   *
+   * A prompt ("Press Run to execute ...") sits at the top-left, where the log
+   * starts. A result ("No output.") sits at the bottom-left, where the run
+   * ended: the text belongs to the place it describes.
+   */
+  refreshEmptyState(element = this.empty) {
     const hasEntries = this.controller.entries.length > 0;
 
     // A cleared log shows the prompt even while the process is still live: the
     // user emptied the view, and leaving it blank would look like a bug.
-    this.empty.hidden = hasEntries || (this.controller.isLive && !this.cleared);
-    this.empty.textContent = this.emptyText();
+    element.hidden = hasEntries || (this.controller.isLive && !this.cleared);
+    const text = this.emptyText();
+    element.textContent = text;
+    const isPrompt = text !== "No output.";
+    element.classList.toggle("run-panel-empty-bottom", !isPrompt);
+    element.classList.toggle("run-panel-empty-top", isPrompt);
   }
 
   emptyText() {
@@ -1058,7 +1068,7 @@ class RunPanel {
     // nothing: the placeholder goes back to the prompt rather than reporting a
     // result. The next run clears this again.
     this.cleared = true;
-    this.renderEmptyState();
+    this.refreshEmptyState();
   }
 
   /**
