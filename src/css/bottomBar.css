@@ -182,6 +182,25 @@
   color: var(--state-warning);
 }
 
+.bottomBar-language-group {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  margin: 0 2px 0 0;
+  border-radius: var(--radius-sm);
+}
+.bottomBar-language-group:hover,
+.bottomBar-language-group:focus-within { background: var(--bg-hover); }
+.bottomBar-language-group .bottomBar-el { margin: 0; padding: 0 8px 0 2px; background: transparent; }
+.bottomBar-language-selector {
+  appearance: none;
+  border: 0;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bottomBar-language-group .bottomBar-el:hover { background: transparent; }
 .bottomBar-language-environment {
   display: inline-flex;
   align-items: center;
@@ -196,16 +215,14 @@
   font-size: var(--font-size-secondary);
   cursor: pointer;
 }
-.bottomBar-language-environment:hover,
-.bottomBar-language-environment[aria-expanded="true"] { background: var(--bg-hover); }
 .bottomBar-language-environment:focus-visible { outline: 1px solid var(--accent-focus); outline-offset: -2px; }
 .bottomBar-language-environment[hidden] { display: none; }
 .bottomBar-language-environment[data-state="ready"] { color: var(--state-success); }
 .bottomBar-language-environment[data-state="attention"],
 .bottomBar-language-environment[data-state="checking"] { color: var(--state-warning); }
 .bottomBar-language-environment[data-state="error"] { color: var(--state-error); }
-.bottomBar-preview-mode .bottomBar-language-environment,
-.bottomBar-settings-mode .bottomBar-language-environment { display: none !important; }
+.bottomBar-preview-mode .bottomBar-language-group,
+.bottomBar-settings-mode .bottomBar-language-group { display: none !important; }
 
 .language-environment-popover {
   position: fixed;
@@ -294,10 +311,8 @@
   .language-environment-state-icon.is-spinning,
   .language-environment-icon-action.is-spinning i { animation-duration: 2.4s; }
 }
-.bottomBar-preview-mode #language,
 .bottomBar-preview-mode #config-space,
 .bottomBar-preview-mode .bottomBar-cursor-status,
-.bottomBar-settings-mode #language,
 .bottomBar-settings-mode #config-space,
 .bottomBar-settings-mode .bottomBar-cursor-status { display: none !important; }
 
@@ -308,6 +323,8 @@
 .scroller-open:active {
   background-color: var(--bg-active);
 }
+
+.bottomBar .bottomBar-language-group .scroller-open:active { background: transparent; }
 
 .bottomBar-el,
 .bottomBar-scroller,

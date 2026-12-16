@@ -138,12 +138,22 @@ test("BottomBar reports real problem counts and opens the Problems panel", () =>
 test("Language Environment status colors the braces without a separate status dot", () => {
   const document = { createElement: (tagName) => new FakeElement(tagName) };
   const right = new FakeElement("section");
+  const group = new FakeElement("div");
+  group.className = "bottomBar-language-group";
   const language = new FakeElement("button");
-  right.appendChild(language);
-  const elements = new Map([[".bottomBar .right", right]]);
+  language.id = "language";
+  language.type = "button";
+  language.className = "bottomBar-el scroller-open bottomBar-language-selector";
+  group.appendChild(language);
+  right.appendChild(group);
+  const elements = new Map([
+    [".bottomBar .right", right],
+    [".bottomBar-language-group", group],
+  ]);
+  let environmentOpens = 0;
   class PopoverStub {
     constructor(_editor, anchor) { this.anchor = anchor; }
-    toggle() {}
+    toggle() { environmentOpens++; }
   }
   const BottomBar = loadGlobal("src/js/addon/BottomBar.js", "BottomBar", {
     getElement: (selector) => elements.get(selector) || null,
@@ -158,16 +168,26 @@ test("Language Environment status colors the braces without a separate status do
   const button = bar.languageEnvironmentButton;
   assert.equal(button.textContent, "{ }");
   assert.equal(button.children.length, 0, "the status is represented by the braces themselves");
-  assert.deepEqual(right.children, [button, language], "the button stays directly left of the language selector");
+  assert.deepEqual(right.children, [group]);
+  assert.deepEqual(group.children, [button, language], "both independent buttons share one parent in the expected order");
+  assert.equal(button.tagName, "button");
+  assert.equal(language.tagName, "button");
+  assert.equal(button.type, "button");
+  assert.equal(language.type, "button");
   assert.equal(button.title, "Language Environment: Unknown");
   assert.equal(button.getAttribute("aria-label"), "Language Environment: Unknown");
+  button.click();
+  assert.equal(environmentOpens, 1, "the braces button keeps its independent popup action");
 
   const css = fs.readFileSync(path.resolve(__dirname, "../src/css/bottomBar.css"), "utf8");
+  const html = fs.readFileSync(path.resolve(__dirname, "../src/html/index.html"), "utf8");
+  assert.match(html, /<div class="bottomBar-language-group">[\s\S]*?<button[^>]+id="language"[^>]+type="button"/);
+  assert.match(css, /\.bottomBar-language-group:hover,[\s\S]*?\.bottomBar-language-group:focus-within\s*\{\s*background:\s*var\(--bg-hover\);\s*\}/);
   assert.match(css, /\.bottomBar-language-environment\s*\{[^}]*color:\s*var\(--text-tertiary\)/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="ready"\]\s*\{\s*color:\s*var\(--state-success\);/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="attention"\][\s\S]*?color:\s*var\(--state-warning\);/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="error"\]\s*\{\s*color:\s*var\(--state-error\);/);
-  const hoverRule = css.match(/\.bottomBar-language-environment:hover,[\s\S]*?\{([^}]*)\}/)?.[1] || "";
-  assert.doesNotMatch(hoverRule, /color:/, "hover and open states preserve the environment color");
+  assert.match(css, /\.bottomBar-language-group \.bottomBar-el:hover\s*\{\s*background:\s*transparent;\s*\}/);
+  assert.match(css, /\.bottomBar \.bottomBar-language-group \.scroller-open:active\s*\{\s*background:\s*transparent;\s*\}/);
   assert.doesNotMatch(css, /bottomBar-language-environment-status|language-environment-pulse/);
 });

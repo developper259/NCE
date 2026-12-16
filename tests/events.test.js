@@ -245,6 +245,31 @@ test("Events delegates search actions before the editor click handler", () => {
   assert.deepEqual(calls.slice(2), ["search-input", "save-search-state"]);
 });
 
+test("Events still routes the nested language-selector button independently", () => {
+  const calls = [];
+  const languageButton = { id: "language", type: "button" };
+  const languageTitle = {
+    parentElement: languageButton,
+    classList: { contains: () => false },
+    closest(selector) {
+      return selector === ".scroller-open, .scroller-title" ? this : null;
+    },
+  };
+  const Events = loadGlobal("src/js/core/Event.js", "Events", {
+    document: createEventTarget(),
+    window: createEventTarget(),
+    requestAnimationFrame(callback) { callback(); },
+  });
+  const events = new Events({
+    onClick() {},
+    bottomBar: { openLanguage() { calls.push("language-picker"); } },
+  });
+
+  events.onClick({ target: languageTitle });
+
+  assert.deepEqual(calls, ["language-picker"]);
+});
+
 test("Events routes lazy Quick Panel input, keyboard, click, and context actions", () => {
   const document = createEventTarget();
   const window = createEventTarget();

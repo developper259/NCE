@@ -77,6 +77,7 @@ class BottomBar {
   buildLanguageEnvironment() {
     const right = getElement(".bottomBar .right");
     if (!right || typeof document === "undefined") return;
+    const group = getElement(".bottomBar-language-group") || right;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "bottomBar-language-environment";
@@ -86,7 +87,7 @@ class BottomBar {
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", "language-environment-popover");
-    right.insertBefore(button, this.languageElement || right.firstChild);
+    group.insertBefore(button, this.languageElement || group.firstChild);
     this.languageEnvironmentButton = button;
     this.languageEnvironmentPopover = new LanguageEnvironmentPopover(this.editor, button);
     button.addEventListener("click", () => this.languageEnvironmentPopover.toggle());
