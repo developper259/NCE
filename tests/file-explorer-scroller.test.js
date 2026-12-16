@@ -50,6 +50,55 @@ function fixture(height, total = 10000) {
   return { scroller, explorer, layer, rendered, flush, transformWrites: () => transformWrites, setHeight(value) { height = value; } };
 }
 
+test("row height follows the stylesheet when it drifts from the constant", () => {
+  // The stylesheet grew --explorer-row-height to 26px while the constant stayed
+  // at 22. With the stale value the list measured 32 * 22 = 704px against a
+  // 705px viewport, so the scroller decided nothing overflowed and stayed off.
+  const frames = [];
+  const layer = { style: { transform: "" } };
+  const viewport = { addEventListener() {}, removeEventListener() {} };
+  const explorer = {
+    constructor: { ROW_HEIGHT: 22 },
+    visibleRows: Array.from({ length: 32 }, (_, index) => ({ file: { path: String(index) }, depth: 0 })),
+    renderVirtualRows() {},
+  };
+  const editor = {
+    sidebarManager: {},
+    domManager: {
+      fastNodes: new WeakMap(),
+      wrapFastNode(node) {
+        if (!node?.style) return null;
+        let fast = this.fastNodes.get(node);
+        if (!fast) {
+          fast = new FastDOMNode(node);
+          this.fastNodes.set(node, fast);
+        }
+        return fast;
+      },
+      getElementMetrics() { return { clientHeight: 705 }; },
+      requestFrame(callback) { frames.push(callback); return frames.length; },
+    },
+  };
+  // A 26px row, as the stylesheet renders it.
+  const CssFileExplorerScroller = loadGlobal(
+    "src/js/scrollers/FileExplorer.Scroller.js", "FileExplorerScroller", {
+      ResizeObserver: undefined,
+      getComputedStyle: () => ({ getPropertyValue: () => "26px" }),
+      document: { querySelector: () => null, documentElement: {} },
+    },
+  );
+  const scroller = new CssFileExplorerScroller(editor, explorer);
+  scroller.attach(viewport, layer);
+  scroller.needsMeasure = true;
+  scroller.update();
+
+  assert.equal(scroller.rowHeight, 26);
+  assert.equal(scroller.totalVisibleRows, 32);
+  // 32 * 26 = 832px of content in a 705px viewport: it must overflow.
+  assert.equal(scroller.calcIsActive(), true);
+  assert.equal(scroller.getMaxScrollTop(), 832 - 705);
+});
+
 test("render window follows viewport height, including a fractional row", () => {
   for (const [height, visible, rendered] of [[220, 10, 11], [440, 20, 21], [880, 40, 41], [1320, 60, 61]]) {
     const item = fixture(height, 20000);

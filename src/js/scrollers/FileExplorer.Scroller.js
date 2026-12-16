@@ -7,7 +7,8 @@ class FileExplorerScroller {
     this.layerFast = null;
     this.host = editor.sidebarManager?.leftSidebar || null;
     this.vScroller = null;
-    this.rowHeight = explorer.constructor.ROW_HEIGHT;
+    this.fallbackRowHeight = explorer.constructor.ROW_HEIGHT;
+    this.rowHeight = this.readRowHeight();
     this.scrollTop = 0;
     this.startIndex = 0;
     this.offsetY = 0;
@@ -43,10 +44,44 @@ class FileExplorerScroller {
     this.vScroller.calculProp = () => !this.calcIsActive() ? 100 :
       this.viewportHeight / (this.totalVisibleRows * this.rowHeight) * 100;
     this.vScroller.calcIsActive = () => this.active && this.calcIsActive();
+    // The explorer list is the primary way to reach the tree: keep its thumb
+    // visible whenever the content overflows instead of only on hover.
+    this.vScroller.alwaysVisible = true;
     this.vScroller.onScroll = (ratio) => this.setScrollRatio(ratio);
     this.vScroller.onRefresh = () => {};
     manager.addScroller(this.vScroller);
     manager.deactivateScroller?.(this.vScroller);
+  }
+
+  /**
+   * The row height lives in CSS (--explorer-row-height). Read it back so the
+   * virtual list and the scrollbar cannot disagree about how tall a row is;
+   * a hardcoded constant here once drifted from the stylesheet and hid the
+   * scrollbar whenever the list overflowed by less than the difference.
+   */
+  readRowHeight() {
+    const fallback = this.fallbackRowHeight || 0;
+    if (typeof document === "undefined" || typeof getComputedStyle !== "function")
+      return fallback;
+    const read = (element) => {
+      if (!element) return 0;
+      const value = parseFloat(getComputedStyle(element).height);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    const measured = read(document.querySelector?.(".file-item"));
+    if (measured) return measured;
+    const variable = getComputedStyle(document.documentElement)
+      ?.getPropertyValue("--explorer-row-height");
+    const parsed = parseFloat(variable);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    return fallback;
+  }
+
+  syncRowHeight() {
+    const next = this.readRowHeight();
+    if (next === this.rowHeight) return false;
+    this.rowHeight = next;
+    return true;
   }
 
   attach(viewport, layer) {
@@ -126,6 +161,7 @@ class FileExplorerScroller {
     const needsMeasure = this.needsMeasure;
     const previousViewportHeight = this.viewportHeight;
     const previousTotal = this.totalVisibleRows;
+    const rowHeightChanged = this.syncRowHeight();
     if (needsMeasure) {
       this.viewportHeight = this.editor.domManager.getElementMetrics(this.viewport).clientHeight;
       this.needsMeasure = false;
@@ -133,7 +169,8 @@ class FileExplorerScroller {
     this.maxViewRows = this.viewportHeight > 0 ? Math.ceil(this.viewportHeight / this.rowHeight) : 0;
     this.totalVisibleRows = this.explorer.visibleRows?.length || 0;
     this.renderedRowCount = Math.min(this.totalVisibleRows, this.maxViewRows + 1);
-    const metricsInvalidated = previousViewportHeight !== this.viewportHeight;
+    const metricsInvalidated = previousViewportHeight !== this.viewportHeight ||
+      rowHeightChanged;
     const clamped = Math.min(this.scrollTop, this.getMaxScrollTop());
     this.scrollTop = clamped;
     this.startIndex = Math.floor(clamped / this.rowHeight);

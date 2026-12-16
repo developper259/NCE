@@ -45,6 +45,7 @@ class Scroller {
 
     this.isHovered = false;
     this.recentlyInteracted = false;
+    this.alwaysVisible = false;
     this.dragOffset = 0;
 
     this.calculProp = () => 0;
@@ -194,9 +195,13 @@ class Scroller {
 
   updateVisibility() {
     if (!this.scrollerOBJ) return;
-    if (this.active && (
+    if (!this.active) {
+      this.scrollerFast?.setOpacity(0);
+      return;
+    }
+    if (this.alwaysVisible ||
       this.isHovered || this.isDragging || this.recentlyInteracted
-    )) {
+    ) {
       this.scrollerFast?.setOpacity(1);
     } else {
       this.scrollerFast?.setOpacity(0);

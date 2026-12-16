@@ -133,6 +133,37 @@ test("destroy during interaction clears the fade timer and visibility state", ()
   assert.ok(fixture.cleared.includes(timerId));
 });
 
+test("an always-visible scroller shows its thumb without hover or interaction", () => {
+  const fixture = createScroller();
+  const { scroller } = fixture;
+  // Default scrollers hide the thumb while the pointer is away.
+  assert.equal(fixture.opacity(), "0");
+
+  scroller.alwaysVisible = true;
+  scroller.updateVisibility();
+  assert.equal(fixture.opacity(), "1");
+
+  // No hover, no drag, no recent interaction: it still stays put.
+  scroller.isHovered = false;
+  scroller.isDragging = false;
+  scroller.recentlyInteracted = false;
+  scroller.updateVisibility();
+  assert.equal(fixture.opacity(), "1");
+  fixture.runTimers(650);
+  assert.equal(fixture.opacity(), "1");
+});
+
+test("an always-visible scroller hides again when it becomes inactive", () => {
+  const fixture = createScroller();
+  const { scroller } = fixture;
+  scroller.alwaysVisible = true;
+  scroller.updateVisibility();
+  assert.equal(fixture.opacity(), "1");
+
+  scroller.setActive(false);
+  assert.equal(fixture.opacity(), "0");
+});
+
 test("deactivation cancels pending animation and scroll-end work", () => {
   const cancelledFrames = [];
   const fixture = createScroller({
