@@ -148,8 +148,11 @@ class RunPanel {
     this.errorBlock = this.buildErrorBlock();
     this.jumpButton = this.buildJumpButton();
 
+    this.empty = this.buildEmptyState();
     this.logWrap.append(this.log, this.jumpButton);
-    this.element.append(this.info, this.errorBlock, this.logWrap);
+    // The empty state is a sibling of the log, at the bottom of the panel: the
+    // Problems panel holds its own empty state in that same place.
+    this.element.append(this.info, this.errorBlock, this.logWrap, this.empty);
 
     this.log.addEventListener("scroll", () => this.syncFollow());
     this.attachScroller();
@@ -664,25 +667,22 @@ class RunPanel {
     return null;
   }
 
-  /** A quiet line when there is nothing to show yet. */
-  renderEmptyState() {
-    const hasEntries = this.controller.entries.length > 0;
-    const existing = this.log.querySelector?.(".run-panel-empty");
-
-    // A cleared log shows the prompt even while the process is still live: the
-    // user emptied the view, and leaving it blank would look like a bug.
-    if (hasEntries || (this.controller.isLive && !this.cleared)) {
-      if (existing) existing.remove();
-      return;
-    }
-    if (existing) {
-      existing.textContent = this.emptyText();
-      return;
-    }
+  /** The quiet line shown when there is nothing to display. */
+  buildEmptyState() {
     const empty = document.createElement("p");
     empty.className = "run-panel-empty";
     empty.textContent = this.emptyText();
-    this.log.append(empty);
+    return empty;
+  }
+
+  /** A quiet line when there is nothing to show yet. */
+  renderEmptyState() {
+    const hasEntries = this.controller.entries.length > 0;
+
+    // A cleared log shows the prompt even while the process is still live: the
+    // user emptied the view, and leaving it blank would look like a bug.
+    this.empty.hidden = hasEntries || (this.controller.isLive && !this.cleared);
+    this.empty.textContent = this.emptyText();
   }
 
   emptyText() {
@@ -709,8 +709,7 @@ class RunPanel {
    */
   renderEntry(entry) {
     if (!entry) return;
-    const empty = this.log.querySelector?.(".run-panel-empty");
-    if (empty) empty.remove();
+    this.empty.hidden = true;
 
     let node = this.entryNodes.get(entry.id);
     if (!node) {

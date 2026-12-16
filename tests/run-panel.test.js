@@ -632,8 +632,8 @@ test("Clear goes back to the prompt, not to a no-output message", async () => {
 
   h.panel.onClear();
 
-  assert.match(h.panel.log.renderedText, /Press Run to execute main\.py/);
-  assert.doesNotMatch(h.panel.log.renderedText, /No output/);
+  assert.match(h.panel.empty.textContent, /Press Run to execute main\.py/);
+  assert.doesNotMatch(h.panel.empty.textContent, /No output/);
 });
 
 test("Clear on a finished run also goes back to the prompt", async () => {
@@ -644,8 +644,8 @@ test("Clear on a finished run also goes back to the prompt", async () => {
 
   h.panel.onClear();
 
-  assert.match(h.panel.log.renderedText, /Press Run to execute main\.py/);
-  assert.doesNotMatch(h.panel.log.renderedText, /No output/);
+  assert.match(h.panel.empty.textContent, /Press Run to execute main\.py/);
+  assert.doesNotMatch(h.panel.empty.textContent, /No output/);
 });
 
 test("Clear on an unrunnable file explains that file, not a missing output", async () => {
@@ -655,8 +655,8 @@ test("Clear on an unrunnable file explains that file, not a missing output", asy
 
   h.panel.onClear();
 
-  assert.match(h.panel.log.renderedText, /markdown/);
-  assert.doesNotMatch(h.panel.log.renderedText, /No output/);
+  assert.match(h.panel.empty.textContent, /markdown/);
+  assert.doesNotMatch(h.panel.empty.textContent, /No output/);
 });
 
 test("a run that prints nothing after a Clear still reports no output", async () => {
@@ -671,8 +671,8 @@ test("a run that prints nothing after a Clear still reports no output", async ()
   await h.panel.run();
   h.send({ type: "state", runId: "run-1", state: "success" });
 
-  assert.match(h.panel.log.renderedText, /No output/);
-  assert.doesNotMatch(h.panel.log.renderedText, /Press Run to execute/);
+  assert.match(h.panel.empty.textContent, /No output/);
+  assert.doesNotMatch(h.panel.empty.textContent, /Press Run to execute/);
 });
 
 test("Clear forgets the run it described, not just its text", async () => {
@@ -944,20 +944,20 @@ test("the view stops following when the user scrolls up, and offers a way back",
 test("an idle panel says what it would run", () => {
   const { editor, RunPanel } = setup({ file: fileNode() });
   const panel = new RunPanel(editor);
-  assert.match(panel.log.renderedText, /Press Run to execute main\.py/);
+  assert.match(panel.empty.textContent, /Press Run to execute main\.py/);
 });
 
 test("an idle panel explains an unrunnable file", () => {
   const { editor, RunPanel } = setup({ file: fileNode({ language: "ruby", name: "a.rb" }) });
   const panel = new RunPanel(editor);
-  assert.match(panel.log.renderedText, /not supported/);
+  assert.match(panel.empty.textContent, /not supported/);
 });
 
 test("a run with no output still says so", async () => {
   const h = harness({ file: fileNode() });
   await h.panel.run();
   h.send({ type: "state", runId: "run-1", state: "success" });
-  assert.match(h.panel.log.renderedText, /No output/);
+  assert.match(h.panel.empty.textContent, /No output/);
 });
 
 // ---- the editor's Run control follows this panel --------------------------
@@ -1250,13 +1250,13 @@ function switchHarness({ file, visible = true } = {}) {
 
 test("switching to a file that has never run refreshes the empty state", () => {
   const h = switchHarness({ file: fileNode() });
-  assert.match(h.panel.log.renderedText, /Press Run to execute main\.py/);
+  assert.match(h.panel.empty.textContent, /Press Run to execute main\.py/);
 
   h.tabManager.switchTo(fileNode({ id: 2, name: "other.js", path: "/project/other.js", language: "javascript" }));
 
   // The line names the file, so leaving it is the bug: it would still say main.py.
-  assert.match(h.panel.log.renderedText, /Press Run to execute other\.js/);
-  assert.doesNotMatch(h.panel.log.renderedText, /main\.py/);
+  assert.match(h.panel.empty.textContent, /Press Run to execute other\.js/);
+  assert.doesNotMatch(h.panel.empty.textContent, /main\.py/);
 });
 
 test("switching to a file that cannot run explains why, for that file", () => {
@@ -1265,16 +1265,16 @@ test("switching to a file that cannot run explains why, for that file", () => {
     fileNode({ id: 3, name: "notes.md", path: "/project/notes.md", language: "markdown" }),
   );
 
-  assert.match(h.panel.log.renderedText, /markdown/);
-  assert.doesNotMatch(h.panel.log.renderedText, /main\.py/);
+  assert.match(h.panel.empty.textContent, /markdown/);
+  assert.doesNotMatch(h.panel.empty.textContent, /main\.py/);
 });
 
 test("switching files with no active file does not throw or keep the old name", () => {
   const h = switchHarness({ file: fileNode() });
   h.tabManager.switchTo(null);
 
-  assert.match(h.panel.log.renderedText, /Open a file to run it/);
-  assert.doesNotMatch(h.panel.log.renderedText, /main\.py/);
+  assert.match(h.panel.empty.textContent, /Open a file to run it/);
+  assert.doesNotMatch(h.panel.empty.textContent, /main\.py/);
 });
 
 test("switching to a file whose run has finished leaves the output alone", async () => {
@@ -1288,7 +1288,7 @@ test("switching to a file whose run has finished leaves the output alone", async
 
   // The panel keeps the output the user was already reading during a tab switch.
   assert.match(h.panel.log.renderedText, /from python/);
-  assert.doesNotMatch(h.panel.log.renderedText, /Press Run to execute/);
+  assert.equal(h.panel.empty.hidden, true);
 });
 
 test("a live run keeps its output when the user looks at another file", async () => {

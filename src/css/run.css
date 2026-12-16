@@ -351,11 +351,19 @@
   color: var(--state-error);
 }
 
+/* The empty state sits at the bottom of the panel, the same place the
+   Problems panel holds its own empty state: same padding, same corner. */
 .run-panel-empty {
+  flex: 0 0 auto;
+  padding: 16px;
   margin: 0;
   color: var(--text-tertiary);
   font-family: var(--font-ui);
   font-size: 12px;
+}
+
+.run-panel-empty[hidden] {
+  display: none;
 }
 
 /* ---- Jump to latest ---------------------------------------------------- */
