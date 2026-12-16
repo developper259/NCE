@@ -182,11 +182,14 @@ test("Language Environment status colors the braces without a separate status do
   const css = fs.readFileSync(path.resolve(__dirname, "../src/css/bottomBar.css"), "utf8");
   const html = fs.readFileSync(path.resolve(__dirname, "../src/html/index.html"), "utf8");
   assert.match(html, /<div class="bottomBar-language-group">[\s\S]*?<button[^>]+id="language"[^>]+type="button"/);
-  assert.match(css, /\.bottomBar-language-group:hover,[\s\S]*?\.bottomBar-language-group:focus-within\s*\{\s*background:\s*var\(--bg-hover\);\s*\}/);
+  assert.doesNotMatch(css, /\.bottomBar-language-group(?::hover|:focus-within)/, "the parent has no shared interactive state");
+  assert.match(css, /\.bottomBar-language-group > button:hover\s*\{\s*background:\s*var\(--bg-hover\);\s*\}/);
+  assert.match(css, /\.bottomBar-language-group > button:active\s*\{\s*background:\s*var\(--bg-active\);\s*\}/);
+  assert.match(css, /\.bottomBar-language-environment:focus-visible\s*\{\s*outline:/);
+  assert.match(css, /\.bottomBar-el:focus-visible/);
   assert.match(css, /\.bottomBar-language-environment\s*\{[^}]*color:\s*var\(--text-tertiary\)/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="ready"\]\s*\{\s*color:\s*var\(--state-success\);/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="attention"\][\s\S]*?color:\s*var\(--state-warning\);/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="error"\]\s*\{\s*color:\s*var\(--state-error\);/);
-  assert.match(css, /\.bottomBar-language-group > button:hover,[\s\S]*?\.bottomBar-language-group > button:active\s*\{\s*background:\s*transparent;\s*\}/);
   assert.doesNotMatch(css, /bottomBar-language-environment-status|language-environment-pulse/);
 });

@@ -189,11 +189,9 @@
   margin: 0 2px 0 0;
   border-radius: var(--radius-sm);
 }
-.bottomBar-language-group:hover,
-.bottomBar-language-group:focus-within { background: var(--bg-hover); }
 .bottomBar-language-group .bottomBar-el { margin: 0; padding: 0 8px 0 2px; background: transparent; }
-.bottomBar-language-group > button:hover,
-.bottomBar-language-group > button:active { background: transparent; }
+.bottomBar-language-group > button:hover { background: var(--bg-hover); }
+.bottomBar-language-group > button:active { background: var(--bg-active); }
 .bottomBar-language-selector {
   appearance: none;
   border: 0;
