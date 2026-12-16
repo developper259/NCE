@@ -18,6 +18,19 @@ class FakeClassList {
   contains(name) {
     return this.values.includes(name);
   }
+
+  // Real classList.toggle(name, force): add when force is truthy, remove
+  // otherwise. Used by code that switches classes from state.
+  toggle(name, force) {
+    const has = this.contains(name);
+    const next = force === undefined ? !has : Boolean(force);
+    if (next === has) return has;
+    const values = this.values;
+    if (next) values.push(name);
+    else values.splice(values.indexOf(name), 1);
+    this.element.className = values.join(" ");
+    return next;
+  }
 }
 
 class FakeElement {
