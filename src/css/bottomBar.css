@@ -181,6 +181,82 @@
 .bottomBar-problem[data-severity="warning"][data-count]:not([data-count="0"]) {
   color: var(--state-warning);
 }
+
+.bottomBar-language-environment {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-width: 34px;
+  padding: 0 8px;
+  border: 0;
+  color: var(--text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-secondary);
+  cursor: pointer;
+}
+.bottomBar-language-environment:hover,
+.bottomBar-language-environment[aria-expanded="true"] { color: var(--text-primary); background: var(--bg-hover); }
+.bottomBar-language-environment:focus-visible { outline: 1px solid var(--accent-focus); outline-offset: -2px; }
+.bottomBar-language-environment[hidden] { display: none; }
+.bottomBar-language-environment-status {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.bottomBar-language-environment[data-state="ready"] .bottomBar-language-environment-status { background: var(--state-success); }
+.bottomBar-language-environment[data-state="attention"] .bottomBar-language-environment-status,
+.bottomBar-language-environment[data-state="checking"] .bottomBar-language-environment-status { background: var(--state-warning); }
+.bottomBar-language-environment[data-state="error"] .bottomBar-language-environment-status { background: var(--state-error); }
+.bottomBar-language-environment[data-state="checking"] .bottomBar-language-environment-status { animation: language-environment-pulse 1.2s ease-in-out infinite; }
+@keyframes language-environment-pulse { 50% { opacity: .35; } }
+.bottomBar-preview-mode .bottomBar-language-environment,
+.bottomBar-settings-mode .bottomBar-language-environment { display: none !important; }
+
+.language-environment-popover {
+  position: fixed;
+  z-index: 50;
+  box-sizing: border-box;
+  min-width: min(280px, calc(100vw - 16px));
+  padding: 12px;
+  overflow: auto;
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-primary);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+  font-size: var(--font-size-secondary);
+}
+.language-environment-popover[hidden] { display: none; }
+.language-environment-heading { display: flex; flex-direction: column; gap: 3px; padding: 0 2px 9px; }
+.language-environment-heading span { color: var(--text-tertiary); font-size: 11px; }
+.language-environment-heading strong { overflow-wrap: anywhere; font-weight: 600; }
+.language-environment-section { padding: 9px 2px; border-top: 1px solid var(--border-primary); }
+.language-environment-section h3 { margin: 0 0 7px; color: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.language-environment-row { min-width: 0; padding: 4px 0; }
+.language-environment-info { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.language-environment-info strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.language-environment-info span { flex: 0 0 auto; color: var(--text-secondary); }
+.language-environment-info span[data-state="error"] { color: var(--state-error); }
+.language-environment-info span[data-state="indexing"],
+.language-environment-info span[data-state="starting"],
+.language-environment-info span[data-state="initializing"] { color: var(--state-warning); }
+.language-environment-info span[data-state="not-installed"],
+.language-environment-info span[data-state="disabled"],
+.language-environment-info span[data-state="installed-inactive"] { color: var(--state-warning); }
+.language-environment-details { display: block; overflow: hidden; margin-top: 3px; color: var(--text-tertiary); text-overflow: ellipsis; white-space: nowrap; }
+.language-environment-row button,
+.language-environment-footer button { margin-top: 6px; padding: 4px 7px; border: 0; border-radius: 3px; color: var(--text-primary); background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.language-environment-row button:hover,
+.language-environment-footer button:hover { background: var(--bg-hover); }
+.language-environment-footer { padding-top: 8px; border-top: 1px solid var(--border-primary); }
+.language-environment-footer button { margin: 0; color: var(--accent-primary); }
 .bottomBar-preview-mode #language,
 .bottomBar-preview-mode #config-space,
 .bottomBar-preview-mode .bottomBar-cursor-status,

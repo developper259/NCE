@@ -50,6 +50,7 @@ class BottomBar {
     this.cursorStatusElement = getElement(".bottomBar-cursor-status");
     this.fileStatusElement = getElement(".bottomBar-file-status");
     this.languageElement = getElement("#language");
+    this.languageEnvironmentButton = null;
     this.configSpaceElement = getElement("#config-space");
     this.viewTypePicker = getElement("#view-type");
     this.bottomBarElement = getElement(".bottomBar");
@@ -65,11 +66,43 @@ class BottomBar {
 
     this.buildGitBranchIndicator();
     this.buildProblemIndicators();
+    this.buildLanguageEnvironment();
     this.refreshProblemCounts();
     this.refreshLanguage();
     this.refreshScrollers();
     this.refreshFileStatus();
     this.refreshViewTypePicker();
+  }
+
+  buildLanguageEnvironment() {
+    const right = getElement(".bottomBar .right");
+    if (!right || typeof document === "undefined") return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "bottomBar-language-environment";
+    button.textContent = "{ }";
+    button.title = "Language Environment: Unknown";
+    button.setAttribute("aria-label", "Language Environment: Unknown");
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", "language-environment-popover");
+    const dot = document.createElement("span");
+    dot.className = "bottomBar-language-environment-status";
+    dot.setAttribute("aria-hidden", "true");
+    button.append(dot);
+    right.insertBefore(button, this.languageElement || right.firstChild);
+    this.languageEnvironmentButton = button;
+    this.languageEnvironmentPopover = new LanguageEnvironmentPopover(this.editor, button);
+    button.addEventListener("click", () => this.languageEnvironmentPopover.toggle());
+  }
+
+  refreshLanguageEnvironment() {
+    this.languageEnvironmentPopover?.refresh();
+  }
+
+  destroy() {
+    this.languageEnvironmentPopover?.destroy?.();
+    this.languageEnvironmentPopover = null;
   }
 
   buildProblemIndicators() {
@@ -417,6 +450,8 @@ class BottomBar {
 
   setSettingsActive(active) {
     this.bottomBarElement?.classList.toggle("bottomBar-settings-mode", active === true);
+    if (active) this.languageEnvironmentPopover?.close();
+    else this.refreshLanguageEnvironment();
   }
 
   refreshFileStatus() {
@@ -434,6 +469,7 @@ class BottomBar {
       message = `${largeFileMode ? "Large File Mode · " : ""}File loading failed. Reload the file to try again.`;
     if (text) text.innerText = message;
     this.fileStatusElement.style.display = message ? "" : "none";
+    this.refreshLanguageEnvironment();
   }
 
   refreshCursorOBJ() {
@@ -476,9 +512,11 @@ class BottomBar {
     const title = this.languageElement.querySelector(".scroller-title");
     const language = this.editor.tabManager.activeFile?.language || "plaintext";
     if (title) title.innerText = this.getLanguageLabel(language);
+    this.refreshLanguageEnvironment();
   }
 
   hide() {
+    this.languageEnvironmentPopover?.close();
     const leftBottomBar = getElement(".bottomBar .left");
     const middleBottomBar = getElement(".bottomBar .middle");
     const rightBottomBar = getElement(".bottomBar .right");
@@ -504,11 +542,13 @@ class BottomBar {
   }
 
   showImagePreview() {
+    this.languageEnvironmentPopover?.close();
     this.show();
     this.bottomBarElement?.classList.add("bottomBar-image-preview-mode", "bottomBar-preview-mode");
   }
 
   showMarkdownPreview() {
+    this.languageEnvironmentPopover?.close();
     this.show();
     this.bottomBarElement?.classList.add("bottomBar-preview-mode");
   }
