@@ -639,6 +639,14 @@ class LspController {
     this.updateProblemsStatus();
   }
 
+  /**
+   * Only the transient analysis progress belongs in the Problems header
+   * ("Analyzing… 40%"). The persistent server state is deliberately not
+   * rendered there: "Pyright: ready", "Pyright: executable not found" and the
+   * rest describe the engine, not the file, and they read as noise next to the
+   * problems themselves. A server that fails is still reported where it
+   * matters, through the language server status and the install flow.
+   */
   updateProblemsStatus() {
     if (!this.problemsPanel) return;
     const parts = [];
@@ -649,55 +657,7 @@ class LspController {
         ? label
         : `${label} (${Math.round(progress.percentage)}%)`);
     }
-    // Progress is transient: it disappears the moment analysis finishes, which
-    // left the panel with nothing to say about a server that never started or
-    // that is running but has no document attached. Fall back to the persistent
-    // session state so a broken server stays visible.
-    if (!parts.length) parts.push(...this.describeServerStates());
     this.problemsPanel.setServerStatus(parts.join(" · "));
-  }
-
-  /**
-   * One short line per configured server: whether it is running, whether its
-   * executable was found, how many documents it holds, and any error. This is
-   * what makes a silent failure (server enabled, executable missing, or running
-   * with no document attached) visible without opening devtools.
-   */
-  describeServerStates() {
-    const status = this.status;
-    if (!status?.sessions?.length) return [];
-    const parts = [];
-    // A missing server is only actionable for the language currently open.
-    // Showing "Pyright: Executable not found" while editing JavaScript is
-    // noise: it belongs to a language the user is not working on. Keep the
-    // filter limited to languages declared by the server definitions, so a
-    // status snapshot without that data keeps its previous behaviour.
-    const language = String(this.editor?.tabManager?.activeFile?.language || "").toLowerCase();
-    const definitions = Array.isArray(status.servers) ? status.servers : null;
-    for (const session of status.sessions) {
-      const name = session.serverName || session.serverId;
-      if (!name) continue;
-      if (language && definitions) {
-        const definition = definitions.find((entry) => entry?.id === session.serverId);
-        if (definition && Array.isArray(definition.languages) &&
-            !definition.languages.some((id) => String(id).toLowerCase() === language)) {
-          continue;
-        }
-      }
-      if (session.state === "ready") {
-        const documents = session.documents || 0;
-        parts.push(documents
-          ? `${name}: ready, ${documents} document${documents === 1 ? "" : "s"}`
-          : `${name}: ready, no document attached`);
-        continue;
-      }
-      if (session.state === "starting") {
-        parts.push(`${name}: starting`);
-        continue;
-      }
-      parts.push(session.error ? `${name}: ${session.error}` : `${name}: ${session.state}`);
-    }
-    return parts;
   }
 
   getProblemCounts() {

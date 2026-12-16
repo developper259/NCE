@@ -2630,13 +2630,13 @@ test("closing a record does not drop a synchronization that is still running", a
   assert.equal(openCalls, 1);
 });
 
-test("the problems panel only reports servers for the active file's language", () => {
+test("the problems panel never reports the persistent server state", () => {
   const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
   const controller = Object.create(LspController.prototype);
   const lines = [];
   controller.problemsPanel = { setServerStatus: (value) => lines.push(value) };
   controller.progressByServer = new Map();
-  controller.editor = { tabManager: { activeFile: { language: "javascript" } } };
+  controller.editor = { tabManager: { activeFile: { language: "python" } } };
   controller.status = {
     servers: [
       { id: "basedpyright", languages: ["python"] },
@@ -2648,46 +2648,44 @@ test("the problems panel only reports servers for the active file's language", (
     ],
   };
 
+  // A ready server, a failed server, a server with no document attached: none of
+  // them belong in the Problems header. The panel reports problems, and the state
+  // of the engine that failed to produce them is not one of them.
   controller.updateProblemsStatus();
-  assert.equal(lines.at(-1), "TypeScript: ready, 1 document",
-    "a missing Python server is not shown while editing JavaScript");
+  assert.equal(lines.at(-1), "");
 
-  controller.editor.tabManager.activeFile.language = "python";
+  controller.status = {
+    sessions: [{ serverId: "basedpyright", serverName: "Pyright", state: "ready", documents: 0, error: null }],
+  };
   controller.updateProblemsStatus();
-  assert.equal(lines.at(-1), "Pyright: Executable not found",
-    "the missing Python server is shown once a Python file is active");
-
-  // Without definition data the previous behaviour is preserved.
-  controller.status = { sessions: [{ serverId: "basedpyright", serverName: "Pyright", state: "failed", documents: 0, error: "Executable not found" }] };
-  controller.updateProblemsStatus();
-  assert.equal(lines.at(-1), "Pyright: Executable not found");
+  assert.equal(lines.at(-1), "");
 });
 
-test("the problems panel reports persistent server state, not only progress", () => {
+test("transient analysis progress is still shown in the Problems header", () => {
   const LspController = loadGlobal("src/js/lsp/LspController.js", "LspController");
   const controller = Object.create(LspController.prototype);
   const lines = [];
   controller.problemsPanel = { setServerStatus: (value) => lines.push(value) };
-  controller.progressByServer = new Map();
+  controller.editor = { tabManager: { activeFile: { language: "python" } } };
   controller.status = {
-    sessions: [
-      { serverId: "basedpyright", serverName: "BasedPyright", state: "ready", documents: 1, error: null },
-      { serverId: "eslint-language-server", serverName: "ESLint", state: "failed", documents: 0, error: "executable not found" },
-    ],
+    sessions: [{ serverId: "basedpyright", serverName: "BasedPyright", state: "ready", documents: 1, error: null }],
   };
 
-  controller.updateProblemsStatus();
-  assert.equal(lines.at(-1), "BasedPyright: ready, 1 document · ESLint: executable not found");
-
-  // A ready server with nothing attached is the silent case worth surfacing.
-  controller.status = {
-    sessions: [{ serverId: "basedpyright", serverName: "BasedPyright", state: "ready", documents: 0, error: null }],
-  };
-  controller.updateProblemsStatus();
-  assert.equal(lines.at(-1), "BasedPyright: ready, no document attached");
-
-  // Transient progress still wins while it exists.
   controller.progressByServer = new Map([["k", { title: "Analyzing", message: null, percentage: 40 }]]);
   controller.updateProblemsStatus();
   assert.equal(lines.at(-1), "Analyzing (40%)");
+
+  // Progress is never combined with a server state.
+  controller.progressByServer = new Map([
+    ["a", { title: "Analyzing", message: "Analyzing", percentage: 40 }],
+    ["b", { title: "Indexing", message: "Indexing", percentage: null }],
+  ]);
+  controller.updateProblemsStatus();
+  assert.equal(lines.at(-1), "Analyzing (40%) · Indexing");
+
+  // Progress ends: the header goes quiet again instead of falling back to the
+  // session state.
+  controller.progressByServer.clear();
+  controller.updateProblemsStatus();
+  assert.equal(lines.at(-1), "");
 });
