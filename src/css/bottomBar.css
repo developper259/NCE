@@ -192,6 +192,8 @@
 .bottomBar-language-group:hover,
 .bottomBar-language-group:focus-within { background: var(--bg-hover); }
 .bottomBar-language-group .bottomBar-el { margin: 0; padding: 0 8px 0 2px; background: transparent; }
+.bottomBar-language-group > button:hover,
+.bottomBar-language-group > button:active { background: transparent; }
 .bottomBar-language-selector {
   appearance: none;
   border: 0;
@@ -200,7 +202,6 @@
   text-align: left;
   cursor: pointer;
 }
-.bottomBar-language-group .bottomBar-el:hover { background: transparent; }
 .bottomBar-language-environment {
   display: inline-flex;
   align-items: center;
@@ -323,8 +324,6 @@
 .scroller-open:active {
   background-color: var(--bg-active);
 }
-
-.bottomBar .bottomBar-language-group .scroller-open:active { background: transparent; }
 
 .bottomBar-el,
 .bottomBar-scroller,

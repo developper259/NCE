@@ -187,7 +187,6 @@ test("Language Environment status colors the braces without a separate status do
   assert.match(css, /\.bottomBar-language-environment\[data-state="ready"\]\s*\{\s*color:\s*var\(--state-success\);/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="attention"\][\s\S]*?color:\s*var\(--state-warning\);/);
   assert.match(css, /\.bottomBar-language-environment\[data-state="error"\]\s*\{\s*color:\s*var\(--state-error\);/);
-  assert.match(css, /\.bottomBar-language-group \.bottomBar-el:hover\s*\{\s*background:\s*transparent;\s*\}/);
-  assert.match(css, /\.bottomBar \.bottomBar-language-group \.scroller-open:active\s*\{\s*background:\s*transparent;\s*\}/);
+  assert.match(css, /\.bottomBar-language-group > button:hover,[\s\S]*?\.bottomBar-language-group > button:active\s*\{\s*background:\s*transparent;\s*\}/);
   assert.doesNotMatch(css, /bottomBar-language-environment-status|language-environment-pulse/);
 });
