@@ -2015,6 +2015,11 @@ class LineController {
     this.editor.cursorController?.caretFast?.setDisplay("none");
     this.selectOutputFast?.removeChildren();
 
+    // The guide canvas is its own layer, above the editor surface, so hiding
+    // the text layers does not clear it. With no active file the guides would
+    // stay painted over the empty menu: clear them with everything else.
+    this.indentationGuides?.clear?.();
+
     this.outputScroller.hide();
   }
 

@@ -507,3 +507,58 @@ test("clears the canvas when disabled", () => {
   assert.deepEqual(strokes, []);
   enabled = true;
 });
+
+// Regression: the guide canvas is a separate layer above the editor surface.
+// Closing the last tab hides the text layers but used to leave the guides
+// painted, so they showed over the empty menu. LineController.hide() is the
+// path the editor takes when the last tab closes, so it has to clear them too.
+test("hiding the line controller clears the indentation guides", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller, editor } = makeFixture("  child\n    deeper");
+  const cleared = [];
+  controller.clear = () => cleared.push(true);
+
+  editor.tabManager.activeFile = null;
+  const LineController = loadLineController();
+  const lineController = Object.create(LineController.prototype);
+  lineController.editor = editor;
+  lineController.indentationGuides = controller;
+  lineController.lineNumberFast = { removeChildren() {}, setDisplay() {} };
+  lineController.outputFast = { removeChildren() {}, setDisplay() {} };
+  lineController.selectOutputFast = { removeChildren() {} };
+  lineController.outputScroller = { hide() {} };
+  editor.lineController = lineController;
+
+  lineController.hide();
+
+  assert.deepEqual(cleared, [true], "the guide canvas is cleared when the editor hides");
+});
+
+let LineControllerClass = null;
+function loadLineController() {
+  if (!LineControllerClass) {
+    LineControllerClass = loadGlobals(
+      [
+        "src/js/types/TextPositionIndex.js",
+        "src/js/controller/IndentationGuideController.js",
+        "src/js/controller/LineController.js",
+      ],
+      "LineController",
+      {
+        OutputScroller: class {
+          setLineController() {}
+          hide() {}
+        },
+        SETTINGS_GET: () => 2,
+        Path2D: TestPath2D,
+        devicePixelRatio: 1,
+        getComputedStyle() {
+          return { getPropertyValue: (key) => key };
+        },
+      },
+    );
+  }
+  return LineControllerClass;
+}
