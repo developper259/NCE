@@ -13,10 +13,7 @@ test("menu LSP availability follows only ready capabilities for the active docum
   const firstRecord = {
     filePath: firstFile.path,
     generation: firstFile.contentGeneration,
-    servers: [
-      { serverId: "typescript", root: "/workspace" },
-      { serverId: "eslint", root: "/workspace" },
-    ],
+    servers: [{ serverId: "typescript-language-server", root: "/workspace" }],
   };
   const controller = Object.assign(Object.create(LspController.prototype), {
     api: { openDocument() { assert.fail("menu state must not request LSP data"); } },
@@ -26,12 +23,8 @@ test("menu LSP availability follows only ready capabilities for the active docum
       enabled: true,
       sessions: [
         {
-          serverId: "typescript", root: "/workspace", state: "ready",
+          serverId: "typescript-language-server", root: "/workspace", state: "ready",
           capabilities: { definition: true, declaration: false, implementation: false },
-        },
-        {
-          serverId: "eslint", root: "/workspace", state: "initializing",
-          capabilities: { definition: true, declaration: true, implementation: true },
         },
         {
           serverId: "other-workspace", root: "/elsewhere", state: "ready",
@@ -46,7 +39,8 @@ test("menu LSP availability follows only ready capabilities for the active docum
   assert.equal(availability.lsp_declaration, false);
   assert.equal(availability.lsp_implementation, false);
 
-  controller.status.sessions[1].state = "ready";
+  controller.status.sessions[0].capabilities.declaration = true;
+  controller.status.sessions[0].capabilities.implementation = true;
   availability = controller.getMenuCapabilities();
   assert.equal(availability.lsp_declaration, true);
   assert.equal(availability.lsp_implementation, true);
@@ -64,7 +58,7 @@ test("menu LSP availability is disabled without an enabled ready service", () =>
   const record = {
     filePath: file.path,
     generation: 1,
-    servers: [{ serverId: "python", root: "/workspace" }],
+    servers: [{ serverId: "pyright", root: "/workspace" }],
   };
   const controller = Object.assign(Object.create(LspController.prototype), {
     api: {},
@@ -73,7 +67,7 @@ test("menu LSP availability is disabled without an enabled ready service", () =>
     status: {
       enabled: false,
       sessions: [{
-        serverId: "python", root: "/workspace", state: "ready",
+        serverId: "pyright", root: "/workspace", state: "ready",
         capabilities: { definition: true },
       }],
     },

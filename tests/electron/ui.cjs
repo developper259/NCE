@@ -390,9 +390,9 @@ module.exports = async function exerciseUI() {
   completionWidget.show({
     items: [
       { label: 'Alpha', detail: '(method) Greeter.greet(value: string): boolean', source: 'typescript-language-server' },
-      { label: 'Beta', detail: 'const flag: boolean', source: 'eslint-language-server' },
-      { label: 'Delta', detail: 'var AbortController: { new (): AbortController; prototype: AbortController; }', source: 'eslint-language-server' },
-      { label: 'Gamma', detail: null, source: 'eslint-language-server' },
+      { label: 'Beta', detail: 'const flag: boolean', source: 'typescript-language-server' },
+      { label: 'Delta', detail: 'var AbortController: { new (): AbortController; prototype: AbortController; }', source: 'typescript-language-server' },
+      { label: 'Gamma', detail: null, source: 'typescript-language-server' },
     ],
     prefix: '',
     session: { file: editor.tabManager.activeFile, interactionMode: 'explicit' },

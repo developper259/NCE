@@ -33,11 +33,6 @@ function createManager(workspace, options = {}) {
       path: process.execPath,
       args: [fakeServer, "typescript-language-server", options.typescriptMode || "normal"],
     },
-    "eslint-language-server": {
-      enabled: options.eslint !== false,
-      path: process.execPath,
-      args: [fakeServer, "second-server", options.eslintMode || "normal"],
-    },
     ...(options.servers || {}),
   };
   const manager = new LspManager({
@@ -87,7 +82,7 @@ function latestDiagnostics(events, documentPath) {
       document.diagnostics.length > 0));
 }
 
-test("LSP manager runs several servers for one document and routes features", { timeout: 40_000 }, async () => {
+test("LSP manager runs the primary server for a document and routes language features", { timeout: 40_000 }, async () => {
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const otherPath = await fs.realpath(path.join(workspace, "other.ts"));
@@ -101,11 +96,11 @@ test("LSP manager runs several servers for one document and routes features", { 
     assert.equal(opened.supported, true);
     assert.equal(opened.languageId, "typescript");
     assert.equal(opened.path, documentPath);
-    assert.equal(opened.servers.length, 2);
+    assert.equal(opened.servers.length, 1);
 
     const ready = await waitFor(async () => {
       const status = await manager.getStatus();
-      return status.success && status.sessions.length === 2 &&
+      return status.success && status.sessions.length === 1 &&
         status.sessions.every((session) => session.state === "ready") && status;
     });
     assert.ok(opened.servers.every((route) => ready.sessions.some((session) =>
@@ -113,6 +108,7 @@ test("LSP manager runs several servers for one document and routes features", { 
     assert.equal(ready.servers.find((server) => server.id === "typescript-language-server").available, true);
     const readyServer = ready.servers.find((server) => server.id === "typescript-language-server");
     assert.equal(readyServer.source, "configured");
+    assert.equal(readyServer.installable, true);
     assert.equal(readyServer.executable, process.execPath);
     assert.deepEqual(readyServer.args, [fakeServer, "typescript-language-server", "normal"]);
     assert.equal(readyServer.requiresConfiguration, false);
@@ -136,14 +132,14 @@ test("LSP manager runs several servers for one document and routes features", { 
     const diagnostics = await waitFor(() => {
       const latest = latestDiagnostics(events, documentPath);
       return latest?.documents.find((document) => document.path === documentPath)
-        ?.diagnostics.length === 2 ? latest : null;
+        ?.diagnostics.length === 1 ? latest : null;
     });
     const documentDiagnostics = diagnostics.documents.find((document) => document.path === documentPath);
-    assert.equal(documentDiagnostics.diagnostics.length, 2);
+    assert.equal(documentDiagnostics.diagnostics.length, 1);
     assert.deepEqual(
       [...new Set(documentDiagnostics.diagnostics.map((entry) => entry.serverId))]
         .map((entry) => entry.split("::")[0]).sort(),
-      ["eslint-language-server", "typescript-language-server"],
+      ["typescript-language-server"],
     );
     assert.equal(documentDiagnostics.diagnostics.every((entry) => entry.message.includes("version 1")), true);
 
@@ -153,7 +149,7 @@ test("LSP manager runs several servers for one document and routes features", { 
     });
     assert.equal(completion.success, true);
     const labels = completion.items.map((item) => item.label).sort();
-    assert.deepEqual(labels, ["second-server-item", "shared-item", "typescript-language-server-item"]);
+    assert.deepEqual(labels, ["shared-item", "typescript-language-server-item"]);
     assert.equal(completion.items.filter((item) => item.label === "shared-item").length, 1);
     const resolvable = completion.items.find((item) => item.label === "typescript-language-server-item");
     assert.equal(typeof resolvable.id, "string");
@@ -182,8 +178,8 @@ test("LSP manager runs several servers for one document and routes features", { 
       position: { line: 0, character: 0 },
     });
     assert.equal(references.success, true);
-    assert.equal(references.groups.length, 2);
-    assert.equal(references.total, 4);
+    assert.equal(references.groups.length, 1);
+    assert.equal(references.total, 2);
     assert.equal(references.groups.every((group) => group.locations.every((entry) => entry.authorized)), true);
 
     const changed = await manager.changeDocument({
@@ -223,7 +219,7 @@ test("LSP manager runs several servers for one document and routes features", { 
       context: { diagnostics: [] },
     });
     assert.equal(actions.success, true);
-    assert.equal(actions.actions.length, 6);
+    assert.equal(actions.actions.length, 3);
     assert.equal(actions.actions.every((action) => typeof action.id === "string"), true);
     const commandAction = actions.actions.find((action) => action.command && !action.edit);
     const executed = await manager.executeCodeAction({ id: commandAction.id });
@@ -250,10 +246,10 @@ test("LSP manager runs several servers for one document and routes features", { 
 
     const symbols = await manager.documentSymbols({ path: documentPath });
     assert.equal(symbols.success, true);
-    assert.equal(symbols.symbols.length, 2);
+    assert.equal(symbols.symbols.length, 1);
     const workspaceSymbols = await manager.workspaceSymbols({ path: documentPath, query: "sym" });
     assert.equal(workspaceSymbols.success, true);
-    assert.equal(workspaceSymbols.symbols.length, 2);
+    assert.equal(workspaceSymbols.symbols.length, 1);
     assert.equal(workspaceSymbols.symbols.every((symbol) => symbol.location.authorized === true), true);
 
     const signature = await manager.signatureHelp({ path: documentPath, position: { line: 0, character: 0 } });
@@ -307,10 +303,10 @@ test("LSP manager runs several servers for one document and routes features", { 
     })).success, true);
     const statusAfterReopen = await waitFor(async () => {
       const status = await manager.getStatus();
-      return status.success && status.sessions.length === 2 &&
+      return status.success && status.sessions.length === 1 &&
         status.sessions.every((session) => session.documents === 1) && status;
     });
-    assert.equal(statusAfterReopen.sessions.length, 2, "sessions are reused across documents");
+    assert.equal(statusAfterReopen.sessions.length, 1, "sessions are reused across documents");
   } finally {
     await manager.dispose();
     await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -322,7 +318,6 @@ test("LSP manager reports missing executables without breaking documents", { tim
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const missing = path.join(workspace, "missing-typescript-server");
   const { manager } = createManager(workspace, {
-    eslint: false,
     servers: {
       "typescript-language-server": { enabled: true, path: missing, args: [] },
     },
@@ -334,6 +329,7 @@ test("LSP manager reports missing executables without breaking documents", { tim
     assert.deepEqual(opened.servers, []);
     const status = await manager.getStatus();
     assert.equal(status.success, true);
+    assert.equal(status.servers.find((server) => server.id === "typescript-language-server").configured, true);
     const unavailable = status.sessions.find((session) =>
       session.serverId === "typescript-language-server");
     assert.equal(unavailable.state, "failed");
@@ -348,7 +344,6 @@ test("LSP manager rejects workspace edits outside the authorized workspace", { t
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager } = createManager(workspace, {
-    eslint: false,
     typescriptMode: "outside",
   });
   try {
@@ -377,7 +372,6 @@ test("a server that refuses one request is not a server that is gone", { timeout
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager } = createManager(workspace, {
-    eslint: false,
     typescriptMode: "refuse-hover",
   });
   try {
@@ -408,17 +402,34 @@ test("a server that refuses one request is not a server that is gone", { timeout
   }
 });
 
-test("one crashing server keeps the other session and its diagnostics alive", { timeout: 30_000 }, async () => {
+test("a failed server session is isolated from the same server in another workspace root", { timeout: 30_000 }, async () => {
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
-  const { manager, events } = createManager(workspace, { eslintMode: "crash-on-change" });
+  const secondWorkspace = path.join(workspace, "packages", "second");
+  await fs.mkdir(secondWorkspace, { recursive: true });
+  await fs.writeFile(path.join(secondWorkspace, "tsconfig.json"), "{}");
+  const secondPath = path.join(secondWorkspace, "other.ts");
+  await fs.writeFile(secondPath, "const other = 2;\n");
+  const resolvedSecondPath = await fs.realpath(secondPath);
+  const resolvedWorkspace = await fs.realpath(workspace);
+  const resolvedSecondWorkspace = await fs.realpath(secondWorkspace);
+  const { manager, events } = createManager(workspace, { typescriptMode: "crash-on-change" });
   try {
     assert.equal((await manager.openDocument({
       path: documentPath,
       text: "const value = 1;\n",
     })).success, true);
-    await waitFor(() => latestDiagnostics(events, documentPath)?.documents
-      .find((document) => document.path === documentPath)?.diagnostics.length === 2);
+    assert.equal((await manager.openDocument({
+      path: resolvedSecondPath,
+      text: "const other = 2;\n",
+    })).success, true);
+    const roots = await waitFor(async () => {
+      const status = await manager.getStatus();
+      if (!status.success || status.sessions.length !== 2 ||
+          !status.sessions.every((session) => session.state === "ready")) return null;
+      return status.sessions.map((session) => session.root).sort();
+    });
+    assert.deepEqual(roots, [resolvedWorkspace, resolvedSecondWorkspace].sort());
     assert.equal((await manager.changeDocument({
       path: documentPath,
       changes: [{
@@ -429,34 +440,26 @@ test("one crashing server keeps the other session and its diagnostics alive", { 
     await waitFor(async () => {
       const status = await manager.getStatus();
       return status.success && status.sessions.some((session) =>
-        session.serverId === "eslint-language-server" && session.state === "failed");
+        session.root === resolvedWorkspace && session.state === "failed");
     });
+    const isolated = await manager.getStatus();
+    assert.equal(isolated.sessions.find((session) => session.root === resolvedSecondWorkspace)?.state, "ready");
     const completion = await manager.completion({
-      path: documentPath,
+      path: resolvedSecondPath,
       position: { line: 0, character: 0 },
     });
     assert.equal(completion.success, true);
     assert.equal(completion.items.some((item) => item.label === "typescript-language-server-item"), true);
-    const documentDiagnostics = await waitFor(() => {
-      const latest = events.diagnostics.at(-1);
-      const document = latest?.documents.find((entry) => entry.path === documentPath);
-      if (!document?.diagnostics.length) return null;
-      return document.diagnostics.every((entry) =>
-        entry.serverId.startsWith("typescript-language-server")) ? document : null;
-    });
-    assert.equal(documentDiagnostics.diagnostics.length > 0, true);
-    const failedEslint = await manager.getStatus();
-    const eslintSession = failedEslint.sessions.find((session) => session.serverId === "eslint-language-server");
-    assert.ok(eslintSession?.root);
-    const invalidTarget = await manager.restartServer({ serverId: "eslint-language-server", root: path.join(workspace, "unrelated") });
+    const invalidTarget = await manager.restartServer({ serverId: "typescript-language-server", root: path.join(resolvedWorkspace, "unrelated") });
     assert.equal(invalidTarget.success, false);
     assert.equal(invalidTarget.code, "LSP_INVALID_ARGUMENT");
-    assert.equal((await manager.restartServer({ serverId: "eslint-language-server", root: eslintSession.root })).success, true);
+    assert.equal((await manager.restartServer({ serverId: "typescript-language-server", root: resolvedWorkspace })).success, true);
     await waitFor(async () => {
       const status = await manager.getStatus();
       return status.success && status.sessions.some((session) =>
-        session.serverId === "eslint-language-server" && session.state === "ready");
+        session.serverId === "typescript-language-server" && session.root === resolvedWorkspace && session.state === "ready");
     });
+    assert.ok(events.diagnostics.length > 0);
   } finally {
     await manager.dispose();
     await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -468,7 +471,6 @@ test("resource operations in workspace edits are sanitized for the renderer", { 
   await fs.writeFile(path.join(workspace, "old.ts"), "old\n");
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager } = createManager(workspace, {
-    eslint: false,
     typescriptMode: "resource-edit",
   });
   try {
@@ -504,7 +506,7 @@ test("NCE workspace state is never synchronized or edited", { timeout: 20_000 },
   const workspace = await createWorkspace();
   await fs.mkdir(path.join(workspace, ".nce"), { recursive: true });
   await fs.writeFile(path.join(workspace, ".nce", "state.ts"), "const state = 1;\n");
-  const { manager } = createManager(workspace, { eslint: false });
+  const { manager } = createManager(workspace);
   try {
     const opened = await manager.openDocument({
       path: path.join(workspace, ".nce", "state.ts"),
@@ -522,7 +524,6 @@ test("dynamic registrations enable features for servers without static capabilit
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager } = createManager(workspace, {
-    eslint: false,
     typescriptMode: "dynamic",
   });
   try {
@@ -570,7 +571,6 @@ test("server-initiated workspace edits round-trip through the renderer", { timeo
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager, events } = createManager(workspace, {
-    eslint: false,
     typescriptMode: "apply-edit",
   });
   const ipc = createIpcRegistrar();
@@ -603,7 +603,6 @@ test("progress notifications reach the renderer", { timeout: 30_000 }, async () 
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager, events } = createManager(workspace, {
-    eslint: false,
     typescriptMode: "progress",
   });
   try {
@@ -634,7 +633,6 @@ test("settings changes reset sessions and respect disabled servers", { timeout: 
       path: process.execPath,
       args: [fakeServer, "typescript-language-server"],
     },
-    "eslint-language-server": { enabled: false },
   };
   let settings = { enabled: true, servers };
   const { manager, events } = createManager(workspace, { getSettings: () => settings });
@@ -668,9 +666,53 @@ test("settings changes reset sessions and respect disabled servers", { timeout: 
   }
 });
 
+test("legacy Ruff settings remain inert and Python starts only Pyright", { timeout: 30_000 }, async () => {
+  const workspace = await createWorkspace();
+  const documentPath = path.join(workspace, "main.py");
+  await fs.writeFile(documentPath, "print('hello')\n");
+  const resolvedPath = await fs.realpath(documentPath);
+  const { manager } = createManager(workspace, {
+    servers: {
+      pyright: {
+        enabled: true,
+        path: process.execPath,
+        args: [fakeServer, "pyright"],
+      },
+      ruff: {
+        enabled: true,
+        path: process.execPath,
+        args: [fakeServer, "legacy-ruff"],
+      },
+    },
+  });
+  try {
+    const opened = await manager.openDocument({ path: resolvedPath, text: "print('hello')\n" });
+    assert.equal(opened.success, true);
+    assert.deepEqual(opened.servers.map((route) => route.serverId), ["pyright"]);
+    const status = await waitFor(async () => {
+      const current = await manager.getStatus();
+      return current.success && current.sessions.some((session) =>
+        session.serverId === "pyright" && session.state === "ready") ? current : null;
+    });
+    assert.deepEqual(status.sessions.map((session) => session.serverId), ["pyright"]);
+    const completion = await manager.completion({
+      path: resolvedPath,
+      position: { line: 0, character: 0 },
+    });
+    assert.equal(completion.success, true);
+    assert.equal(completion.items.some((item) => item.label === "legacy-ruff-item"), false);
+  } finally {
+    await manager.dispose();
+    await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test("changing one server's settings keeps unrelated sessions alive", { timeout: 30_000 }, async () => {
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
+  const pythonPath = path.join(workspace, "main.py");
+  await fs.writeFile(pythonPath, "print('hello')\n");
+  const resolvedPythonPath = await fs.realpath(pythonPath);
   let settings = {
     enabled: true,
     servers: {
@@ -679,10 +721,10 @@ test("changing one server's settings keeps unrelated sessions alive", { timeout:
         path: process.execPath,
         args: [fakeServer, "typescript-language-server"],
       },
-      "eslint-language-server": {
+      pyright: {
         enabled: true,
         path: process.execPath,
-        args: [fakeServer, "second-server"],
+        args: [fakeServer, "pyright"],
       },
     },
   };
@@ -692,37 +734,51 @@ test("changing one server's settings keeps unrelated sessions alive", { timeout:
       path: documentPath,
       text: "const value = 1;\n",
     })).success, true);
+    assert.equal((await manager.openDocument({
+      path: resolvedPythonPath,
+      text: "print('hello')\n",
+    })).success, true);
     await waitFor(async () => {
       const status = await manager.getStatus();
       return status.sessions.filter((session) => session.state === "ready").length === 2;
     });
+    const pyrightSession = [...manager.sessions.entries()]
+      .find(([, session]) => session.serverId === "pyright")?.[1];
+    assert.ok(pyrightSession);
 
-    // Change only ESLint's arguments. The TypeScript server has nothing to do
-    // with that setting and must keep its existing session.
+    // Change only the TypeScript server. Python's independent Pyright session
+    // must keep running with the same process.
     settings = {
       enabled: true,
       servers: {
         ...settings.servers,
-        "eslint-language-server": {
+        "typescript-language-server": {
           enabled: true,
           path: process.execPath,
-          args: [fakeServer, "second-server", "changed"],
+          args: [fakeServer, "typescript-language-server", "changed"],
         },
       },
     };
     await manager.refreshSettings();
+    assert.equal([...manager.sessions.values()].find((session) => session.serverId === "pyright"), pyrightSession);
+    await waitFor(async () => {
+      const status = await manager.getStatus();
+      return status.success && status.sessions.some((session) =>
+        session.serverId === "typescript-language-server" && session.state === "ready");
+    });
 
     const hover = await manager.hover({
       path: documentPath,
       position: { line: 0, character: 0 },
     });
-    assert.equal(hover.success, true, "the unchanged server must still answer");
+    assert.equal(hover.success, true, `the unchanged server must still answer: ${JSON.stringify(hover)}`);
     assert.match(hover.hover.contents, /typescript-language-server/);
     const status = await manager.getStatus();
     assert.equal(
       status.sessions.find((session) => session.serverId === "typescript-language-server")?.state,
       "ready",
     );
+    assert.equal(status.sessions.find((session) => session.serverId === "pyright")?.state, "ready");
   } finally {
     await manager.dispose();
     await fs.rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -733,7 +789,6 @@ test("LSP manager answers server-initiated requests and validates payloads", { t
   const workspace = await createWorkspace();
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager, events } = createManager(workspace, {
-    eslint: false,
     typescriptMode: "server-request",
     maxDocumentBytes: 32,
   });
@@ -814,7 +869,6 @@ test("LSP manager starts a server from a Windows command shim", {
   );
   const documentPath = await fs.realpath(path.join(workspace, "main.ts"));
   const { manager } = createManager(workspace, {
-    eslint: false,
     servers: {
       "typescript-language-server": {
         enabled: true,

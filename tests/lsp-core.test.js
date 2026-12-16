@@ -23,9 +23,13 @@ const {
 const {
   languageIdForPath,
   serversForLanguage,
+  getServerDefinitions,
+  getServerDefinition,
   resolveServerRoot,
 } = require("../dist/ts/lsp/LspServerRegistry.js");
 const { sanitizeLspSettings, isValidLspServers } = require("../dist/ts/lsp/LspSettings.js");
+const { builtinLanguages } = require("../dist/ts/languages/index.js");
+const { builtinManagedPackages } = require("../dist/ts/packages/index.js");
 const { LspDiagnosticsStore } = require("../dist/ts/lsp/LspDiagnosticsStore.js");
 const { LspDocumentStore } = require("../dist/ts/lsp/LspDocumentStore.js");
 const { SettingsManager } = require("../dist/ts/manager/SettingsManager.js");
@@ -226,7 +230,7 @@ test("server registry maps NSH languages and resolves project roots", async () =
   assert.equal(languageIdForPath("/tmp/view.tsx"), "typescriptreact");
   const typescriptServers = serversForLanguage("typescript");
   assert.equal(typescriptServers.some((server) => server.id === "typescript-language-server"), true);
-  assert.equal(typescriptServers.some((server) => server.id === "eslint-language-server"), true);
+  assert.equal(typescriptServers.length, 1);
   // A .tsx document resolves to the React language id, which must still reach
   // the same servers instead of matching none of them.
   const reactServers = serversForLanguage("typescriptreact");
@@ -249,6 +253,74 @@ test("server registry maps NSH languages and resolves project roots", async () =
     workspace,
   );
   await fs.rm(workspace, { recursive: true, force: true });
+});
+
+test("each supported language resolves to one primary LSP and shared servers stay shared", () => {
+  const expected = new Map([
+    ["javascript", "typescript-language-server"],
+    ["javascriptreact", "typescript-language-server"],
+    ["typescript", "typescript-language-server"],
+    ["typescriptreact", "typescript-language-server"],
+    ["python", "pyright"],
+    ["c", "clangd"],
+    ["cpp", "clangd"],
+    ["html", "html-language-server"],
+    ["css", "css-language-server"],
+    ["json", "json-language-server"],
+    ["yaml", "yaml-language-server"],
+    ["php", "intelephense"],
+    ["java", "eclipse-jdtls"],
+    ["xml", "lemminx"],
+  ]);
+  for (const [language, serverId] of expected)
+    assert.deepEqual(serversForLanguage(language).map((server) => server.id), [serverId], language);
+  for (const definition of getServerDefinitions()) {
+    for (const language of definition.languages)
+      assert.equal(serversForLanguage(language).filter((server) => server.id === definition.id).length, 1);
+  }
+  assert.equal(getServerDefinition("ruff"), null);
+  assert.equal(getServerDefinition("eslint-language-server"), null);
+  assert.equal(getServerDefinition("phpactor"), null);
+});
+
+test("Version Manager language components and packages expose only registered primary LSPs", () => {
+  const packages = new Set(builtinManagedPackages.map((definition) => definition.id));
+  assert.equal(packages.has("ruff"), false);
+  assert.equal(packages.has("eslint-language-server"), false);
+  assert.equal(packages.has("phpactor"), false);
+  for (const definition of builtinManagedPackages) {
+    for (const dependency of definition.dependencies || [])
+      assert.ok(packages.has(dependency), `${definition.id} dependency ${dependency} exists`);
+  }
+  for (const server of getServerDefinitions()) {
+    if (!server.managed) continue;
+    assert.ok(packages.has(server.managed.packageId), `${server.id} managed package exists`);
+    for (const dependency of server.managed.dependencyPackageIds || [])
+      assert.ok(packages.has(dependency), `${server.id} dependency ${dependency} exists`);
+  }
+  for (const language of builtinLanguages) {
+    const componentIds = new Set(language.components.map((component) => component.id));
+    for (const component of language.components) {
+      assert.ok(packages.has(component.packageId), `${language.id}.${component.id} package exists`);
+      for (const dependency of component.dependencies || [])
+        assert.ok(componentIds.has(dependency), `${language.id}.${component.id} dependency exists`);
+      if (component.lspServerId)
+        assert.ok(getServerDefinition(component.lspServerId), `${component.lspServerId} is registered`);
+    }
+    for (const selected of language.defaultSelection || []) assert.ok(componentIds.has(selected));
+  }
+  const python = builtinLanguages.find((language) => language.id === "python");
+  assert.deepEqual(python.components.map((component) => component.packageId), ["python", "pyright"]);
+});
+
+test("legacy Ruff settings remain readable but no longer resolve to a supported server", () => {
+  const legacy = sanitizeLspSettings({
+    enabled: true,
+    servers: { ruff: { enabled: true, path: "/old/tools/ruff", args: ["server"] } },
+  });
+  assert.deepEqual(legacy.servers.ruff, { enabled: true, path: "/old/tools/ruff", args: ["server"] });
+  assert.equal(getServerDefinition("ruff"), null);
+  assert.equal(serversForLanguage("python").some((server) => server.id === "ruff"), false);
 });
 
 test("completion merges servers without dropping distinct same-name text edits", async () => {

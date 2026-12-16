@@ -127,6 +127,50 @@ test("PackageManager reconciles a pre-existing installation without reinstalling
   }
 });
 
+test("PackageManager preserves an installation record unknown to the current catalog", async () => {
+  const userDataPath = await tempDir("nce-pm-legacy-");
+  const installDir = path.join(userDataPath, "tools", "ruff", "0.9.10");
+  const executable = path.join(installDir, "ruff");
+  const record = {
+    id: "legacy-ruff-installation",
+    packageId: "ruff",
+    name: "Ruff",
+    version: "0.9.10",
+    categories: ["language-server"],
+    installDir,
+    executable,
+    platform: process.platform,
+    arch: ["x64", "arm64", "ia32", "arm"].includes(process.arch) ? process.arch : "x64",
+    state: "installed",
+    provenance: "managed",
+    installedAt: 1,
+    updatedAt: 1,
+    uninstall: { strategy: "installer-directory" },
+  };
+
+  try {
+    await fs.mkdir(installDir, { recursive: true });
+    await fs.writeFile(executable, "historical user installation");
+    await fs.writeFile(path.join(userDataPath, "installations.json"), JSON.stringify({
+      schemaVersion: 1,
+      installations: [record],
+    }));
+
+    const { manager, store } = createManager(userDataPath, { distributions: {}, managed: [] });
+    await manager.initialize();
+
+    assert.deepEqual(manager.getState().packages, [], "uncataloged installations are not shown in the manager");
+    const historicalRecords = store.list();
+    assert.equal(historicalRecords.length, 1, "historical inventory metadata remains intact");
+    assert.equal(historicalRecords[0].packageId, "ruff");
+    assert.equal(historicalRecords[0].version, record.version);
+    assert.equal(historicalRecords[0].installDir, installDir);
+    assert.equal(await fs.readFile(executable, "utf8"), "historical user installation");
+  } finally {
+    await fs.rm(userDataPath, { recursive: true, force: true });
+  }
+});
+
 test("PackageManager recovers an install interrupted at commit time", async () => {
   const userDataPath = await tempDir("nce-pm-crash-");
   const fixture = await toolFixture("1.2.3");
