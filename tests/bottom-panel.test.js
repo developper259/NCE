@@ -604,3 +604,65 @@ test("restoring a workspace swaps the panel content to the restored active panel
     "the content element must show the restored active panel, not the previous one",
   );
 });
+
+test("restoring a workspace tells every panel view and resets the run subsystem", () => {
+  // The Output panel keeps per-file controllers and a log in memory. The
+  // terminal view already had a workspace hook; the run view did not, so its
+  // output from the previous folder stayed on screen under the new one.
+  const { manager, calls } = createManagerHarness();
+  manager.workspaceKey = "workspace-a";
+  manager.workspaceRoot = "C:/workspace-a";
+  const activations = [];
+  const makeView = (id) => ({
+    element: new ElementStub(),
+    onOpen() {},
+    onActivate() {},
+    onDeactivate() {},
+    activateWorkspace(key, root, terminalState) {
+      activations.push([id, key, root, terminalState]);
+    },
+  });
+  manager.registerPanel({ id: "terminal", title: "Terminal", createView: async () => makeView("terminal") });
+  manager.registerPanel({ id: "run", title: "Output", createView: async () => makeView("run") });
+  manager.panels.get("terminal").view = makeView("terminal");
+  manager.panels.get("run").view = makeView("run");
+  manager.editor.executionManager = {
+    resetWorkspace() { calls.push(["resetWorkspace"]); },
+  };
+  manager.editor.runAction = {
+    invalidateRuntimeAnswers() { calls.push(["invalidateRuntimeAnswers"]); },
+  };
+
+  manager.restoreState({
+    visible: false,
+    height: 250,
+    activePanelId: "run",
+    terminal: { version: 1, activeTabIndex: 0, tabs: [] },
+  }, "workspace-b", "C:/workspace-b");
+
+  assert.deepEqual(activations, [
+    ["terminal", "workspace-b", "C:/workspace-b", { version: 1, activeTabIndex: 0, tabs: [] }],
+    ["run", "workspace-b", "C:/workspace-b", null],
+  ]);
+  assert.equal(calls.filter(([kind]) => kind === "resetWorkspace").length, 1);
+  assert.equal(calls.filter(([kind]) => kind === "invalidateRuntimeAnswers").length, 1);
+});
+
+test("restoring the same workspace does not reset the run subsystem", () => {
+  const { manager, calls } = createManagerHarness();
+  manager.editor.executionManager = {
+    resetWorkspace() { calls.push(["resetWorkspace"]); },
+  };
+  manager.editor.runAction = {
+    invalidateRuntimeAnswers() { calls.push(["invalidateRuntimeAnswers"]); },
+  };
+
+  manager.restoreState({
+    visible: false,
+    height: 250,
+    activePanelId: "terminal",
+  }, "no-workspace", null);
+
+  assert.equal(calls.filter(([kind]) => kind === "resetWorkspace").length, 0);
+  assert.equal(calls.filter(([kind]) => kind === "invalidateRuntimeAnswers").length, 0);
+});

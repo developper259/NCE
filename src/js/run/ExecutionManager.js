@@ -343,6 +343,21 @@ class ExecutionManager {
     return record;
   }
 
+  /**
+   * Forget every per-file record when the workspace changes.
+   *
+   * Records are keyed by absolute path, so one from the previous workspace can
+   * never match a file in the new one. Keeping it would leave Restart and the
+   * Run control answering for a file that is no longer open.
+   */
+  resetWorkspace() {
+    if (!this.records.size && !this.lastArguments.size) return false;
+    this.records.clear();
+    this.lastArguments.clear();
+    this.notify();
+    return true;
+  }
+
   /** Return a record to idle, discarding its result. */
   reset(path) {
     const record = this.record(path);

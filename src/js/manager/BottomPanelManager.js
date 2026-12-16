@@ -461,10 +461,12 @@ class BottomPanelManager {
 
   restoreState(state, workspaceKey = this.workspaceKey, workspaceRoot = null) {
     const safe = state && typeof state === "object" ? state : {};
+    const previousWorkspaceKey = this.workspaceKey;
     if (typeof workspaceKey === "string" && workspaceKey) {
       this.workspaceKey = workspaceKey;
       this.workspaceRoot = workspaceRoot || null;
     }
+    const workspaceChanged = previousWorkspaceKey !== this.workspaceKey;
     const rawHeight = safe.height;
     const height = Number.isFinite(rawHeight)
       ? Math.min(1200, Math.max(BottomPanelManager.MIN_HEIGHT, rawHeight))
@@ -484,12 +486,21 @@ class BottomPanelManager {
       terminal: safe.terminal || { version: 1, activeTabIndex: 0, tabs: [] },
       workspaceRoot: this.workspaceRoot,
     });
-    const panel = this.panels.get("terminal");
-    panel?.view?.activateWorkspace?.(
-      this.workspaceKey,
-      this.workspaceRoot,
-      safe.terminal,
-    );
+    // Every panel view is told, not just the terminal: any view that keeps
+    // per-workspace state in memory has to drop it when the folder changes.
+    for (const panel of this.panels.values()) {
+      panel.view?.activateWorkspace?.(
+        this.workspaceKey,
+        this.workspaceRoot,
+        panel.id === "terminal" ? safe.terminal : null,
+      );
+    }
+    if (workspaceChanged) {
+      // The run subsystem is editor-level, not a panel view: its records and
+      // runtime answers are keyed by file path, so they name the old folder.
+      this.editor.executionManager?.resetWorkspace?.();
+      this.editor.runAction?.invalidateRuntimeAnswers?.();
+    }
     if (this.visible) {
       // openPanel performs the transition: it deactivates the panel that was
       // showing, assigns activePanelId and mounts the restored panel's view.

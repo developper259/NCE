@@ -92,6 +92,22 @@ class RunPanel {
   constructor(editor) {
     this.editor = editor;
 
+    /**
+     * Paths claimed by a run that a workspace change started or stopped. The
+     * claim happens before the first await, so the run() wrapper's own bookkeeping
+     * must not undo a reset that happened while the start was in flight.
+     */
+    this.abandonedClaimPaths = new Set();
+
+    /** The workspace this panel's state belongs to. */
+    this.currentWorkspaceKey = null;
+    this.currentWorkspaceRoot = null;
+    /**
+     * Bumped on every workspace change, so a run that was still being started
+     * when the folder changed can tell it no longer belongs here.
+     */
+    this.workspaceGeneration = 0;
+
     /** One controller per file path, so two files can run at once. */
     this.controllers = new Map();
     /** The last file the panel was asked to run, kept so it can stay visible. */
@@ -437,6 +453,63 @@ class RunPanel {
     return null;
   }
 
+  /**
+   * The workspace changed: forget everything that belonged to the old folder.
+   *
+   * The view is reused across workspaces, but a controller, a log and a
+   * remembered path all name files under the previous root. Showing them under
+   * the new one is how output from another project ended up on screen. The
+   * terminal panel already takes this hook; this is the same contract for the
+   * run view.
+   */
+  activateWorkspace(workspaceKey, workspaceRoot = null) {
+    if (typeof workspaceKey !== "string" || !workspaceKey) return false;
+    const changed = this.currentWorkspaceKey !== workspaceKey;
+    this.currentWorkspaceKey = workspaceKey;
+    this.currentWorkspaceRoot = workspaceRoot || null;
+    if (!changed) return false;
+    this.workspaceGeneration += 1;
+    this.resetForWorkspace();
+    return true;
+  }
+
+  /** Drop every trace of the previous workspace's runs. */
+  resetForWorkspace() {
+    const api = this.editor.api;
+    for (const controller of this.controllers.values()) {
+      const runId = controller.runId;
+      // Whatever still arrives for it is a late event from a run this panel
+      // has forgotten; dropping it keeps it out of the unclaimed buffer.
+      if (runId) this.abandonedRunIds.add(runId);
+      // A process still alive belongs to a folder that is no longer open: its
+      // output can never be shown here again, so it is stopped rather than
+      // left running with nobody watching it. A run that has no id yet is still
+      // being started: startRun stops it when the late answer arrives.
+      if (runId && controller.canStop && typeof api?.stopRun === "function") {
+        try {
+          void api.stopRun(runId);
+        } catch {
+          // A stop that cannot be sent is not a reason to keep the stale state.
+        }
+      }
+    }
+    this.controllers.clear();
+    this.lastPath = "";
+    this.following = true;
+    this.cleared = false;
+    this.unclaimedEvents = [];
+    this.heldCounts?.clear();
+    this.clearLogNodes();
+    this.jumpButton.hidden = true;
+    this.log.scrollTop = 0;
+    // render() reads the controller getter, which creates one on demand for the
+    // visible path. The panel is now empty, so it must not leave a controller
+    // behind for a path that no longer belongs to this workspace.
+    this.render();
+    this.controllers.clear();
+    this.refreshScroller();
+  }
+
   onOpen() {
     this.subscribe();
     this.render();
@@ -746,12 +819,18 @@ class RunPanel {
     // early exits in startRun (not runnable, no workspace, no API, cancelled,
     // unsaved, or the main process saying no). The claim above already told the
     // tab-strip control a run had started, so every one of them has to be
-    // reported or that control stays on Starting for good.
-    if (!result?.success) this.failExecution(target, { code: result?.code });
+    // reported or that control stays on Starting for good. A run a workspace
+    // change abandoned is the one exception: its claim was already reported to
+    // the manager before the change, and reporting it again would bring the
+    // record back.
+    if (!result?.success && !this.abandonedClaimPaths.delete(target)) {
+      this.failExecution(target, { code: result?.code });
+    }
     return result;
   }
 
   async startRun({ args = [], path = null } = {}) {
+    const generation = this.workspaceGeneration;
     const file = path
       ? this.editor.tabManager?.tabs?.find((tab) => tab.path === path)
       : this.editor.tabManager?.activeFile;
@@ -837,6 +916,35 @@ class RunPanel {
       result = {
         ok: false,
         error: { code: "RUN_FAILED", message: error?.message || String(error) },
+      };
+    }
+
+    // The workspace can change while the start is in flight: the folder may be
+    // switched, or the panel closed and rebuilt. The controller this run
+    // belongs to may no longer be in the map, so the generation is the truth.
+    if (this.workspaceGeneration !== generation) {
+      // The folder changed while the process was starting. It belongs to a
+      // workspace that is no longer open, so it is stopped here instead of
+      // running on with no panel left to show its output.
+      if (result?.ok && result.runId && typeof api?.stopRun === "function") {
+        try {
+          void api.stopRun(result.runId);
+        } catch {
+          // Nothing to do: the run is forgotten either way.
+        }
+      }
+      if (result?.runId) this.abandonedRunIds.add(result.runId);
+      // The reset may have already forgotten this run, but the controller it
+      // started can still be in the map: drop it so it does not survive the
+      // switch under a run id that is now abandoned. The run() wrapper below
+      // reports the claim for the same path, so it is remembered as abandoned
+      // and the wrapper leaves the manager alone.
+      this.abandonedClaimPaths.add(target);
+      this.controllers.delete(target);
+      return {
+        success: false,
+        code: "WORKSPACE_CHANGED",
+        reason: "The folder changed while the file was starting.",
       };
     }
 

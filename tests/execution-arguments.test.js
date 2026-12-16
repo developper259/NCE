@@ -81,6 +81,22 @@ test("ExecutionManager rebases live run identity and remembered args when paths 
   assert.equal(notifications.length, 1);
 });
 
+test("ExecutionManager forgets every per-file record when the workspace changes", () => {
+  const ExecutionManager = loadRun("ExecutionManager");
+  const notifications = [];
+  const manager = Object.assign(Object.create(ExecutionManager.prototype), {
+    records: new Map([["/a/main.py", { path: "/a/main.py", runId: "run-1", state: "success" }]]),
+    lastArguments: new Map([["/a/main.py", ["--watch"]]]),
+    notify() { notifications.push(true); },
+  });
+
+  assert.equal(manager.resetWorkspace(), true);
+  assert.equal(manager.records.size, 0);
+  assert.deepEqual(manager.argumentsFor("/a/main.py"), []);
+  assert.equal(notifications.length, 1);
+  assert.equal(manager.resetWorkspace(), false, "an empty manager has nothing to notify about");
+});
+
 test("Run resolves with the typed text, untouched", async () => {
   const { dialog } = makeDialog();
   const pending = dialog.open();

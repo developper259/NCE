@@ -1368,6 +1368,156 @@ test("subscribing twice does not register the tab listener twice", () => {
   assert.equal(h.tabManager.listenerCount, 1);
 });
 
+// ---- Workspace switches ---------------------------------------------------
+
+/** A panel over a fake API that can also stop runs. */
+function workspaceHarness({ file = fileNode(), root = "/workspace-a" } = {}) {
+  const calls = [];
+  let emit = null;
+  let enteredStart = null;
+  let resolveStart = null;
+  let defer = false;
+  let startCounter = 0;
+  const api = {
+    onRunEvent(callback) {
+      emit = callback;
+      return () => { emit = null; };
+    },
+    startRun(request) {
+      calls.push(["start", request]);
+      // The id belongs to the start, whatever order the answers come in.
+      const runId = `run-${++startCounter}`;
+      if (defer) {
+        // The real startRun reaches here before its promise resolves, so the
+        // test can change the workspace while the start is in flight.
+        return new Promise((resolve) => {
+          resolveStart = resolve;
+          if (enteredStart) enteredStart(runId);
+        });
+      }
+      return Promise.resolve({ ok: true, runId });
+    },
+    stopRun(runId) {
+      calls.push(["stop", runId]);
+      return Promise.resolve(true);
+    },
+  };
+  const { editor, RunPanel } = setup({ file, root, api });
+  const panel = new RunPanel(editor);
+  return {
+    panel,
+    editor,
+    calls,
+    send: (event) => emit?.(event),
+    /** Make the next startRun stay pending until finishStart is called. */
+    deferStart() {
+      defer = true;
+      let runId = null;
+      let finish = null;
+      const started = new Promise((resolve) => {
+        enteredStart = (id) => {
+          runId = id;
+          resolve(id);
+        };
+      });
+      finish = () => {
+        defer = false;
+        const resolve = resolveStart;
+        resolveStart = null;
+        enteredStart = null;
+        if (resolve) resolve({ ok: true, runId });
+      };
+      return { started, finish };
+    },
+  };
+}
+
+test("a workspace switch clears the previous workspace's output and controllers", async () => {
+  const h = workspaceHarness();
+  h.panel.activateWorkspace("/workspace-a", "/workspace-a");
+  await h.panel.run();
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "hello from a\n" });
+  h.send({ type: "state", runId: "run-1", state: "success" });
+  h.send({ type: "exit", runId: "run-1", exitCode: 0, durationMs: 20 });
+  assert.match(h.panel.log.renderedText, /hello from a/);
+  assert.equal(h.panel.controllers.size, 1);
+  assert.equal(h.panel.lastPath, "/project/main.py");
+
+  assert.equal(h.panel.activateWorkspace("/workspace-b", "/workspace-b"), true);
+
+  assert.equal(h.panel.controllers.size, 0, "no controller may survive the switch");
+  assert.equal(h.panel.lastPath, "", "the remembered path names the old folder");
+  assert.equal(h.panel.entryNodes.size, 0);
+  assert.doesNotMatch(h.panel.log.renderedText, /hello from a/, "old output must not stay on screen");
+});
+
+test("a workspace switch stops a run that was still live in the previous workspace", async () => {
+  const h = workspaceHarness();
+  h.panel.activateWorkspace("/workspace-a", "/workspace-a");
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "running" });
+  assert.equal(h.panel.controllers.size, 1);
+
+  h.panel.activateWorkspace("/workspace-b", "/workspace-b");
+
+  assert.deepEqual(h.calls.filter(([kind]) => kind === "stop"), [["stop", "run-1"]]);
+  assert.equal(h.panel.controllers.size, 0);
+});
+
+test("events from a forgotten run do not repaint the new workspace", async () => {
+  const h = workspaceHarness();
+  h.panel.activateWorkspace("/workspace-a", "/workspace-a");
+  await h.panel.run();
+  h.send({ type: "state", runId: "run-1", state: "running" });
+  h.panel.activateWorkspace("/workspace-b", "/workspace-b");
+  const before = h.panel.log.renderedText;
+
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "late output\n" });
+
+  assert.equal(h.panel.log.renderedText, before);
+  assert.equal(h.panel.unclaimedEvents.length, 0, "a late event must not sit in the hold buffer");
+  assert.equal(h.panel.controllers.size, 0);
+});
+
+test("activating the same workspace again keeps the current run", async () => {
+  const h = workspaceHarness();
+  h.panel.activateWorkspace("/workspace-a", "/workspace-a");
+  await h.panel.run();
+  h.send({ type: "output", runId: "run-1", stream: "stdout", text: "still here\n" });
+
+  assert.equal(h.panel.activateWorkspace("/workspace-a", "/workspace-a"), false);
+
+  assert.equal(h.panel.controllers.size, 1);
+  assert.match(h.panel.log.renderedText, /still here/);
+});
+
+test("a run that finishes starting after the workspace changed is stopped, not shown", async () => {
+  const h = workspaceHarness();
+  h.panel.activateWorkspace("/workspace-a", "/workspace-a");
+  // The start is still being prepared when the folder changes: the promise
+  // has not resolved, so the run has no id yet and the reset cannot stop it.
+  const { started, finish } = h.deferStart();
+  const running = h.panel.run();
+  // Wait until the main process has really been asked, so the switch happens
+  // while the start is in flight rather than before it.
+  const runId = await started;
+  assert.equal(h.calls.filter(([kind]) => kind === "start").length, 1);
+  h.panel.activateWorkspace("/workspace-b", "/workspace-b");
+  finish();
+
+  const result = await running;
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, "WORKSPACE_CHANGED");
+  // The process the late start got is stopped instead of running on with no
+  // panel left to show its output.
+  assert.deepEqual(h.calls.filter(([kind]) => kind === "stop"), [["stop", runId]]);
+  assert.equal(h.panel.controllers.size, 0);
+  // The empty state names the open file, which is correct in a fresh
+  // workspace: what must not survive is the previous run's output.
+  assert.doesNotMatch(h.panel.log.renderedText, /hello from a/);
+});
+
 // ---- Subscriptions --------------------------------------------------------
 
 test("the panel subscribes once and unsubscribes on destroy", () => {
