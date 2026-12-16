@@ -445,7 +445,13 @@ test("one crashing server keeps the other session and its diagnostics alive", { 
         entry.serverId.startsWith("typescript-language-server")) ? document : null;
     });
     assert.equal(documentDiagnostics.diagnostics.length > 0, true);
-    assert.equal((await manager.restartServer({ serverId: "eslint-language-server" })).success, true);
+    const failedEslint = await manager.getStatus();
+    const eslintSession = failedEslint.sessions.find((session) => session.serverId === "eslint-language-server");
+    assert.ok(eslintSession?.root);
+    const invalidTarget = await manager.restartServer({ serverId: "eslint-language-server", root: path.join(workspace, "unrelated") });
+    assert.equal(invalidTarget.success, false);
+    assert.equal(invalidTarget.code, "LSP_INVALID_ARGUMENT");
+    assert.equal((await manager.restartServer({ serverId: "eslint-language-server", root: eslintSession.root })).success, true);
     await waitFor(async () => {
       const status = await manager.getStatus();
       return status.success && status.sessions.some((session) =>

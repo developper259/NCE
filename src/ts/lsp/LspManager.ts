@@ -861,16 +861,26 @@ export class LspManager {
       const serverId = normalizeServerId(requestedId);
       if (!getServerDefinition(serverId))
         throw new LspManagerError("LSP_INVALID_ARGUMENT", "Unknown language server.");
+      const requestedRoot = typeof input?.root === "string" && input.root.trim()
+        ? path.resolve(input.root.trim()) : null;
+      if (requestedRoot && ![...this.sessions.values()].some((session) =>
+        session.serverId === serverId && path.resolve(session.root) === requestedRoot) &&
+          ![...this.attempts.values()].some((attempt) =>
+            attempt.serverId === serverId && path.resolve(attempt.root) === requestedRoot)) {
+        throw new LspManagerError("LSP_INVALID_ARGUMENT", "The requested language server workspace is not active.");
+      }
       const previousAttempts = new Map<string, ServerAttempt>();
       for (const [key, attempt] of this.attempts) {
         if (attempt.serverId !== serverId) continue;
+        if (requestedRoot && path.resolve(attempt.root) !== requestedRoot) continue;
         previousAttempts.set(key, attempt);
         this.attempts.delete(key);
       }
       for (const key of [...this.resolutions.keys()]) {
         if (key.startsWith(`${serverId}:`)) this.resolutions.delete(key);
       }
-      const sessions = [...this.sessions.values()].filter((session) => session.serverId === serverId);
+      const sessions = [...this.sessions.values()].filter((session) => session.serverId === serverId &&
+        (!requestedRoot || path.resolve(session.root) === requestedRoot));
       for (const session of sessions) {
         this.sessions.delete(session.key);
         this.sessionSources.delete(session.key);
@@ -892,6 +902,7 @@ export class LspManager {
         const workspace = await this.getWorkspace();
         if (!workspace) continue;
         const root = await resolveServerRoot(definition, document.path, workspace);
+        if (requestedRoot && path.resolve(root) !== requestedRoot) continue;
         const resolution = await this.resolveExecutable(definition, settings);
         if (!resolution.available) {
           this.attempts.set(this.sessionKey(definition.id, root), {

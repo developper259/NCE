@@ -8,6 +8,8 @@ class LspController {
     this.diagnosticsByPath = new Map();
     this.diagnosticsDocuments = [];
     this.status = null;
+    this.statusRequestId = 0;
+    this.environmentListeners = new Set();
     this.changeQueues = new Map();
     this.syncQueues = new Map();
     // Bumped on every LSP reset. An open started before a reset must not
@@ -176,6 +178,7 @@ class LspController {
   }
 
   destroy() {
+    this.statusRequestId += 1;
     this.disposed = true;
     for (const unsubscribe of this.unsubscribe.splice(0)) {
       try { unsubscribe(); } catch {}
@@ -228,6 +231,7 @@ class LspController {
       void this.api?.closeDocument?.({ path: record.path });
     }
     this.documents.clear();
+    this.environmentListeners?.clear?.();
   }
 
   // ---- Document synchronization -------------------------------------------------
@@ -474,6 +478,7 @@ class LspController {
     this.refreshProblems();
     this.scheduleDiagnosticsOverlay();
     this.editor.refreshMenuContext?.();
+    this.notifyEnvironmentChange();
   }
 
   buildChanges(file, payload) {
@@ -586,6 +591,7 @@ class LspController {
 
   handleStatus(status) {
     this.status = status;
+    this.notifyEnvironmentChange();
     this.updateDefinitionIndicator();
     this.updateProblemsStatus();
     this.editor.refreshMenuContext?.();
@@ -606,6 +612,7 @@ class LspController {
     this.clearInlayHints();
     this.refreshProblems();
     this.refreshDiagnosticsOverlay();
+    this.notifyEnvironmentChange();
     this.editor.refreshMenuContext?.();
     const activeFile = this.editor.tabManager?.activeFile;
     const files = [...(this.editor.tabManager?.files || [])];
@@ -619,10 +626,68 @@ class LspController {
 
   async refreshStatus() {
     if (!this.api) return;
+    const requestId = ++this.statusRequestId;
     try {
       const status = await this.api.getStatus();
-      if (status?.success) this.handleStatus(status);
+      if (requestId === this.statusRequestId && status?.success) this.handleStatus(status);
     } catch {}
+  }
+
+  onEnvironmentChange(callback) {
+    if (typeof callback !== "function") return () => {};
+    if (!(this.environmentListeners instanceof Set)) this.environmentListeners = new Set();
+    this.environmentListeners.add(callback);
+    return () => this.environmentListeners.delete(callback);
+  }
+
+  notifyEnvironmentChange() {
+    for (const callback of this.environmentListeners || []) {
+      try { callback(); } catch (error) { console.error("[LSP] Environment listener failed", error); }
+    }
+  }
+
+  getLanguageEnvironment(file = this.editor.tabManager?.activeFile) {
+    if (!file?.language || !this.status) return { state: "unknown", servers: [] };
+    const language = String(file.language).toLowerCase();
+    const extension = String(file.path || "").match(/\.[^.\\/]+$/)?.[0]?.toLowerCase();
+    const definitions = (this.status.servers || []).filter((server) =>
+      (server.languages || []).some((id) => String(id).toLowerCase() === language) ||
+      (extension && (server.extensions || []).some((value) => String(value).toLowerCase() === extension)));
+    if (!definitions.length) return { state: "not-applicable", servers: [] };
+    const record = this.documents.get(file.id);
+    const routes = this.isRecordCurrent(file, record) && Array.isArray(record.servers)
+      ? record.servers : [];
+    const servers = definitions.map((definition) => {
+      const associated = routes.filter((route) => route.serverId === definition.id);
+      const sessions = (this.status.sessions || []).filter((session) =>
+        session.serverId === definition.id && associated.some((route) =>
+          (route.root || "") === (session.root || "")));
+      const nearbySession = (this.status.sessions || []).find((candidate) => {
+        if (candidate.serverId !== definition.id || !candidate.root) return false;
+        const root = String(candidate.root).replace(/[\\/]+$/, "");
+        const filePath = String(file.path);
+        return filePath === root || filePath.startsWith(`${root}/`) || filePath.startsWith(`${root}\\`);
+      });
+      const session = sessions[0] || nearbySession || null;
+      const progress = session && this.progressByServer.get(`${definition.id}::${session.root}`);
+      let state = "unknown";
+      if (!this.status.enabled) state = "disabled";
+      else if (!definition.enabled) state = "disabled";
+      else if (session?.state === "ready") state = "ready";
+      else if (session?.state === "starting") state = "starting";
+      else if (session?.state === "initializing") state = "initializing";
+      else if (session?.state === "failed") state = "error";
+      else if (session?.state === "stopped" || session?.state === "stopping") state = "stopped";
+      else if (!definition.available) state = definition.source === "configured" ? "error" : "not-installed";
+      else state = "installed-inactive";
+      if (session?.state === "ready" && associated.length === 0) state = "not-attached";
+      return { id: definition.id, name: definition.name, state, error: session?.error || definition.error || null,
+        executable: definition.executable || null, source: definition.source || null,
+        attached: associated.length > 0 && session?.state === "ready",
+        root: session?.root || associated[0]?.root || null,
+        progress: progress || null };
+    });
+    return { state: this.status.enabled ? "enabled" : "disabled", globallyEnabled: this.status.enabled === true, servers };
   }
 
   handleProgress(payload) {
@@ -637,6 +702,7 @@ class LspController {
       });
     }
     this.updateProblemsStatus();
+    this.notifyEnvironmentChange();
   }
 
   /**
