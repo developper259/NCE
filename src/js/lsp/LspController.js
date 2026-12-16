@@ -678,11 +678,13 @@ class LspController {
       else if (session?.state === "initializing") state = "initializing";
       else if (session?.state === "failed") state = "error";
       else if (session?.state === "stopped" || session?.state === "stopping") state = "stopped";
-      else if (!definition.available) state = definition.source === "configured" ? "error" : "not-installed";
+      else if (!definition.available) state = definition.configured ? "error" :
+        definition.requiresConfiguration ? "invalid-configuration" : "not-installed";
       else state = "installed-inactive";
       if (session?.state === "ready" && associated.length === 0) state = "not-attached";
       return { id: definition.id, name: definition.name, state, error: session?.error || definition.error || null,
         executable: definition.executable || null, source: definition.source || null,
+        installable: definition.installable === true,
         attached: associated.length > 0 && session?.state === "ready",
         root: session?.root || associated[0]?.root || null,
         progress: progress || null };

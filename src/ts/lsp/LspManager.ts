@@ -967,6 +967,8 @@ export class LspManager {
           args: [...resolution.args],
           source: resolution.source,
           available: resolution.available,
+          configured: Boolean(this.serverSettings(definition, settings)?.path?.trim()),
+          installable: Boolean(definition.managed),
           error: resolution.error,
           description: definition.description,
           requiresConfiguration: definition.requiresConfiguration === true,

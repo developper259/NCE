@@ -82,6 +82,10 @@ export interface LspServerDefinitionView {
   args: string[];
   source: "configured" | "managed" | "path" | null;
   available: boolean;
+  /** True when a user path is configured, even if it no longer resolves. */
+  configured: boolean;
+  /** True when NCE's Version Manager can install this registered server. */
+  installable: boolean;
   error: string | null;
   description: string;
   requiresConfiguration: boolean;
