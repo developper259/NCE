@@ -1209,8 +1209,16 @@ export class LspManager {
     // tear down, because the server could not be resolved when the document was
     // opened. Without this the open document stayed unsynchronized until the
     // window was reloaded.
-    await this.attachOpenDocuments(retryable);
+    const attached = await this.attachOpenDocuments(retryable);
     if (this.disposed) return;
+    // A document the renderer already has is registered there with the servers
+    // that existed when it was opened. An install adds a server without any
+    // renderer action, so the record keeps an empty route list: completion
+    // answers "no provider", the Problems panel stays at zero and Ctrl+Space
+    // does nothing, forever, because nothing tells the renderer its routes
+    // changed. A reset is the message that makes it re-synchronize every open
+    // document against the sessions that now exist.
+    if (attached) this.emitReset();
     void this.emitStatus();
   }
 
@@ -1221,11 +1229,21 @@ export class LspManager {
    * this is safe to call when nothing changed. A document whose server is still
    * unavailable is left alone: the next open or restart reports the reason.
    */
-  private async attachOpenDocuments(definitions: LspServerDefinition[]): Promise<void> {
-    if (!definitions.length) return;
+  /**
+   * Whether at least one document became attached to a server.
+   *
+   * The caller uses this to decide whether the renderer must be told its
+   * document routes changed. An inventory refresh that changes nothing must not
+   * trigger a reset, or every reconcile would re-synchronize every document.
+   */
+  private async attachOpenDocuments(
+    definitions: LspServerDefinition[],
+  ): Promise<boolean> {
+    if (!definitions.length) return false;
     const settings = this.settings();
     const workspace = await this.getWorkspace();
-    if (!workspace) return;
+    if (!workspace) return false;
+    let attached = false;
     for (const definition of definitions) {
       if (!this.serverEnabled(definition, settings)) continue;
       for (const document of this.documents.all()) {
@@ -1236,11 +1254,19 @@ export class LspManager {
         // didOpen for a document the session already has.
         if (this.associations.get(document.path)?.has(key)) continue;
         const resolution = await this.resolveExecutable(definition, settings);
-        if (this.disposed) return;
+        if (this.disposed) return attached;
         if (!resolution.available) continue;
-        await this.attachDocumentToServer(definition, root, resolution, document, workspace);
+        const didAttach = await this.attachDocumentToServer(
+          definition,
+          root,
+          resolution,
+          document,
+          workspace,
+        );
+        if (didAttach) attached = true;
       }
     }
+    return attached;
   }
 
   /**

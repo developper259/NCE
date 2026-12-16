@@ -75,7 +75,7 @@ function managedEntries() {
 }
 
 function createManager(workspace, managed, servers = {}) {
-  const events = { diagnostics: [], statuses: [] };
+  const events = { diagnostics: [], statuses: [], resets: 0 };
   const manager = new LspManager({
     getWorkspaceRoot: () => workspace,
     pathAccess: new PathAccess(() => workspace),
@@ -90,6 +90,7 @@ function createManager(workspace, managed, servers = {}) {
     send: (channel, payload) => {
       if (channel === "Lsp:diagnostics") events.diagnostics.push(payload);
       else if (channel === "Lsp:status") events.statuses.push(payload);
+      else if (channel === "Lsp:reset") events.resets += 1;
     },
     requestTimeoutMs: 4_000,
   });
@@ -186,6 +187,16 @@ test("installing a server attaches the already-open document without a reload", 
     Object.assign(managed.state.entries, managedEntries());
     await manager.handleManagedPackagesChanged(["pyright"]);
 
+    // The renderer registered this document against the servers that existed
+    // when it was opened, which was none. The main process now has a session for
+    // it, so it must tell the renderer that its document routes changed: without
+    // that message the record keeps an empty route list forever, completion
+    // answers "no provider", and the Problems panel stays at zero.
+    assert.ok(
+      events.resets >= 1,
+      "an install that attaches an open document must reset the renderer state",
+    );
+
     // The document is still open, so it must be attached without reopening it.
     const ready = await waitFor(async () => {
       const status = await manager.getStatus();
@@ -253,6 +264,9 @@ test("an inventory refresh with no package ids keeps healthy managed sessions", 
     const stillListed = latest?.documents?.some((document) =>
       document.path === documentPath && document.diagnostics.length > 0);
     assert.equal(stillListed, true, "diagnostics must survive an unrelated refresh");
+    // Nothing became attached, so the renderer must not be told anything moved:
+    // a reset here would re-synchronize every open document on every reconcile.
+    assert.equal(events.resets, 0, "a refresh that changes nothing must not reset the renderer");
   } finally {
     await manager.dispose();
     await fs.rm(workspace, { recursive: true, force: true });
