@@ -85,10 +85,7 @@ const SERVER_DEFINITIONS: LspServerDefinition[] = [
     description: "Python type checking and language features.",
     languages: ["python"],
     extensions: [".py", ".pyi", ".pyw"],
-    commands: [
-      { command: "pyright-langserver", args: ["--stdio"] },
-      { command: "basedpyright-langserver", args: ["--stdio"] },
-    ],
+    commands: [{ command: "pyright-langserver", args: ["--stdio"] }],
     rootMarkers: ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"],
     priority: 100,
     defaultEnabled: true,

@@ -281,6 +281,7 @@ test("each supported language resolves to one primary LSP and shared servers sta
   assert.equal(getServerDefinition("ruff"), null);
   assert.equal(getServerDefinition("eslint-language-server"), null);
   assert.equal(getServerDefinition("phpactor"), null);
+  assert.deepEqual(getServerDefinition("pyright").commands.map((candidate) => candidate.command), ["pyright-langserver"]);
 });
 
 test("Version Manager language components and packages expose only registered primary LSPs", () => {
