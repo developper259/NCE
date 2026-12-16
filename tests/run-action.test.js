@@ -316,6 +316,24 @@ test("the control is shown once the runtime is confirmed", async () => {
   assert.equal(action.button.disabled, false);
 });
 
+test("RunAction shares the resolved runtime details and keeps failed probes unknown", async () => {
+  const resolvedApi = resolvingApi({ available: true, language: "python", label: "Python",
+    executable: "/managed/python", version: "3.13.2", source: "version-manager" });
+  const { action } = setup({ file: fileNode(), api: resolvedApi });
+  await flush();
+  assert.deepEqual({
+    executable: action.getRuntimeStatus().executable,
+    version: action.getRuntimeStatus().version,
+    source: action.getRuntimeStatus().source,
+  }, { executable: "/managed/python", version: "3.13.2", source: "version-manager" });
+
+  const failedApi = { resolveRun: () => Promise.reject(new Error("probe failed")) };
+  const failed = setup({ file: fileNode(), api: failedApi }).action;
+  await flush();
+  assert.equal(failed.getRuntimeStatus().state, "unknown");
+  assert.equal(failed.resolveMode().mode, "run", "the existing Run fallback remains permissive");
+});
+
 test("the control stays hidden while the probe has not answered", () => {
   const api = { resolveRun: () => new Promise(() => {}) };
   const { action } = setup({ file: fileNode(), api });

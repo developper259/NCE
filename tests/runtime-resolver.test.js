@@ -102,6 +102,18 @@ test("the PATH is used only when nothing else resolves", async () => {
   assert.equal(resolved.runtime.executablePath, "C:\\nodejs\\node.exe");
 });
 
+test("an explicit configured runtime is reported as configured", async () => {
+  const configured = "C:\\tools\\python.exe";
+  const resolver = resolverWith([configured], {
+    configuredExecutable: () => configured,
+    internalRuntime: async () => null,
+  });
+  const resolved = await resolver.resolve("python", "C:\\project");
+  assert.equal(resolved.available, true);
+  assert.equal(resolved.runtime.source, "configured");
+  assert.equal(resolved.runtime.executablePath, configured);
+});
+
 // ---- Failures -------------------------------------------------------------
 
 test("a missing runtime is an explicit failure, never a bare name", async () => {

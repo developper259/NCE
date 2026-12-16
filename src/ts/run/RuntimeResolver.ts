@@ -28,7 +28,7 @@ import type { RunRuntime } from "./RunTargets";
  */
 
 /** Where a resolved runtime came from. */
-export type RuntimeSource = "project" | "version-manager" | "internal" | "system";
+export type RuntimeSource = "configured" | "project" | "version-manager" | "internal" | "system";
 
 export interface ResolvedRuntime {
   /** Runtime family, e.g. `node`. */
@@ -195,7 +195,7 @@ export class RuntimeResolver {
             version: null,
             executablePath: candidate,
             prefix: [],
-            source: "system",
+            source: "configured",
           },
         };
       // An explicit choice that no longer exists is an error, not a reason to

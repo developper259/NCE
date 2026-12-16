@@ -154,11 +154,19 @@ class RunAction {
         if (this.pendingRuntimeRequests.get(key) !== requestId) return;
         this.pendingRuntimeRequests.delete(key);
         this.runtimeAnswers.set(key, {
+          ...result,
           available: result?.available === true,
           reason: result?.reason || null,
+          state: result?.available === true ? "available" :
+            result?.code === "UNSUPPORTED_RUNTIME" ? "unsupported" :
+              result?.code === "RUNTIME_NOT_EXECUTABLE" ||
+                (result?.code === "RUNTIME_UNAVAILABLE" && /configured path/i.test(result?.reason || ""))
+                ? "invalid-configuration" :
+                result?.code === "RUNTIME_UNAVAILABLE" ? "not-installed" : "unknown",
         });
         if (this.runtimeKey === key) {
           this.render();
+          this.editor.bottomBar?.refreshLanguageEnvironment?.();
           this.editor.executionButton?.refresh?.();
           this.editor.refreshMenuContext?.();
         }
@@ -167,9 +175,12 @@ class RunAction {
         if (this.pendingRuntimeRequests.get(key) !== requestId) return;
         this.pendingRuntimeRequests.delete(key);
         // A probe that could not answer is not proof the runtime is missing.
-        this.runtimeAnswers.set(key, { available: true, reason: null });
+        // Keep Run's established permissive fallback, while retaining the
+        // uncertainty for status consumers. A failed probe is not evidence.
+        this.runtimeAnswers.set(key, { available: true, state: "unknown", reason: "Unable to verify the runtime." });
         if (this.runtimeKey === key) {
           this.render();
+          this.editor.bottomBar?.refreshLanguageEnvironment?.();
           this.editor.executionButton?.refresh?.();
           this.editor.refreshMenuContext?.();
         }
@@ -192,6 +203,18 @@ class RunAction {
     return key ? this.runtimeAnswers.get(key) || null : null;
   }
 
+  getRuntimeStatus(file = this.editor.tabManager?.activeFile) {
+    const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
+    if (!target.runnable) return { state: "not-applicable", reason: target.reason || null };
+    const workspace = this.workspaceRoot();
+    if (!workspace) return { state: "unknown", canRetry: false, language: target.language,
+      label: target.label, reason: "Open a workspace to resolve this runtime." };
+    const key = this.getRuntimeKey(file, target, workspace);
+    const answer = key && this.runtimeAnswers.get(key);
+    if (!answer) return { state: "checking", language: target.language, label: target.label };
+    return { ...answer, canRetry: answer.state === "unknown", language: target.language, label: target.label };
+  }
+
   /**
    * Runtime inventory and configured interpreter changes invalidate cached
    * answers. The next render performs one fresh probe for the active file.
@@ -202,6 +225,7 @@ class RunAction {
     this.runtimeRequestId += 1;
     this.runtimeKey = null;
     this.render();
+    this.editor.bottomBar?.refreshLanguageEnvironment?.();
     this.editor.executionButton?.refresh?.();
     this.editor.refreshMenuContext?.();
     return true;
