@@ -185,6 +185,8 @@ test("Language Environment status colors the braces without a separate status do
   assert.doesNotMatch(css, /\.bottomBar-language-group(?::hover|:focus-within)/, "the parent has no shared interactive state");
   assert.match(css, /\.bottomBar-language-group > button:hover\s*\{\s*background:\s*var\(--bg-hover\);\s*\}/);
   assert.match(css, /\.bottomBar-language-group > button:active\s*\{\s*background:\s*var\(--bg-active\);\s*\}/);
+  assert.match(css, /\.bottomBar-language-group \.bottomBar-el\s*\{[^}]*padding:\s*0 8px;/);
+  assert.match(css, /\.bottomBar-language-selector\s*\{[^}]*justify-content:\s*center;[^}]*text-align:\s*center;/);
   assert.match(css, /\.bottomBar-language-environment:focus-visible\s*\{\s*outline:/);
   assert.match(css, /\.bottomBar-el:focus-visible/);
   assert.match(css, /\.bottomBar-language-environment\s*\{[^}]*color:\s*var\(--text-tertiary\)/);

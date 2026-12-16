@@ -189,7 +189,7 @@
   margin: 0 2px 0 0;
   border-radius: var(--radius-sm);
 }
-.bottomBar-language-group .bottomBar-el { margin: 0; padding: 0 8px 0 2px; background: transparent; }
+.bottomBar-language-group .bottomBar-el { margin: 0; padding: 0 8px; background: transparent; }
 .bottomBar-language-group > button:hover { background: var(--bg-hover); }
 .bottomBar-language-group > button:active { background: var(--bg-active); }
 .bottomBar-language-selector {
@@ -197,7 +197,8 @@
   border: 0;
   color: var(--text-primary);
   font: inherit;
-  text-align: left;
+  justify-content: center;
+  text-align: center;
   cursor: pointer;
 }
 .bottomBar-language-environment {
