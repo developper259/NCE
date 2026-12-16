@@ -174,13 +174,15 @@
 
 /* ---- Run facts: file, language, runtime, result ------------------------- */
 
+/* Same box as the Problems panel header: same padding, same gap, so the two
+   bottom-panel headers sit identically. */
 .run-panel-info {
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 12px;
   align-items: baseline;
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border-primary);
   color: var(--text-secondary);
   font-size: 12px;
@@ -397,7 +399,7 @@
 /* The panel can be dragged short. Facts collapse before the log does. */
 @media (max-height: 220px) {
   .run-panel-info {
-    padding: 3px 10px;
+    padding: 3px 12px;
   }
 
   .run-panel-info-runtime {
