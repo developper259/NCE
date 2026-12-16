@@ -183,7 +183,6 @@
 }
 
 .bottomBar-language-environment {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -191,31 +190,20 @@
   min-width: 34px;
   padding: 0 8px;
   border: 0;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   background: transparent;
   font: inherit;
   font-size: var(--font-size-secondary);
   cursor: pointer;
 }
 .bottomBar-language-environment:hover,
-.bottomBar-language-environment[aria-expanded="true"] { color: var(--text-primary); background: var(--bg-hover); }
+.bottomBar-language-environment[aria-expanded="true"] { background: var(--bg-hover); }
 .bottomBar-language-environment:focus-visible { outline: 1px solid var(--accent-focus); outline-offset: -2px; }
 .bottomBar-language-environment[hidden] { display: none; }
-.bottomBar-language-environment-status {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-}
-.bottomBar-language-environment[data-state="ready"] .bottomBar-language-environment-status { background: var(--state-success); }
-.bottomBar-language-environment[data-state="attention"] .bottomBar-language-environment-status,
-.bottomBar-language-environment[data-state="checking"] .bottomBar-language-environment-status { background: var(--state-warning); }
-.bottomBar-language-environment[data-state="error"] .bottomBar-language-environment-status { background: var(--state-error); }
-.bottomBar-language-environment[data-state="checking"] .bottomBar-language-environment-status { animation: language-environment-pulse 1.2s ease-in-out infinite; }
-@keyframes language-environment-pulse { 50% { opacity: .35; } }
+.bottomBar-language-environment[data-state="ready"] { color: var(--state-success); }
+.bottomBar-language-environment[data-state="attention"],
+.bottomBar-language-environment[data-state="checking"] { color: var(--state-warning); }
+.bottomBar-language-environment[data-state="error"] { color: var(--state-error); }
 .bottomBar-preview-mode .bottomBar-language-environment,
 .bottomBar-settings-mode .bottomBar-language-environment { display: none !important; }
 

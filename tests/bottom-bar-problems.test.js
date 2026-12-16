@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const { loadGlobal } = require("./helpers/runtime");
 
@@ -32,6 +34,11 @@ class FakeElement {
   }
   appendChild(child) {
     this.children.push(child);
+    return child;
+  }
+  insertBefore(child, reference) {
+    const index = this.children.indexOf(reference);
+    this.children.splice(index < 0 ? this.children.length : index, 0, child);
     return child;
   }
   setAttribute(name, value) {
@@ -126,4 +133,41 @@ test("BottomBar reports real problem counts and opens the Problems panel", () =>
     bar.problemIndicators.getAttribute("aria-label"),
     "0 errors, 3 warnings. Open Problems panel.",
   );
+});
+
+test("Language Environment status colors the braces without a separate status dot", () => {
+  const document = { createElement: (tagName) => new FakeElement(tagName) };
+  const right = new FakeElement("section");
+  const language = new FakeElement("button");
+  right.appendChild(language);
+  const elements = new Map([[".bottomBar .right", right]]);
+  class PopoverStub {
+    constructor(_editor, anchor) { this.anchor = anchor; }
+    toggle() {}
+  }
+  const BottomBar = loadGlobal("src/js/addon/BottomBar.js", "BottomBar", {
+    getElement: (selector) => elements.get(selector) || null,
+    document,
+    LanguageEnvironmentPopover: PopoverStub,
+  });
+  const bar = Object.create(BottomBar.prototype);
+  bar.editor = {};
+  bar.languageElement = language;
+  bar.buildLanguageEnvironment();
+
+  const button = bar.languageEnvironmentButton;
+  assert.equal(button.textContent, "{ }");
+  assert.equal(button.children.length, 0, "the status is represented by the braces themselves");
+  assert.deepEqual(right.children, [button, language], "the button stays directly left of the language selector");
+  assert.equal(button.title, "Language Environment: Unknown");
+  assert.equal(button.getAttribute("aria-label"), "Language Environment: Unknown");
+
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/css/bottomBar.css"), "utf8");
+  assert.match(css, /\.bottomBar-language-environment\s*\{[^}]*color:\s*var\(--text-tertiary\)/);
+  assert.match(css, /\.bottomBar-language-environment\[data-state="ready"\]\s*\{\s*color:\s*var\(--state-success\);/);
+  assert.match(css, /\.bottomBar-language-environment\[data-state="attention"\][\s\S]*?color:\s*var\(--state-warning\);/);
+  assert.match(css, /\.bottomBar-language-environment\[data-state="error"\]\s*\{\s*color:\s*var\(--state-error\);/);
+  const hoverRule = css.match(/\.bottomBar-language-environment:hover,[\s\S]*?\{([^}]*)\}/)?.[1] || "";
+  assert.doesNotMatch(hoverRule, /color:/, "hover and open states preserve the environment color");
+  assert.doesNotMatch(css, /bottomBar-language-environment-status|language-environment-pulse/);
 });

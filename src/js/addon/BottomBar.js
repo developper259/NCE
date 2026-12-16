@@ -86,10 +86,6 @@ class BottomBar {
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", "language-environment-popover");
-    const dot = document.createElement("span");
-    dot.className = "bottomBar-language-environment-status";
-    dot.setAttribute("aria-hidden", "true");
-    button.append(dot);
     right.insertBefore(button, this.languageElement || right.firstChild);
     this.languageEnvironmentButton = button;
     this.languageEnvironmentPopover = new LanguageEnvironmentPopover(this.editor, button);
