@@ -182,8 +182,8 @@
   align-items: baseline;
   padding: 5px 10px;
   border-bottom: 1px solid var(--border-primary);
-  color: var(--text-tertiary);
-  font-size: 11px;
+  color: var(--text-secondary);
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -198,7 +198,7 @@
   overflow: hidden;
   max-width: 40%;
   color: var(--text-secondary);
-  font-weight: 600;
+  font-weight: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -210,9 +210,12 @@
   white-space: nowrap;
 }
 
+/* The runtime version is a header fact, not code: the Problems panel prints
+   its counts in the same size and face, so the two bottom-panel headers read
+   as one kind of text. */
 .run-panel-info-runtime {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-family: inherit;
+  font-size: inherit;
 }
 
 .run-panel-info-result[data-state="success"] {
