@@ -204,6 +204,15 @@ test("JavaScript and TypeScript share one language detail", async () => {
   assert.ok(byFocusKey(manager.main, "vm-apply-components-javascript"));
 });
 
+test("the Version Manager opens directly on the canonical language for a file extension", async () => {
+  const javascript = javascriptLanguageView();
+  const { manager } = setup({ languages: [javascript], views: { javascript } });
+  await manager.showLanguage("typescript", ".ts");
+  await flush();
+  assert.equal(manager.selectedPackageId, "javascript");
+  assert.match(textOf(manager.main), /JavaScript|TypeScript/);
+});
+
 test("language detail shows one centred environment with plain benefits", async () => {
   const { document, manager } = setup();
   await manager.show();

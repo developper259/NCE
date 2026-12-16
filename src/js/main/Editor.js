@@ -348,6 +348,8 @@ class Editor {
     this._settingsView?.sync?.("files.openRecentIn");
     this._settingsView?.sync?.("terminal.shell");
     this._settingsView?.sync?.("terminal.args");
+    this._settingsView?.sync?.("run.node.path");
+    this._settingsView?.sync?.("run.python.path");
     this._settingsView?.sync?.("git.path");
     this._settingsView?.sync?.("git.mainBranch");
     if (SETTINGS_GET("git.path") !== gitPath) {
@@ -451,6 +453,14 @@ class Editor {
     return this.getVersionManager().show();
   }
 
+  async openVersionManagerForLanguage(languageId) {
+    const manager = this.getVersionManager();
+    const active = this.tabManager?.activeFile;
+    const extension = active?.path?.match(/\.[^.\\/]+$/)?.[0]?.toLowerCase();
+    const requested = String(languageId || "").toLowerCase();
+    return manager.showLanguage(requested, extension);
+  }
+
   hasLoadedAgentSidebar() {
     return typeof AgentSidebar === "function" &&
       this.agentSidebar instanceof AgentSidebar;
@@ -523,6 +533,7 @@ class Editor {
     this.notificationToastView?.destroy?.();
     this.notificationManager?.destroy?.();
     this.runAction?.destroy?.();
+    this.bottomBar?.destroy?.();
     this.executionButton?.destroy?.();
     this.executionManager?.destroy?.();
     this.lspController?.destroy?.();

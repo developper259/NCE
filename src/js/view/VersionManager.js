@@ -25,6 +25,8 @@ class VersionManager {
     this.detailScroller = null;
     /** Which page subject is on screen, so a re-render is not a page change. */
     this.pageSubject = null;
+    this.pendingLanguageId = null;
+    this.pendingLanguageExtension = null;
     this.onKeyDown = (event) => this.handleKeyDown(event);
   }
 
@@ -223,6 +225,14 @@ class VersionManager {
     this.closeButton?.focus();
     return true;
   }
+
+  async showLanguage(languageId, extension = null) {
+    this.pendingLanguageId = typeof languageId === "string" ? languageId : null;
+    this.pendingLanguageExtension = extension;
+    this.show();
+    if (this.languageViews.has(this.pendingLanguageId)) this.openDetail(this.pendingLanguageId);
+    return true;
+  }
   hide() {
     if (!this.host || this.host.hidden) return false;
     // A reload still in flight must not render (and reclaim focus) mid-close.
@@ -308,6 +318,18 @@ class VersionManager {
       this.snapshot = snapshot;
       this.loadError = null;
       await this.loadLanguages(sequence);
+      if (sequence === this.reloadSequence && this.pendingLanguageId) {
+        const canonical = this.languages.find((language) => language.id === this.pendingLanguageId ||
+          (this.pendingLanguageExtension && language.fileExtensions?.includes(this.pendingLanguageExtension)))?.id;
+        if (canonical) this.pendingLanguageId = canonical;
+        else this.pendingLanguageId = null;
+      }
+      if (sequence === this.reloadSequence && this.pendingLanguageId &&
+          this.languageViews.has(this.pendingLanguageId)) {
+        const languageId = this.pendingLanguageId;
+        this.pendingLanguageId = null;
+        this.openDetail(languageId);
+      }
     } catch (error) {
       if (sequence !== this.reloadSequence) return;
       this.loadError = error instanceof Error ? error.message : String(error);
