@@ -121,6 +121,10 @@ class Events {
     // ------- File.js ------
     if (this.editor.tabManager.activeFile)
       this.editor.tabManager.activeFile.onChange();
+    this.editor.foldingController?.scheduleRecompute?.(
+      this.editor.tabManager.activeFile,
+      arg,
+    );
     this.editor.lspController?.handleChange?.(arg);
     if (typeof this.editor.titleBar?.refreshDocumentTitle === "function") {
       this.editor.titleBar.refreshDocumentTitle();
@@ -159,6 +163,7 @@ class Events {
     const file = arg?.activeFile || this.editor.tabManager.activeFile;
     if (file) this.editor.highlightController?.openFile(file);
     this.editor.lspController?.handleOpenFile?.(arg);
+    if (file) this.editor.foldingController?.onFileOpened?.(file);
     this.editor.statesManager.save();
     this.editor.titleBar?.refresh();
     // Run acts on the active file, so its label and enabled state follow the tab.
@@ -167,6 +172,7 @@ class Events {
   }
   onCloseFile(arg) {
     this.editor.lspController?.handleCloseFile?.(arg);
+    if (arg?.file) this.editor.foldingController?.closeFile?.(arg.file);
     if (arg?.file) this.editor.highlightController?.closeFile(arg.file);
     else this.editor.highlightController?.closeAllFiles();
     this.editor.statesManager.save();
@@ -216,7 +222,7 @@ class Events {
     this.editor.quickPanel?.handleBackdropClick?.(e);
 
     // ------- LineController.js ------
-    if (cl.contains("line-el")) {
+    if (el.closest?.(".line-el")) {
       this.editor.lineController.onClickNumberLine(e);
       return;
     }

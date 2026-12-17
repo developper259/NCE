@@ -139,13 +139,18 @@ test("renderer Go items dispatch through the existing KeyBinding handlers", () =
   ]);
 });
 
-test("renderer Edit and View menus expose the implemented LSP and panel commands once", () => {
+test("renderer Edit and View menus expose folding, LSP and panel commands once", () => {
   const TitleBar = loadGlobal("src/js/addon/TitleBar.js", "TitleBar");
   const menus = Object.fromEntries(
     Object.create(TitleBar.prototype).menuDefinitions.map((menu) => [menu.id, menu]),
   );
-  assert.deepEqual(JSON.parse(JSON.stringify(menus.edit.items.filter(Boolean).map(([label, action]) => [label, action]).slice(-5))), [
+  assert.deepEqual(JSON.parse(JSON.stringify(menus.edit.items.filter(Boolean).map(([label, action]) => [label, action]).slice(-10))), [
     ["Delete Line", "delete_line"],
+    ["Fold", "fold"],
+    ["Unfold", "unfold"],
+    ["Toggle Fold", "toggle_fold"],
+    ["Fold All", "fold_all"],
+    ["Unfold All", "unfold_all"],
     ["Rename Symbol", "lsp_rename"],
     ["Format Document", "lsp_format_document"],
     ["Show Code Actions", "lsp_code_action"],
@@ -165,7 +170,11 @@ test("renderer Edit and View menus expose the implemented LSP and panel commands
     ["Reload Window", "reload_window"],
   ]);
   const actions = Object.values(menus).flatMap((menu) => menu.items.filter(Boolean).map((item) => item[1]));
-  for (const action of ["lsp_rename", "lsp_format_document", "lsp_code_action", "lsp_show_problems", "git_open_source_control", "toggle_output"]) {
+  for (const action of [
+    "fold", "unfold", "toggle_fold", "fold_all", "unfold_all",
+    "lsp_rename", "lsp_format_document", "lsp_code_action", "lsp_show_problems",
+    "git_open_source_control", "toggle_output",
+  ]) {
     assert.equal(actions.filter((candidate) => candidate === action).length, 1, `${action} appears once`);
   }
 });

@@ -38,6 +38,11 @@ class FileLoader {
     this.notifyLineWaiters(state);
     if (status !== "loading") state.resolve?.();
     this.editor.bottomBar?.refreshFileStatus?.();
+    if (status === "loaded") {
+      const file = this.editor.tabManager?.getFileByPath?.(state.filePath);
+      if (file?.isLoaded && file.loadingState === state)
+        this.editor.foldingController?.onFileOpened?.(file);
+    }
   }
 
   settleLineWaiter(state, waiter, { value, error }) {

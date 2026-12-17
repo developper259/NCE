@@ -98,6 +98,7 @@ class CursorController {
   rowToY(row) {
     const lc = this.editor.lineController;
     const displayIndex = lc.getDisplayIndexForCursor(row);
+    if (!Number.isInteger(displayIndex)) return Number.NEGATIVE_INFINITY;
     const renderStartIndex = lc.renderStartIndex ?? lc.startIndex ?? 0;
     const screenRow = displayIndex - renderStartIndex;
     // Layer-local Y for overlays that receive the output transform
@@ -124,6 +125,22 @@ class CursorController {
     );
   }
 
+  getRenderedLineText(lineElement) {
+    if (!lineElement || typeof document === "undefined") return "";
+    const walker = document.createTreeWalker(
+      lineElement,
+      typeof NodeFilter === "undefined" ? 4 : NodeFilter.SHOW_TEXT,
+    );
+    const parts = [];
+    let node = walker.nextNode();
+    while (node) {
+      if (!node.parentElement?.closest?.(".editor-fold-indicator"))
+        parts.push(node.nodeValue || "");
+      node = walker.nextNode();
+    }
+    return parts.join("");
+  }
+
   getCaretPosition(row, column) {
     const lineController = this.editor.lineController;
     const viewPosition = this.getViewPosition(row, column);
@@ -142,7 +159,7 @@ class CursorController {
       const endVisual = Number.isFinite(renderMeta.endVisual)
         ? renderMeta.endVisual
         : Number.POSITIVE_INFINITY;
-      const text = lineElement.textContent || "";
+      const text = this.getRenderedLineText(lineElement);
       const visualOffset = Math.trunc(viewColumn - startVisual);
 
       if (visualOffset >= 0 && viewColumn <= endVisual) {
@@ -173,6 +190,10 @@ class CursorController {
             let lastTextNode = null;
             let remaining = textOffset;
             while (textNode) {
+              if (textNode.parentElement?.closest?.(".editor-fold-indicator")) {
+                textNode = walker.nextNode();
+                continue;
+              }
               lastTextNode = textNode;
               const nodeLength = textNode.nodeValue?.length || 0;
               if (nodeLength > 0 && remaining <= nodeLength) break;
@@ -291,13 +312,21 @@ class CursorController {
       : this.yToRow(contentY - this.mY) - 1;
     const displayRow = lineController.getDisplayRow(displayIndex);
     if (!displayRow) {
-      const displayLineCount = this.editor.lineController.getDisplayLineCount();
-      const lastDocumentRow = this.editor.lineController.lines.length;
+      const lineController = this.editor.lineController;
+      const displayLineCount = lineController.getDisplayLineCount();
+      const lastDocumentRow = lineController.lines.length;
       if (displayIndex < displayLineCount || lastDocumentRow === 0) return;
 
-      const lastLine = this.editor.lineController.lines[lastDocumentRow - 1];
+      const lastVisibleDocumentIndex =
+        typeof lineController.getDocumentIndexForDisplay === "function"
+          ? lineController.getDocumentIndexForDisplay(displayLineCount - 1)
+          : null;
+      const lastDocumentIndex = Number.isInteger(lastVisibleDocumentIndex)
+        ? lastVisibleDocumentIndex
+        : lastDocumentRow - 1;
+      const lastLine = lineController.lines[lastDocumentIndex];
       const lastLineText = lastLine?.getText?.();
-      return this.normalizePosition(lastDocumentRow, lastLineText?.length || 0);
+      return this.normalizePosition(lastDocumentIndex + 1, lastLineText?.length || 0);
     }
     if (displayRow.documentIndex === null) return;
     const targetRow = displayRow.documentIndex + 1;
@@ -341,6 +370,8 @@ class CursorController {
       return;
 
     const { row, column } = this.normalizePosition(r, c);
+    if (options.revealFolded !== false)
+      this.editor.foldingController?.revealDocumentLine?.(row - 1);
 
     // Moving the caret must not steal the keyboard focus by default: a caller
     // that is only repositioning it (a search result, a reveal, a click that
@@ -383,6 +414,7 @@ class CursorController {
     if (!lc?.outputScroller || !this.editor.tabManager.activeFile) return false;
 
     const displayIndex = lc.getDisplayIndexForCursor(this.row);
+    if (!Number.isInteger(displayIndex)) return false;
     const lineHeight = lc.getLineHeight?.() ?? this.editor.posY;
     const top = (displayIndex - lc.startIndex) * lineHeight - (lc.offsetY || 0);
     const viewportHeight = lc.getViewportHeight?.() ?? 0;
@@ -414,6 +446,7 @@ class CursorController {
   isRowVisible(row) {
     const lc = this.editor.lineController;
     const displayIndex = lc.getDisplayIndexForCursor(row);
+    if (!Number.isInteger(displayIndex)) return false;
     const lineHeight = lc.getLineHeight?.() || this.editor.posY;
     const top = (displayIndex - lc.startIndex) * lineHeight - lc.offsetY;
     const bottom = top + lineHeight;

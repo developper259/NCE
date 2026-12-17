@@ -34,6 +34,19 @@ const SETTINGS_UI = Object.freeze([
     },
   },
   {
+    key: "editor.folding",
+    category: "Editor",
+    label: "Code Folding",
+    description: "Show controls for folding and unfolding code blocks.",
+    keywords: ["fold", "collapse", "expand", "blocks"],
+    control: "checkbox",
+    apply: async (editor, enabled) => {
+      const saved = await SETTINGS_SET("editor.folding", enabled);
+      if (saved) editor.foldingController?.setEnabled?.(enabled);
+      return saved;
+    },
+  },
+  {
     key: "git.path",
     category: "Git",
     label: "Git Path",

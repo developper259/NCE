@@ -144,6 +144,71 @@
   position: absolute;
   font-size: 1em;
   right: 10px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.editor-fold-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.line-numbers:hover .editor-fold-chevron.is-foldable,
+.editor-fold-chevron.is-foldable.is-folded,
+.editor-fold-chevron.is-foldable:focus-visible {
+  opacity: 1;
+}
+
+.editor-fold-chevron:not(.is-foldable) {
+  pointer-events: none;
+}
+
+.editor-fold-chevron:focus-visible,
+.editor-fold-indicator:focus-visible {
+  outline: 1px solid var(--accent-caret);
+  outline-offset: -2px;
+}
+
+.editor-fold-chevron-icon::before {
+  content: "⌄";
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.editor-fold-chevron.is-folded .editor-fold-chevron-icon::before {
+  content: "›";
+}
+
+.editor-fold-indicator {
+  position: absolute;
+  top: 0;
+  z-index: 4;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.editor-fold-indicator:hover {
+  color: var(--text-primary);
 }
 
 .editor-caret,

@@ -118,6 +118,7 @@ export interface LspServerSessionView {
     formatting: boolean;
     rangeFormatting: boolean;
     documentSymbols: boolean;
+    foldingRange: boolean;
     workspaceSymbols: boolean;
     signatureHelp: boolean;
     documentHighlight: boolean;

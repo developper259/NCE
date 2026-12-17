@@ -6,6 +6,7 @@ import { toElectronAccelerator } from "../keybindings/ElectronAccelerator";
 const MENU_CONTEXT_ACTION_IDS = [
   "save", "save_as", "close_file", "close_all_file", "find", "go_to_line",
   "select_all", "unselect_all", "delete_line", "next_tab", "previous_tab",
+  "fold", "unfold", "toggle_fold", "fold_all", "unfold_all",
   "quick_open", "lsp_definition", "lsp_declaration", "lsp_type_definition",
   "lsp_implementation", "lsp_references", "lsp_document_symbols",
   "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
@@ -51,6 +52,11 @@ export class AppMenu {
     previous_tab: ["previous-tab"],
     quick_open: ["go-to-file"],
     newline: ["new-line"],
+    fold: ["fold"],
+    unfold: ["unfold"],
+    toggle_fold: ["toggle-fold"],
+    fold_all: ["fold-all"],
+    unfold_all: ["unfold-all"],
     kill_terminal: ["kill-terminal"],
     kill_all_terminals: ["kill-all-terminals"],
     git_open_source_control: ["source-control"],
@@ -90,6 +96,11 @@ export class AppMenu {
     "select-all",
     "unselect-all",
     "delete-line",
+    "fold",
+    "unfold",
+    "toggle-fold",
+    "fold-all",
+    "unfold-all",
   ];
 
   static installWindowlessMenu(app: Window["app"]): void {
@@ -569,6 +580,42 @@ export class AppMenu {
             accelerator: this.getAccelerator("delete_line"),
 
             click: () => this.deleteLine(),
+          },
+          { type: "separator" },
+          {
+            id: "fold",
+            label: "Fold",
+            accelerator: this.getAccelerator("fold"),
+            enabled: false,
+            click: () => this.executeKeybinding("fold"),
+          },
+          {
+            id: "unfold",
+            label: "Unfold",
+            accelerator: this.getAccelerator("unfold"),
+            enabled: false,
+            click: () => this.executeKeybinding("unfold"),
+          },
+          {
+            id: "toggle-fold",
+            label: "Toggle Fold",
+            accelerator: this.getAccelerator("toggle_fold"),
+            enabled: false,
+            click: () => this.executeKeybinding("toggle_fold"),
+          },
+          {
+            id: "fold-all",
+            label: "Fold All",
+            accelerator: this.getAccelerator("fold_all"),
+            enabled: false,
+            click: () => this.executeKeybinding("fold_all"),
+          },
+          {
+            id: "unfold-all",
+            label: "Unfold All",
+            accelerator: this.getAccelerator("unfold_all"),
+            enabled: false,
+            click: () => this.executeKeybinding("unfold_all"),
           },
           { type: "separator" },
           {

@@ -223,6 +223,7 @@ export class LspManager {
     ipc.handle("Lsp:executeCodeAction", async (_event, payload) => this.executeCodeAction(payload));
     ipc.handle("Lsp:format", async (_event, payload) => this.format(payload));
     ipc.handle("Lsp:documentSymbols", async (_event, payload) => this.documentSymbols(payload));
+    ipc.handle("Lsp:foldingRanges", async (_event, payload) => this.foldingRanges(payload));
     ipc.handle("Lsp:workspaceSymbols", async (_event, payload) => this.workspaceSymbols(payload));
     ipc.handle("Lsp:signatureHelp", async (_event, payload) => this.signatureHelp(payload));
     ipc.handle("Lsp:documentHighlight", async (_event, payload) => this.documentHighlight(payload));
@@ -772,6 +773,31 @@ export class LspManager {
     }
   }
 
+  async foldingRanges(payload: unknown): Promise<LspResult<{
+    ranges: Array<{ startLine: number; endLine: number }>;
+    version: number;
+  }>> {
+    try {
+      const { document, routes } = await this.featureContext(payload, {
+        position: false,
+        range: false,
+        waitForReady: true,
+      });
+      if (!routes.some((route) => route.session.capabilities.foldingRange))
+        throw new LspManagerError("LSP_NO_PROVIDER", "No language server provides folding ranges.");
+      const version = document.version;
+      const ranges = await this.router.foldingRanges(routes, {
+        textDocument: { uri: document.uri },
+      });
+      const current = this.documents.get(document.path);
+      if (current !== document || current.version !== version)
+        throw new LspManagerError("LSP_STALE_DOCUMENT", "The document changed while folding ranges were requested.");
+      return { success: true, ranges, version };
+    } catch (error) {
+      return toFailure(error);
+    }
+  }
+
   async documentHighlight(payload: unknown): Promise<LspResult<{ highlights: LspDocumentHighlight[] }>> {
     try {
       const { document, routes } = await this.featureContext(payload, { position: true, range: false });
@@ -995,6 +1021,7 @@ export class LspManager {
             declaration: false, implementation: false, typeDefinition: false,
             rename: false, codeAction: false, formatting: false, rangeFormatting: false,
             documentSymbols: false, workspaceSymbols: false, signatureHelp: false,
+            foldingRange: false,
             documentHighlight: false, inlayHints: false,
             completionTriggerCharacters: [], signatureHelpTriggerCharacters: [],
           },
@@ -1037,6 +1064,7 @@ export class LspManager {
         formatting: capabilities.formatting,
         rangeFormatting: capabilities.rangeFormatting,
         documentSymbols: capabilities.documentSymbols,
+        foldingRange: capabilities.foldingRange,
         workspaceSymbols: capabilities.workspaceSymbols,
         signatureHelp: capabilities.signatureHelp,
         documentHighlight: capabilities.documentHighlight,

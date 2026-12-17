@@ -28,6 +28,7 @@ const MAX_COMPLETION_ITEMS = 200;
 const MAX_LOCATIONS = 200;
 const MAX_SYMBOLS = 500;
 const MAX_CODE_ACTIONS = 100;
+const MAX_FOLDING_RANGES = 100_000;
 
 function asObject(value: unknown): Record<string, any> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -585,6 +586,30 @@ export class LspFeatureRouter {
       if (symbols.length >= MAX_SYMBOLS) return symbols.slice(0, MAX_SYMBOLS);
     }
     return symbols;
+  }
+
+  async foldingRanges(
+    routes: LspRoute[],
+    params: unknown,
+  ): Promise<Array<{ startLine: number; endLine: number }>> {
+    const route = sortedRoutes(routes.filter((entry) =>
+      capabilitiesFor(entry, "foldingRange")))[0];
+    if (!route) return [];
+    const result = await route.session.request<any>(
+      "textDocument/foldingRange",
+      params,
+      { timeoutMs: 5_000 },
+    );
+    if (!Array.isArray(result)) return [];
+    const normalized = [];
+    for (const value of result.slice(0, MAX_FOLDING_RANGES)) {
+      const startLine = Number(value?.startLine);
+      const endLine = Number(value?.endLine);
+      if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) ||
+          startLine < 0 || endLine <= startLine) continue;
+      normalized.push({ startLine, endLine });
+    }
+    return normalized;
   }
 
   /**

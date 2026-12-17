@@ -143,6 +143,11 @@ const USERCONFIG_KEYBINDING = [
     description: "Delete the current line",
     in_editor: true,
   },
+  { action: "fold", description: "Fold the current code block", in_editor: false },
+  { action: "unfold", description: "Unfold the current code block", in_editor: false },
+  { action: "toggle_fold", description: "Toggle the current code block", in_editor: false },
+  { action: "fold_all", description: "Fold all code blocks", in_editor: false },
+  { action: "unfold_all", description: "Unfold all code blocks", in_editor: false },
   {
     action: "select_all",
     description: "Select all",

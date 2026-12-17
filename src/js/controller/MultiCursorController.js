@@ -31,6 +31,13 @@ class MultiCursorController {
     );
   }
 
+  usesDisplayRows(file) {
+    const lineController = this.editor.lineController;
+    const displayCount = lineController?.getDisplayLineCount?.();
+    return Boolean(lineController?.diffRows?.length ||
+      (Number.isSafeInteger(displayCount) && displayCount !== file?.lines?.length));
+  }
+
   createPrimary(file) {
     const row = Number.isSafeInteger(file?.row) && file.row > 0 ? file.row : 1;
     const column = Number.isSafeInteger(file?.column) && file.column >= 0
@@ -418,6 +425,8 @@ class MultiCursorController {
       return false;
     const selections = this.getSelections(file);
     if (selections.length >= MULTI_CURSOR_LIMIT) return false;
+    const lineController = this.editor.lineController;
+    const useDisplayRows = this.usesDisplayRows(file);
     const primary = this.getPrimarySelection(file);
     const additions = [];
     const columnsByRow = new Map();
@@ -432,7 +441,14 @@ class MultiCursorController {
       if (!this.isSelected(selection)) addPosition(selection.active);
     }
     for (const selection of selections) {
-      const targetRow = selection.active.row + delta;
+      let targetRow = selection.active.row + delta;
+      if (useDisplayRows) {
+        const displayIndex = lineController.getDisplayIndexForCursor(selection.active.row);
+        if (!Number.isInteger(displayIndex)) continue;
+        const documentIndex = lineController.getDocumentIndexForDisplay?.(displayIndex + delta);
+        if (!Number.isInteger(documentIndex)) continue;
+        targetRow = documentIndex + 1;
+      }
       if (targetRow < 1 || targetRow > file.lines.length) continue;
       const visualColumn = selection.preferredVisualColumn ??
         this.editor.cursorController.getViewPosition(
@@ -485,11 +501,13 @@ class MultiCursorController {
     );
   }
 
-  moveAll(direction, { extend = false } = {}) {
+  moveAll(direction, { extend = false, displayRows = 1 } = {}) {
     const file = this.editor.tabManager?.activeFile;
     if (!this.isEligible(file)) return false;
     const selections = this.getSelections(file);
     if (selections.length < 2) return false;
+    const useDisplayRows = (direction === "up" || direction === "down") &&
+      this.usesDisplayRows(file);
     const primaryBefore = this.getPrimarySelection(file);
     const moved = selections.map((selection) => {
       const range = this.getRange(selection);
@@ -523,7 +541,11 @@ class MultiCursorController {
         target = this.positionByCharacter(target, 1);
         }
       } else if (direction === "up" || direction === "down") {
-        target = this.positionByVisualRow(selection, direction === "up" ? -1 : 1);
+        target = this.positionByVisualRow(
+          selection,
+          (direction === "up" ? -1 : 1) * Math.max(1, displayRows),
+          useDisplayRows,
+        );
       } else if (direction === "home" || direction === "end") {
         const line = file.lines[target.row - 1]?.getText?.() || "";
         target.column = direction === "home" ? 0 : line.length;
@@ -595,9 +617,19 @@ class MultiCursorController {
     return position;
   }
 
-  positionByVisualRow(selection, delta) {
+  positionByVisualRow(selection, delta, useDisplayRows = false) {
     const file = this.editor.tabManager.activeFile;
-    const row = selection.active.row + delta;
+    const lineController = this.editor.lineController;
+    const displayIndex = useDisplayRows
+      ? lineController.getDisplayIndexForCursor(selection.active.row)
+      : selection.active.row - 1;
+    if (!Number.isInteger(displayIndex)) return { ...selection.active };
+    const targetDisplayIndex = displayIndex + delta;
+    const documentIndex = useDisplayRows && typeof lineController.getDocumentIndexForDisplay === "function"
+      ? lineController.getDocumentIndexForDisplay(targetDisplayIndex)
+      : targetDisplayIndex;
+    if (!Number.isInteger(documentIndex)) return { ...selection.active };
+    const row = documentIndex + 1;
     if (row < 1 || row > file.lines.length) return { ...selection.active };
     const desired = selection.preferredVisualColumn ??
       this.editor.cursorController.getViewPosition(

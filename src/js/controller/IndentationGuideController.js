@@ -74,10 +74,14 @@ class IndentationGuideController {
     const lineController = this.getLineController();
     if (!lineController) return null;
     const diffRows = lineController.diffRows;
-    const displayRow = diffRows?.length ? diffRows[displayIndex] : null;
+    const folding = this.editor?.foldingController;
+    const hasCollapsedRanges = Boolean(folding?.getVisibleFolds?.().length);
+    const displayRow = diffRows?.length
+      ? diffRows[displayIndex]
+      : hasCollapsedRanges ? lineController.getDisplayRow?.(displayIndex) : null;
     const documentIndex = Number.isInteger(displayRow?.documentIndex)
       ? displayRow.documentIndex
-      : (diffRows?.length ? null : displayIndex);
+      : (diffRows?.length || hasCollapsedRanges ? null : displayIndex);
     const lineNode = Number.isInteger(documentIndex) && documentIndex >= 0
       ? lineController.lines[documentIndex]
       : null;
@@ -159,12 +163,28 @@ class IndentationGuideController {
     return info;
   }
 
+  hasDocumentGap(leftDisplayIndex, rightDisplayIndex) {
+    if (rightDisplayIndex !== leftDisplayIndex + 1) return false;
+    const lineController = this.getLineController();
+    if (!lineController || lineController.diffRows?.length) return false;
+    const folding = this.editor?.foldingController;
+    if (!folding?.getVisibleFolds?.().length) return false;
+    const left = lineController.getDisplayRow?.(leftDisplayIndex)?.documentIndex;
+    const right = lineController.getDisplayRow?.(rightDisplayIndex)?.documentIndex;
+    return Number.isInteger(left) && Number.isInteger(right) && right !== left + 1;
+  }
+
   findNonBlank(displayIndex, direction) {
     const lineController = this.getLineController();
     const count = lineController?.getDisplayLineCount?.() ?? 0;
+    let previousIndex = displayIndex;
     for (let index = displayIndex; index >= 0 && index < count; index += direction) {
+      if (index !== displayIndex && this.hasDocumentGap(
+        Math.min(index, previousIndex), Math.max(index, previousIndex),
+      )) break;
       const info = this.getRowInfo(index);
       if (info && !info.blank) return { index, info };
+      previousIndex = index;
     }
     return null;
   }
@@ -316,6 +336,7 @@ class IndentationGuideController {
     let previousBoundaryIndex = null;
     let nextBoundaryIndex = null;
     for (let index = displayIndex - 1; index >= 0; index--) {
+      if (this.hasDocumentGap(index, index + 1)) break;
       const info = this.getCachedRowInfo(index) || this.getRowInfo(index);
       if (!info) break;
       if (info.blank) continue;
@@ -327,6 +348,7 @@ class IndentationGuideController {
       startIndex = index;
     }
     for (let index = displayIndex + 1; index < lineCount; index++) {
+      if (this.hasDocumentGap(index - 1, index)) break;
       const info = this.getCachedRowInfo(index) || this.getRowInfo(index);
       if (!info) break;
       if (info.blank) continue;
@@ -379,6 +401,7 @@ class IndentationGuideController {
         top: (displayIndex - start) * lineHeight - (lineController.offsetY || 0),
         lineHeight,
         info,
+        breakBefore: this.hasDocumentGap(displayIndex - 1, displayIndex),
         depth: info?.blank ? 0 : (info?.depth || 0),
       });
     }
@@ -540,7 +563,7 @@ class IndentationGuideController {
           (Math.round(x * pixelRatio - 0.5) + 0.5) / pixelRatio;
         const isActive = rowIsInActiveBlock && level + 1 === activeDepth;
         const path = isActive ? activePath : normalPath;
-        path.moveTo(alignedX, row.top);
+        path.moveTo(alignedX, row.top + (row.breakBefore ? 1 : 0));
         path.lineTo(alignedX, bottom);
         if (isActive) hasActive = true;
         else hasNormal = true;

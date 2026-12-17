@@ -155,6 +155,7 @@ contextBridge.exposeInMainWorld("api", {
     executeCodeAction: (payload) => ipcRenderer.invoke("Lsp:executeCodeAction", payload),
     format: (payload) => ipcRenderer.invoke("Lsp:format", payload),
     documentSymbols: (payload) => ipcRenderer.invoke("Lsp:documentSymbols", payload),
+    foldingRanges: (payload) => ipcRenderer.invoke("Lsp:foldingRanges", payload),
     workspaceSymbols: (payload) => ipcRenderer.invoke("Lsp:workspaceSymbols", payload),
     signatureHelp: (payload) => ipcRenderer.invoke("Lsp:signatureHelp", payload),
     documentHighlight: (payload) => ipcRenderer.invoke("Lsp:documentHighlight", payload),

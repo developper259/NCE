@@ -119,6 +119,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
     await first.initialize();
     assert.equal(await first.set("editor.tabWidth", 8), true);
     assert.equal(await first.set("editor.indentationGuides", false), true);
+    assert.equal(await first.set("editor.folding", false), true);
     assert.equal(await first.set("files.autoSave", true), true);
     assert.equal(await first.set("files.confirmMoveToTrash", false), true);
     assert.equal(first.get("files.confirmPermanentDelete"), true);
@@ -127,6 +128,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
     await second.initialize();
     assert.equal(second.get("editor.tabWidth"), 8);
     assert.equal(second.get("editor.indentationGuides"), false);
+    assert.equal(second.get("editor.folding"), false);
     assert.equal(second.get("files.autoSave"), true);
     assert.equal(second.get("files.confirmMoveToTrash"), false);
     assert.equal(second.get("files.confirmPermanentDelete"), false);
@@ -139,7 +141,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
     assert.equal(third.get("files.confirmPermanentDelete"), true);
     assert.deepEqual(await readSettings(root), {
       ui: { settingsCategory: "Editor", settingsScrollTop: 0 },
-      editor: { tabWidth: 8, indentationGuides: false },
+      editor: { tabWidth: 8, indentationGuides: false, folding: false },
       git: { path: "", mainBranch: "main" },
       files: {
         autoSave: true,
@@ -292,7 +294,7 @@ test("missing known defaults are merged while unknown properties survive", async
     const manager = new SettingsManager(root);
     assert.deepEqual(await manager.initialize(), {
       ui: { settingsCategory: "Editor", settingsScrollTop: 0 },
-      editor: { tabWidth: 4, indentationGuides: true },
+      editor: { tabWidth: 4, indentationGuides: true, folding: true },
       git: { path: "", mainBranch: "main" },
       files: {
         autoSave: true,
@@ -327,7 +329,7 @@ test("queued concurrent writes leave a complete latest settings document", async
     ]);
     assert.deepEqual(await readSettings(root), {
       ui: { settingsCategory: "Editor", settingsScrollTop: 0 },
-      editor: { tabWidth: 12, indentationGuides: true },
+      editor: { tabWidth: 12, indentationGuides: true, folding: true },
       git: { path: "", mainBranch: "main" },
       files: {
         autoSave: true,

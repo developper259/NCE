@@ -496,7 +496,14 @@ class SearchController {
 
     if (!result) return;
 
-    const screenRow = result.row - 1 - this.editor.lineController.startIndex;
+    this.editor.foldingController?.revealDocumentLine?.(result.row - 1);
+
+    const lineController = this.editor.lineController;
+    const displayIndex = typeof lineController.getDisplayIndexForDocument === "function"
+      ? lineController.getDisplayIndexForDocument(result.row - 1)
+      : result.row - 1;
+    if (!Number.isInteger(displayIndex)) return;
+    const screenRow = displayIndex - lineController.startIndex;
 
     const maxLines = this.editor.lineController.maxLines;
     const middle = Math.floor(maxLines / 3);
@@ -531,10 +538,10 @@ class SearchController {
 
   scrollToResult(result) {
     const lineController = this.editor.lineController;
-    const documentIndex = result.row - 1;
-    const displayIndex =
-      lineController.getDisplayIndexForDocument(documentIndex);
-    const resultIndex = displayIndex >= 0 ? displayIndex : documentIndex;
+    const resultIndex = typeof lineController.getDisplayIndexForDocument === "function"
+      ? lineController.getDisplayIndexForDocument(result.row - 1)
+      : result.row - 1;
+    if (!Number.isInteger(resultIndex)) return;
 
     const visibleLines = Math.max(1, lineController.maxLines);
 

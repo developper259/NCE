@@ -369,6 +369,52 @@ test("completion merges servers without dropping distinct same-name text edits",
   assert.deepEqual(result.items.map((item) => item.insertText), ["first", "second", "first"]);
 });
 
+test("folding ranges use the highest-priority capable server and reject malformed rows", async () => {
+  const calls = [];
+  const router = new LspFeatureRouter();
+  const routes = [
+    {
+      priority: 10,
+      session: {
+        serverId: "no-folding",
+        capabilities: { foldingRange: false },
+        async request() { throw new Error("unsupported provider was queried"); },
+      },
+    },
+    {
+      priority: 3,
+      session: {
+        serverId: "folding-provider",
+        capabilities: { foldingRange: true },
+        async request(method, params, options) {
+          calls.push({ method, params, options });
+          return [
+            { startLine: 0, endLine: 4 },
+            { startLine: 2, endLine: 2 },
+            { startLine: -1, endLine: 4 },
+          ];
+        },
+      },
+    },
+    {
+      priority: 1,
+      session: {
+        serverId: "lower-priority",
+        capabilities: { foldingRange: true },
+        async request() { throw new Error("lower-priority provider was queried"); },
+      },
+    },
+  ];
+
+  assert.deepEqual(await router.foldingRanges(routes, {
+    textDocument: { uri: "file:///fixture.js" },
+  }), [{ startLine: 0, endLine: 4 }]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, "textDocument/foldingRange");
+  assert.deepEqual(calls[0].params, { textDocument: { uri: "file:///fixture.js" } });
+  assert.equal(calls[0].options.timeoutMs, 5000);
+});
+
 // An inverted range is not a range. It used to pass, and every consumer then
 // had to defend itself: a highlight with end before start painted the whole
 // document, and an edit with one deleted the wrong span.

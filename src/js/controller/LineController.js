@@ -61,23 +61,37 @@ class LineController {
     if (Array.isArray(this.diffRows) && this.diffRows.length > 0) {
       return this.diffRows;
     }
-    return this.lines.map((line, documentIndex) => ({
-      type: "unchanged",
-      text: line.getText(),
-      documentIndex,
-    }));
+    const rows = [];
+    for (let displayIndex = 0; displayIndex < this.getDisplayLineCount(); displayIndex++)
+      rows.push(this.getDisplayRow(displayIndex));
+    return rows;
   }
 
   getDisplayRow(displayIndex) {
     if (this.diffRows?.length) return this.diffRows[displayIndex] || null;
-    const line = this.lines[displayIndex];
+    const folding = this.editor.foldingController;
+    const documentIndex = typeof folding?.getDocumentIndexForDisplay === "function"
+      ? folding.getDocumentIndexForDisplay(displayIndex)
+      : displayIndex;
+    if (!Number.isInteger(documentIndex)) return null;
+    const line = this.lines[documentIndex];
     return line
-      ? { type: "unchanged", text: line.getText(), documentIndex: displayIndex }
+      ? {
+          type: "unchanged",
+          text: line.getText(),
+          documentIndex,
+          folded: this.editor.foldingController?.getRangeStartingAt?.(documentIndex)?.collapsed === true,
+        }
       : null;
   }
 
   getDisplayIndexForDocument(documentIndex) {
-    if (!this.diffRows?.length) return documentIndex;
+    if (!this.diffRows?.length) {
+      const folding = this.editor.foldingController;
+      return typeof folding?.getDisplayIndexForDocument === "function"
+        ? folding.getDisplayIndexForDocument(documentIndex)
+        : documentIndex;
+    }
     if (this.diffDisplayIndexRows !== this.diffRows) {
       this.diffDisplayIndexRows = this.diffRows;
       this.diffDisplayIndexMap = new Map();
@@ -94,8 +108,29 @@ class LineController {
     return this.getDisplayIndexForDocument(documentRow - 1);
   }
 
+  getDocumentIndexForDisplay(displayIndex) {
+    if (this.diffRows?.length) {
+      const row = this.diffRows[displayIndex];
+      return Number.isInteger(row?.documentIndex) ? row.documentIndex : null;
+    }
+    const folding = this.editor.foldingController;
+    return typeof folding?.getDocumentIndexForDisplay === "function"
+      ? folding.getDocumentIndexForDisplay(displayIndex)
+      : displayIndex;
+  }
+
   getDisplayLineCount() {
-    return this.diffRows?.length || this.lines.length;
+    if (this.diffRows?.length) return this.diffRows.length;
+    return this.editor.foldingController?.getVisibleLineCount?.() ?? this.lines.length;
+  }
+
+  getAdjacentDocumentIndex(documentIndex, direction) {
+    const displayIndex = this.getDisplayIndexForDocument(documentIndex);
+    if (!Number.isInteger(displayIndex)) return null;
+    const folding = this.editor.foldingController;
+    return typeof folding?.getDocumentIndexForDisplay === "function"
+      ? folding.getDocumentIndexForDisplay(displayIndex + Math.sign(direction))
+      : documentIndex + Math.sign(direction);
   }
 
   refreshIndentationGuides() {
@@ -1042,15 +1077,17 @@ class LineController {
     this.indentationGuides?.invalidateAt?.(dataIndex);
 
     const renderStartIndex = this.renderStartIndex;
-    const start = Math.max(dataIndex, renderStartIndex);
-
-    const end = Math.min(
-      this.lines.length,
-      renderStartIndex + this.renderedLineCount,
-    );
-
-    for (let i = start; i < end; i++) {
-      this.dirtyLines.add(this.lines[i]);
+    const displayLineCount = this.getDisplayLineCount();
+    const end = Math.min(displayLineCount, renderStartIndex + this.renderedLineCount);
+    if (this.diffRows?.length || displayLineCount === this.lines.length) {
+      for (let index = Math.max(dataIndex, renderStartIndex); index < end; index++)
+        this.dirtyLines.add(this.lines[index]);
+    } else {
+      for (let displayIndex = renderStartIndex; displayIndex < end; displayIndex++) {
+        const documentIndex = this.getDisplayRow(displayIndex)?.documentIndex;
+        if (Number.isInteger(documentIndex) && documentIndex >= dataIndex)
+          this.dirtyLines.add(this.lines[documentIndex]);
+      }
     }
 
     if (isHighlight) {
@@ -1211,6 +1248,12 @@ class LineController {
     const staleWindow =
       this._renderWindowTotalLines !== this.getDisplayLineCount();
     const renderWindow = this.updateRenderWindow();
+    const foldingController = this.editor.foldingController;
+    if (foldingController?.getVisibleFolds?.().length) {
+      const viewportRow = this.getDisplayRow(Math.max(0, Math.floor(this.startIndex)));
+      if (Number.isSafeInteger(viewportRow?.documentIndex))
+        foldingController.rememberViewportAnchor?.(viewportRow.documentIndex);
+    }
     const delta = renderWindow.start - previousRenderStart;
     const children = this.editor.output.children;
     const rowCount = renderWindow.count;
@@ -1618,7 +1661,9 @@ class LineController {
             ? ""
             : displayRow.documentIndex + 1
       : "";
-    spanFast.setTextContent(number);
+    const numberNode = span.querySelector?.(".editor-line-number-value");
+    if (numberNode) numberNode.textContent = number;
+    else spanFast.setTextContent(number);
     spanFast.toggleClass("line-number-added", displayRow?.type === "added");
     spanFast.toggleClass("line-number-removed", displayRow?.type === "removed");
 
@@ -1627,6 +1672,28 @@ class LineController {
       : (displayRow?.documentIndex ?? "");
     spanFast.setDataset("line", lineNumber);
     spanFast.toggleClass("line-selected", displayRow?.documentIndex === this.index - 1);
+
+    const foldButton = span.querySelector?.(".editor-fold-chevron");
+    if (foldButton) {
+      const foldRange = Number.isInteger(displayRow?.documentIndex)
+        ? this.editor.foldingController?.getRangeStartingAt?.(displayRow.documentIndex)
+        : null;
+      const foldable = Boolean(foldRange && this.editor.foldingController?.isAvailable?.());
+      foldButton.classList.toggle("is-foldable", foldable);
+      foldButton.classList.toggle("is-folded", foldable && foldRange.collapsed);
+      foldButton.dataset.foldLine = foldable ? String(displayRow.documentIndex) : "";
+      foldButton.tabIndex = foldable ? 0 : -1;
+      foldButton.setAttribute("aria-hidden", foldable ? "false" : "true");
+      if (foldable) {
+        foldButton.setAttribute("aria-expanded", String(!foldRange.collapsed));
+        foldButton.setAttribute("aria-label", foldRange.collapsed
+          ? "Unfold code block at line " + (displayRow.documentIndex + 1)
+          : "Fold code block at line " + (displayRow.documentIndex + 1));
+      } else {
+        foldButton.removeAttribute("aria-expanded");
+        foldButton.removeAttribute("aria-label");
+      }
+    }
   }
 
   initNumberLines() {
@@ -1655,6 +1722,21 @@ class LineController {
     const span = spanFast.domNode;
     spanFast.addClass("line-el");
     spanFast.addClass("editor-el");
+
+    const foldButton = document.createElement("button");
+    foldButton.className = "editor-fold-chevron";
+    foldButton.type = "button";
+    foldButton.tabIndex = -1;
+    foldButton.setAttribute("aria-hidden", "true");
+    foldButton.setAttribute("aria-label", "Fold code block");
+    const icon = document.createElement("span");
+    icon.className = "editor-fold-chevron-icon";
+    icon.setAttribute("aria-hidden", "true");
+    foldButton.appendChild(icon);
+
+    const number = document.createElement("span");
+    number.className = "editor-line-number-value";
+    span.append(foldButton, number);
 
     this.syncNumberLineRow(span, screenIndex, dataIndex);
 
@@ -1685,7 +1767,8 @@ class LineController {
     // the CSS right offset (10px) plus a small breathing gap in the gutter.
     // Diff views reserve an extra column for the +/- change markers.
     const markerExtra = file?.isDiffView === true ? 14 : 0;
-    return Math.max(50, Math.ceil(maxDigits * characterWidth) + 15 + markerExtra);
+    const foldingExtra = this.editor.foldingController?.isAvailable?.(file) ? 14 : 0;
+    return Math.max(50, Math.ceil(maxDigits * characterWidth) + 15 + markerExtra + foldingExtra);
   }
 
   updateLineNumberWidth() {
@@ -1788,6 +1871,27 @@ class LineController {
       diffSegments,
     );
 
+    const foldRange = Number.isInteger(displayRow?.documentIndex)
+      ? this.editor.foldingController?.getRangeStartingAt?.(displayRow.documentIndex)
+      : null;
+    if (foldRange?.collapsed && this.editor.foldingController?.isAvailable?.()) {
+      const indicator = document.createElement("button");
+      indicator.className = "editor-fold-indicator";
+      indicator.type = "button";
+      indicator.textContent = "…";
+      indicator.dataset.foldLine = String(displayRow.documentIndex);
+      indicator.setAttribute("aria-label", "Unfold code block at line " + (displayRow.documentIndex + 1));
+      const startVisual = Number.isFinite(slicedLine?.startVisual)
+        ? slicedLine.startVisual
+        : this.offsetX;
+      const endVisual = Number.isFinite(slicedLine?.endVisual)
+        ? slicedLine.endVisual
+        : this.getViewTextLength(displayText) + startVisual;
+      indicator.style.left = Math.max(0, endVisual - startVisual) *
+        this.editor.letterSize + 4 + "px";
+      lineOBJ.appendChild(indicator);
+    }
+
     if (diffState) {
       this.getFastNode(lineOBJ)?.addClass(`line-${diffState}`);
     }
@@ -1875,8 +1979,9 @@ class LineController {
   }
 
   getLineNumberOBJ(dataIndex) {
-    const screenIndex =
-      this.getDisplayIndexForDocument(dataIndex) - this.renderStartIndex;
+    const displayIndex = this.getDisplayIndexForDocument(dataIndex);
+    if (!Number.isInteger(displayIndex)) return null;
+    const screenIndex = displayIndex - this.renderStartIndex;
 
     if (
       screenIndex >= 0 &&
@@ -1986,7 +2091,8 @@ class LineController {
 
   onClickNumberLine(e) {
     try {
-      const i = parseInt(e.target.dataset.line, 10);
+      const lineElement = e.target?.closest?.(".line-el") || e.target;
+      const i = parseInt(lineElement?.dataset?.line, 10);
 
       if (isNaN(i)) {
         return;

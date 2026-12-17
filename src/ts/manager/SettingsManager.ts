@@ -10,7 +10,7 @@ export interface Settings {
       | "Editor" | "Files" | "Shortcuts" | "Agent" | "Terminal" | "Git";
     settingsScrollTop: number;
   };
-  editor: { tabWidth: number; indentationGuides: boolean };
+  editor: { tabWidth: number; indentationGuides: boolean; folding: boolean };
   git: { path: string; mainBranch: string };
   files: {
     autoSave: boolean;
@@ -70,6 +70,11 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, string | null>> =
     find: "Mod+F",
     open_command: "Mod+Shift+P",
     delete_line: "Mod+Shift+K",
+    fold: "Mod+Shift+F8",
+    unfold: "Mod+Shift+F9",
+    toggle_fold: "Mod+Alt+Shift+F8",
+    fold_all: "Mod+Alt+Shift+F9",
+    unfold_all: "Mod+Alt+Shift+F10",
     select_all: "Mod+A",
     add_cursor_above: "Alt+Shift+ArrowUp",
     add_cursor_below: "Alt+Shift+ArrowDown",
@@ -119,7 +124,7 @@ const INTENTIONAL_DEFAULT_SHORTCUT_COLLISIONS = new Set([
 
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   ui: Object.freeze({ settingsCategory: "Editor" as const, settingsScrollTop: 0 }),
-  editor: Object.freeze({ tabWidth: 2, indentationGuides: true }),
+  editor: Object.freeze({ tabWidth: 2, indentationGuides: true, folding: true }),
   git: Object.freeze({ path: "", mainBranch: "main" }),
   files: Object.freeze({
     autoSave: false,
@@ -154,6 +159,7 @@ const KNOWN_KEYS = new Set([
   "ui.settingsScrollTop",
   "editor.tabWidth",
   "editor.indentationGuides",
+  "editor.folding",
   "git.path",
   "git.mainBranch",
   "files.autoSave",
@@ -330,6 +336,7 @@ export class SettingsManager {
       editor: {
         tabWidth: this.settings.editor.tabWidth,
         indentationGuides: this.settings.editor.indentationGuides,
+        folding: this.settings.editor.folding,
       },
       git: {
         path: this.settings.git.path,
@@ -483,6 +490,9 @@ export class SettingsManager {
     )
       ? merged.editor.indentationGuides
       : fallback.editor.indentationGuides;
+    merged.editor.folding = this.isValid("editor.folding", merged.editor.folding)
+      ? merged.editor.folding
+      : fallback.editor.folding;
     merged.git.path = this.isValid("git.path", merged.git.path)
       ? merged.git.path.trim()
       : fallback.git.path;
@@ -691,6 +701,7 @@ export class SettingsManager {
     if (key === "editor.indentationGuides") {
       return typeof value === "boolean";
     }
+    if (key === "editor.folding") return typeof value === "boolean";
     if (key === "git.path") {
       return typeof value === "string" && value.length <= 2048 && !value.includes("\0");
     }

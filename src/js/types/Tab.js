@@ -211,6 +211,7 @@ class FileNode extends Tab {
     void this.clearRecoverySnapshot();
     this.name = file.name;
     this.path = file.path;
+    this._foldingState = null;
     this.searchReplaceValue = "";
     this.searchCurrentIndex = -1;
     this.isSaved = file.isSaved;

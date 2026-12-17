@@ -1,6 +1,7 @@
 const MENU_CONTEXT_ACTIONS = Object.freeze([
   "save", "save_as", "close_file", "close_all_file", "find", "go_to_line",
   "select_all", "unselect_all", "delete_line", "next_tab", "previous_tab",
+  "fold", "unfold", "toggle_fold", "fold_all", "unfold_all",
   "quick_open", "lsp_definition", "lsp_declaration", "lsp_type_definition",
   "lsp_implementation", "lsp_references", "lsp_document_symbols",
   "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
@@ -46,6 +47,11 @@ class KeyBinding {
       "select_all_occurrences",
       "remove_secondary_cursors",
       "newline",
+      "fold",
+      "unfold",
+      "toggle_fold",
+      "fold_all",
+      "unfold_all",
     ]);
 
     this.func = {
@@ -92,6 +98,11 @@ class KeyBinding {
       select_all_occurrences: this.control_select_all_occurrences,
       remove_secondary_cursors: this.control_remove_secondary_cursors,
       newline: this.control_newline,
+      fold: this.control_fold,
+      unfold: this.control_unfold,
+      toggle_fold: this.control_toggle_fold,
+      fold_all: this.control_fold_all,
+      unfold_all: this.control_unfold_all,
 
       toggle_file_explorer: this.control_toggle_file_explorer,
       toggle_search: this.control_toggle_search,
@@ -136,6 +147,8 @@ class KeyBinding {
       Enter: this.key_enter,
       ArrowUp: this.key_arrow_up,
       ArrowDown: this.key_arrow_down,
+      PageUp: this.key_page_up,
+      PageDown: this.key_page_down,
       ArrowLeft: this.key_arrow_left,
       ArrowRight: this.key_arrow_right,
       Home: this.key_home,
@@ -173,6 +186,8 @@ class KeyBinding {
       return typeof this.editor.sidebarManager?.openMenu === "function";
     if (action === "toggle_output")
       return typeof this.editor.bottomPanelManager?.togglePanel === "function";
+    if (["fold", "unfold", "toggle_fold", "fold_all", "unfold_all"].includes(action))
+      return this.editor.foldingController?.isAvailable?.() === true;
     if (this.fileActions.has(action)) return Boolean(tabManager.activeFile);
     return true;
   }
@@ -550,6 +565,11 @@ class KeyBinding {
 
     this.editor.searchController.toggle({ useSelection: true });
   }
+  control_fold() { return this.editor.foldingController?.foldAtCursor?.(); }
+  control_unfold() { return this.editor.foldingController?.unfoldAtCursor?.(); }
+  control_toggle_fold() { return this.editor.foldingController?.toggleAtCursor?.(); }
+  control_fold_all() { return this.editor.foldingController?.foldAll?.(); }
+  control_unfold_all() { return this.editor.foldingController?.unfoldAll?.(); }
   control_replace(s, c, m, a) {}
 
   control_open_command(s, c, m, a) {
@@ -1153,111 +1173,94 @@ class KeyBinding {
   }
 
   key_arrow_up(s, c, m, a) {
-    if (this.editor.multiCursorController?.hasMultipleCursors?.())
-      return this.editor.multiCursorController.moveAll("up", { extend: s });
-    if (this.editor.tabManager.activeFile) {
-      if (this.editor.lineController.lines.length == 0) return;
-      let x = this.editor.cursorController.column;
-      let y = this.editor.cursorController.row;
-
-      if (s) {
-        if (!this.editor.selectController.hasActiveSelection?.()) {
-          this.editor.selectController.startSelect = {
-            column: x,
-            row: y,
-          };
-        }
-        this.editor.selectController.isMouseDown = true;
-      } else if (this.editor.selectController.hasActiveSelection?.()) {
-        this.editor.selectController.unSelectAll();
-      }
-
-      if (this.editor.tabManager.activeFile.historyX == undefined)
-        this.editor.tabManager.activeFile.historyX = this.realToView(
-          this.editor.lineController.lines[y - 1], x,
-        );
-
-      if (y == 1) {
-        if (this.editor.tabManager.activeFile.historyX != 0)
-          this.editor.tabManager.activeFile.historyX = 0;
-        else {
-          this.editor.selectController.isMouseDown = false;
-          return;
-        }
-      } else y -= 1;
-
-      this.editor.cursorController.setCursorPosition(
-        y,
-        this.viewToReal(this.editor.lineController.lines[y - 1], this.editor.tabManager.activeFile.historyX),
-      );
-
-      const lc = this.editor.lineController;
-      const screenRow = lc.getDisplayIndexForCursor(y) - lc.startIndex;
-      if (screenRow <= lc.marginLines) {
-        const targetRow = Math.max(0, lc.startIndex - 1);
-        lc.scrollTo(targetRow);
-      }
-
-      if (s) {
-        this.editor.selectController.move();
-        this.editor.selectController.isMouseDown = false;
-      }
-    }
+    return this.moveVerticallyByDisplayRows(s, -1);
   }
 
   key_arrow_down(s, c, m, a) {
-    if (this.editor.multiCursorController?.hasMultipleCursors?.())
-      return this.editor.multiCursorController.moveAll("down", { extend: s });
-    if (this.editor.tabManager.activeFile) {
-      if (this.editor.lineController.lines.length == 0) return;
-      let x = this.editor.cursorController.column;
-      let y = this.editor.cursorController.row;
+    return this.moveVerticallyByDisplayRows(s, 1);
+  }
 
-      if (s) {
-        if (!this.editor.selectController.hasActiveSelection?.()) {
-          this.editor.selectController.startSelect = {
-            column: x,
-            row: y,
-          };
-        }
-        this.editor.selectController.isMouseDown = true;
-      } else if (this.editor.selectController.hasActiveSelection?.()) {
-        this.editor.selectController.unSelectAll();
+  key_page_up(s) {
+    const lc = this.editor.lineController;
+    return this.moveVerticallyByDisplayRows(s, -Math.max(1, lc.maxLines - 1));
+  }
+
+  key_page_down(s) {
+    const lc = this.editor.lineController;
+    return this.moveVerticallyByDisplayRows(s, Math.max(1, lc.maxLines - 1));
+  }
+
+  moveVerticallyByDisplayRows(extend, delta) {
+    const file = this.editor.tabManager?.activeFile;
+    const lc = this.editor.lineController;
+    if (!file || !lc.lines.length) return;
+    if (this.editor.multiCursorController?.hasMultipleCursors?.()) {
+      return this.editor.multiCursorController.moveAll(delta < 0 ? "up" : "down", {
+        extend,
+        displayRows: Math.abs(delta),
+      });
+    }
+
+    let row = this.editor.cursorController.row;
+    const column = this.editor.cursorController.column;
+    const displayIndex = lc.getDisplayIndexForCursor(row);
+    if (!Number.isInteger(displayIndex)) return;
+
+    if (extend) {
+      if (!this.editor.selectController.hasActiveSelection?.()) {
+        this.editor.selectController.startSelect = { column, row };
       }
+      this.editor.selectController.isMouseDown = true;
+    } else if (this.editor.selectController.hasActiveSelection?.()) {
+      this.editor.selectController.unSelectAll();
+    }
 
-      if (this.editor.tabManager.activeFile.historyX == undefined)
-        this.editor.tabManager.activeFile.historyX = this.realToView(
-          this.editor.lineController.lines[y - 1], x,
-        );
+    if (file.historyX == undefined) {
+      file.historyX = this.realToView(lc.lines[row - 1], column);
+    }
 
-      if (y == this.editor.lineController.lines.length) {
-        const lineNode = this.editor.lineController.lines[y - 1];
-        const lineLength = lineNode ? lineNode.getText().length : 0;
-        const visualLength = this.realToView(lineNode, lineLength);
-        if (this.editor.tabManager.activeFile.historyX != visualLength)
-          this.editor.tabManager.activeFile.historyX = visualLength;
-        else {
-          this.editor.selectController.isMouseDown = false;
-          return;
-        }
-      } else y += 1;
+    if (Math.abs(delta) === 1 && displayIndex === 0 && delta < 0) {
+      if (file.historyX !== 0) file.historyX = 0;
+      else this.editor.selectController.isMouseDown = false;
+      return;
+    }
+    if (Math.abs(delta) === 1 && displayIndex === lc.getDisplayLineCount() - 1 && delta > 0) {
+      const lineNode = lc.lines[row - 1];
+      const visualLength = this.realToView(lineNode, lineNode?.getText?.().length || 0);
+      if (file.historyX !== visualLength) file.historyX = visualLength;
+      else this.editor.selectController.isMouseDown = false;
+      return;
+    }
 
-      this.editor.cursorController.setCursorPosition(
-        y,
-        this.viewToReal(this.editor.lineController.lines[y - 1], this.editor.tabManager.activeFile.historyX),
-      );
+    const targetDisplayIndex = Math.max(
+      0,
+      Math.min(lc.getDisplayLineCount() - 1, displayIndex + delta),
+    );
+    if (targetDisplayIndex === displayIndex) {
+      this.editor.selectController.isMouseDown = false;
+      return;
+    }
+    const documentIndex = lc.getDocumentIndexForDisplay(targetDisplayIndex);
+    if (!Number.isInteger(documentIndex)) {
+      this.editor.selectController.isMouseDown = false;
+      return;
+    }
+    row = documentIndex + 1;
+    this.editor.cursorController.setCursorPosition(
+      row,
+      this.viewToReal(lc.lines[row - 1], file.historyX),
+    );
 
-      const lc = this.editor.lineController;
-      const screenRow = lc.getDisplayIndexForCursor(y) - lc.startIndex;
-      if (screenRow >= lc.maxLines - lc.marginLines) {
-        const targetRow = lc.startIndex + 1;
-        lc.scrollTo(targetRow);
-      }
+    const screenRow = lc.getDisplayIndexForCursor(row) - lc.startIndex;
+    if (screenRow <= lc.marginLines) {
+      lc.scrollTo(Math.max(0, lc.startIndex - Math.max(1, Math.abs(delta))));
+    } else if (screenRow >= lc.maxLines - lc.marginLines) {
+      lc.scrollTo(lc.startIndex + Math.max(1, Math.abs(delta)));
+    }
 
-      if (s) {
-        this.editor.selectController.move();
-        this.editor.selectController.isMouseDown = false;
-      }
+    if (extend) {
+      this.editor.selectController.move();
+      this.editor.selectController.isMouseDown = false;
     }
   }
 

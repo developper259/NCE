@@ -185,6 +185,7 @@ class Editor {
     this.events.init();
     this.keyBinding = new KeyBinding(this);
     this.lspController = new LspController(this);
+    this.foldingController = new FoldingController(this);
     this.savePopupManager = new SavePopup(this, this.tabManager);
     this.bottomBar = new BottomBar(this);
     this.titleBar = new TitleBar(this);
@@ -537,6 +538,7 @@ class Editor {
     this.executionButton?.destroy?.();
     this.executionManager?.destroy?.();
     this.lspController?.destroy?.();
+    this.foldingController?.destroy?.();
     this.externalFileDropController?.destroy?.();
     document.documentElement.classList.remove("nce-window-inactive");
     this.cursorController?.destroy?.();

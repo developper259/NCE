@@ -16,6 +16,11 @@ const MultiCursorController = loadGlobal(
     nextGraphemeBoundary: TextPositions.nextGraphemeBoundary,
   },
 );
+const FoldingController = loadGlobal(
+  "src/js/controller/FoldingController.js",
+  "FoldingController",
+  { TAB_TYPES: { FILE: "file" }, SETTINGS_GET: (key) => key === "editor.folding" },
+);
 const WriterController = loadGlobal(
   "src/js/controller/WriterController.js",
   "WriterController",
@@ -474,6 +479,40 @@ test("vertical cursor addition keeps preferred visual columns across tabs and sh
   assert.equal(selections.some(({ active }) => active.row === 3 && active.column === 4), true);
   assert.equal(selections.find(({ active }) => active.row === 3).preferredVisualColumn, 4);
   assert.equal(editor.multiCursorController.addCursorsVertically(-1), false);
+});
+
+test("vertical cursor additions follow visible rows across a folded parent", () => {
+  const { editor, file } = setup([
+    "function outer() {",
+    "  if (true) {",
+    "    run();",
+    "  }",
+    "}",
+    "next();",
+  ].join("\n"));
+  const folding = new FoldingController(editor);
+  editor.foldingController = folding;
+  editor.lineController.getDisplayLineCount = () => folding.getVisibleLineCount(file);
+  editor.lineController.getDisplayIndexForCursor = (row) =>
+    folding.getDisplayIndexForDocument(row - 1, file);
+  editor.lineController.getDocumentIndexForDisplay = (index) =>
+    folding.getDocumentIndexForDisplay(index, file);
+  editor.lineController.getDisplayRow = (index) => {
+    const documentIndex = folding.getDocumentIndexForDisplay(index, file);
+    return Number.isInteger(documentIndex) ? { documentIndex } : null;
+  };
+  folding.setRanges(file, [{ start: 0, endExclusive: 5 }]);
+  folding.getRangeStartingAt(0, file).collapsed = true;
+  file._foldingState.visibleFolds = null;
+  setCarets(editor, [{ row: 1, column: 0 }]);
+
+  assert.equal(editor.multiCursorController.addCursorsVertically(1), true);
+  assert.deepEqual(
+    Array.from(editor.multiCursorController.getSelections(), ({ active }) => active.row)
+      .sort((a, b) => a - b),
+    [1, 6],
+  );
+  folding.destroy();
 });
 
 test("history keeps an oversized accepted multi-cursor transaction undoable", async () => {

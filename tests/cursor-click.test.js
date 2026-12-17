@@ -45,6 +45,10 @@ function createCursor(text, options = {}) {
       : lineController.lines[index]
         ? { documentIndex: index }
         : null;
+  if (Array.isArray(options.documentIndicesForDisplay)) {
+    lineController.getDocumentIndexForDisplay = (index) =>
+      options.documentIndicesForDisplay[index] ?? null;
+  }
   lineController.getDisplayIndexForCursor = (row) => row - 1;
   lineController.getLineTop = (screenRow) => screenRow * lineHeight;
   lineController.getViewportHeight = () => 500;
@@ -115,6 +119,24 @@ test("clicking below the final line works after vertical scrolling", () => {
   assert.equal(position.column, 5);
   assert.equal(file.row, 4);
   assert.equal(file.column, 5);
+});
+
+test("clicking below a folded end-of-file block stays on its visible header", () => {
+  const source = "first\nfunction tail {\n  body\n}";
+  const visibleRows = [
+    { type: "unchanged", text: "first", documentIndex: 0 },
+    { type: "unchanged", text: "function tail {", documentIndex: 1, folded: true },
+  ];
+  const { clickAtScreenRow, file } = createCursor(source, {
+    displayRows: visibleRows,
+    documentIndicesForDisplay: [0, 1],
+  });
+
+  const position = clickAtScreenRow(4);
+
+  assert.equal(position.row, 2);
+  assert.equal(position.column, "function tail {".length);
+  assert.equal(file.row, 2);
 });
 
 test("caret viewport geometry includes the overscan window offset", () => {

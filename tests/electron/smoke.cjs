@@ -229,6 +229,17 @@ test('real Electron: AltGr characters reach the editor', { timeout: 120000 }, as
   }
 });
 
+test('real Electron: virtualized code folding keeps document rows and content intact', { timeout: 120000 }, async () => {
+  if (process.env.NCE_ELECTRON_SMOKE_EXTERNAL_ONLY === '1') return;
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nce-electron-folding-'));
+  await fs.writeFile(path.join(directory, '.nce-smoke'), '');
+  try {
+    await launchElectron(directory, 'folding');
+  } finally {
+    await removeSmokeDirectory(directory);
+  }
+});
+
 test('real Electron: Version Manager popup lifecycle', { timeout: 120000 }, async () => {
   // The planted Git fixture is a POSIX shell script; Windows coverage lives
   // in the fixture-based PackageManager suites.

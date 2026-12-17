@@ -16,6 +16,7 @@
   "js/controller/WriterController.js",
   "js/controller/IndentationGuideController.js",
   "js/controller/LineController.js",
+  "js/controller/FoldingController.js",
   "js/highlight/NSHClient.js",
   "js/controller/HighlightController.js",
   "js/controller/CursorController.js",

@@ -226,6 +226,57 @@ test("next and previous advance the counter through every match", () => {
   assert.equal(search.counter.textContent, "1/4");
 });
 
+test("search navigation reveals folded document rows and scrolls by display index", () => {
+  const { editor, search } = searchEditor("one\ntwo\nthree\nfour\nfive\nsix\nseven");
+  const calls = [];
+  let revealed = false;
+  editor.foldingController = {
+    revealDocumentLine(index) {
+      calls.push(["reveal", index]);
+      revealed = true;
+    },
+  };
+  editor.lineController = {
+    startIndex: 1,
+    maxLines: 8,
+    getDisplayIndexForDocument(index) {
+      assert.equal(revealed, true, "the fold is revealed before resolving its display row");
+      calls.push(["map", index]);
+      return 6;
+    },
+    scrollTo(index) { calls.push(["scroll", index]); },
+  };
+  editor.cursorController.setCursorPosition = (...args) => calls.push(["cursor", ...args]);
+  editor.cursorController.isRowVisible = () => false;
+  search.results = [{ row: 7, column: 0, length: 1 }];
+  search.currentIndex = 0;
+  search.refreshSelectionDOM = () => {};
+  search.updateCounter = () => {};
+
+  search.goToResult();
+
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    ["reveal", 6],
+    ["map", 6],
+    ["map", 6],
+    ["scroll", 2],
+    ["cursor", 7, 1, { focus: false }],
+  ]);
+});
+
+test("search does not treat a hidden document index as a display index", () => {
+  const { editor, search } = searchEditor("one\ntwo\nthree");
+  let scrolls = 0;
+  editor.lineController = {
+    getDisplayIndexForDocument: () => null,
+    scrollTo() { scrolls++; },
+  };
+
+  search.scrollToResult({ row: 3 });
+
+  assert.equal(scrolls, 0);
+});
+
 test("a search with no match clears the selected index", () => {
   const { search } = searchEditor("alpha beta");
   search.isOpen = true;

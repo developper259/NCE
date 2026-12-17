@@ -83,17 +83,26 @@ function makeFixture(
       offsetY: options.offsetY || 0,
       getLineHeight: () => options.lineHeight || 20,
       getViewportHeight: () => options.viewportHeight || 60,
-      getDisplayLineCount: () => lines.length,
+      getDisplayLineCount: () => options.displayDocumentIndexes?.length ?? lines.length,
       getDisplayRow(index) {
         calls.push(index);
-        const line = lines[index];
+        const documentIndex = options.displayDocumentIndexes?.[index] ?? index;
+        const line = lines[documentIndex];
         return line
-          ? { text: line.getText(), documentIndex: index }
+          ? { text: line.getText(), documentIndex }
           : null;
       },
-      getDisplayIndexForCursor(row) { return row - 1; },
+      getDisplayIndexForCursor(row) {
+        if (!options.displayDocumentIndexes) return row - 1;
+        return options.displayDocumentIndexes.indexOf(row - 1);
+      },
     },
   };
+  if (options.displayDocumentIndexes) {
+    editor.foldingController = {
+      getVisibleFolds: () => [{ start: 0, endExclusive: 3 }],
+    };
+  }
   editor.lineController.editor = editor;
   const controller = new ControllerClass(editor, canvas);
   return { controller, editor, file, canvas, calls };
@@ -154,6 +163,27 @@ test("draws every zero-based guide continuously across blank lines", () => {
   );
   assert.equal(file.lines.map((line) => line.getText()).join("\n"),
     "root\n  child\n    nested\n\n    sibling\nrootEnd");
+});
+
+test("folded document gaps split guide and active-highlight scopes", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const { controller, editor } = makeFixture(
+    "  folded header\n    hidden child\n  hidden close\n    visible child\n    visible sibling",
+    { displayDocumentIndexes: [0, 3, 4], cursorRow: 4 },
+  );
+
+  controller.refresh();
+
+  assert.deepEqual(
+    Array.from(controller.visibleRows, (row) => [row.displayIndex, row.breakBefore]),
+    [[0, false], [1, true], [2, false]],
+  );
+  const active = controller.getActiveGuideBlock(1, 2);
+  assert.equal(active.startIndex, 1, "active guide scope starts after the hidden document gap");
+  assert.equal(active.previousBoundaryIndex, null);
+  assert.equal(editor.lineController.getDisplayLineCount(), 3);
 });
 
 test("does not draw a guide on blank lines outside an indented block", () => {

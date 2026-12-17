@@ -183,6 +183,7 @@ class HighlightController {
   async changeLanguage(file, language) {
     if (file?.largeFileMode === true) {
       file.language = String(language || "plaintext").toLowerCase();
+      this.editor.foldingController?.onLanguageChanged?.(file);
       if (this.documentModes.get(file.id) !== "large-file") {
         if (this.documentModes.has(file.id)) await this.closeFile(file);
         this.documentModes.set(file.id, "large-file");
@@ -194,6 +195,7 @@ class HighlightController {
     }
     await this.invalidateFile(file);
     file.language = String(language || "plaintext").toLowerCase();
+    this.editor.foldingController?.onLanguageChanged?.(file);
     if (file === this.editor.tabManager.activeFile) {
       await this.openFile(file);
       this.editor.lineController.refresh(true);

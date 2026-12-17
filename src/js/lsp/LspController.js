@@ -47,6 +47,7 @@ class LspController {
     this.renameToken = 0;
     this.codeActionsToken = 0;
     this.symbolsToken = 0;
+    this.foldingRequestTokens = new Map();
     this.formatToken = 0;
     this.completionSession = null;
     this.autoCompletionTimer = null;
@@ -455,6 +456,7 @@ class LspController {
   }
 
   async closeFileDocument(file) {
+    this.foldingRequestTokens.set(file.id, (this.foldingRequestTokens.get(file.id) || 0) + 1);
     const record = this.documents.get(file.id);
     if (!record) return;
     await this.closeRecord(record);
@@ -591,6 +593,7 @@ class LspController {
 
   handleStatus(status) {
     this.status = status;
+    this.editor.foldingController?.onLspStatusChanged?.(status);
     this.notifyEnvironmentChange();
     this.updateDefinitionIndicator();
     this.updateProblemsStatus();
@@ -2735,6 +2738,35 @@ class LspController {
       },
     });
     return symbols;
+  }
+
+  async requestFoldingRanges(file) {
+    if (!file || !this.api || this.disposed || file.isDiffView || file.largeFileMode)
+      return null;
+    const token = (this.foldingRequestTokens.get(file.id) || 0) + 1;
+    this.foldingRequestTokens.set(file.id, token);
+    let record = this.documents.get(file.id);
+    if (!record) {
+      await this.ensureDocument(file);
+      record = this.documents.get(file.id);
+    }
+    if (!this.isRecordCurrent(file, record)) return null;
+    await this.waitForPendingChanges(file);
+    if (this.foldingRequestTokens.get(file.id) !== token ||
+        !this.isRecordCurrent(file, record)) return null;
+    const editVersion = file.editVersion;
+    const version = record.lastVersion;
+    let result;
+    try {
+      result = await this.api.foldingRanges({ path: record.path, version });
+    } catch {
+      return null;
+    }
+    if (this.foldingRequestTokens.get(file.id) !== token ||
+        file.editVersion !== editVersion || !this.isRecordCurrent(file, record) ||
+        !result?.success || result.version !== version || !Array.isArray(result.ranges))
+      return null;
+    return { ranges: result.ranges, version };
   }
 
   async workspaceSymbols() {

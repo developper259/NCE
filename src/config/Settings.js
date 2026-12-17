@@ -32,6 +32,11 @@ const DEFAULT_KEYBINDINGS = Object.freeze({
   find: "Mod+F",
   open_command: "Mod+Shift+P",
   delete_line: "Mod+Shift+K",
+  fold: "Mod+Shift+F8",
+  unfold: "Mod+Shift+F9",
+  toggle_fold: "Mod+Alt+Shift+F8",
+  fold_all: "Mod+Alt+Shift+F9",
+  unfold_all: "Mod+Alt+Shift+F10",
   select_all: "Mod+A",
   add_cursor_above: "Alt+Shift+ArrowUp",
   add_cursor_below: "Alt+Shift+ArrowDown",
@@ -84,7 +89,7 @@ const DEFAULT_KEYBINDINGS = Object.freeze({
 
 const DEFAULT_RENDERER_SETTINGS = Object.freeze({
   ui: Object.freeze({ settingsCategory: "Editor", settingsScrollTop: 0 }),
-  editor: Object.freeze({ tabWidth: 2, indentationGuides: true }),
+  editor: Object.freeze({ tabWidth: 2, indentationGuides: true, folding: true }),
   git: Object.freeze({ path: "", mainBranch: "main" }),
   files: Object.freeze({
     autoSave: false,
@@ -220,6 +225,10 @@ function SETTINGS_INITIALIZE(settings) {
         typeof settings?.editor?.indentationGuides === "boolean"
           ? settings.editor.indentationGuides
           : DEFAULT_RENDERER_SETTINGS.editor.indentationGuides,
+      folding:
+        typeof settings?.editor?.folding === "boolean"
+          ? settings.editor.folding
+          : DEFAULT_RENDERER_SETTINGS.editor.folding,
     },
     git: {
       path:
@@ -386,7 +395,7 @@ async function SETTINGS_SET(key, value) {
 
   if (
     section === "editor" &&
-    property === "indentationGuides" &&
+    (property === "indentationGuides" || property === "folding") &&
     typeof value !== "boolean"
   ) {
     return false;

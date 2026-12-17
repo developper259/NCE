@@ -35,6 +35,7 @@ export interface LspSessionCapabilities {
   formatting: boolean;
   rangeFormatting: boolean;
   documentSymbols: boolean;
+  foldingRange: boolean;
   workspaceSymbols: boolean;
   signatureHelp: boolean;
   signatureHelpTriggerCharacters: string[];
@@ -145,6 +146,7 @@ const EMPTY_CAPABILITIES: LspSessionCapabilities = {
   formatting: false,
   rangeFormatting: false,
   documentSymbols: false,
+  foldingRange: false,
   workspaceSymbols: false,
   signatureHelp: false,
   signatureHelpTriggerCharacters: [],
@@ -194,6 +196,7 @@ function normalizeCapabilities(source: Record<string, any>): LspSessionCapabilit
     formatting: supports(source.documentFormattingProvider),
     rangeFormatting: supports(source.documentRangeFormattingProvider),
     documentSymbols: supports(source.documentSymbolProvider),
+    foldingRange: supports(source.foldingRangeProvider),
     workspaceSymbols: supports(source.workspaceSymbolProvider),
     signatureHelp: supports(source.signatureHelpProvider),
     signatureHelpTriggerCharacters: signatureHelp && Array.isArray(signatureHelp.triggerCharacters)
@@ -573,6 +576,7 @@ export class LspSession implements LspServerSessionLike {
             },
           },
           formatting: { dynamicRegistration: true },
+          foldingRange: { dynamicRegistration: true, lineFoldingOnly: true },
           rangeFormatting: { dynamicRegistration: true },
           documentSymbol: { dynamicRegistration: true, hierarchicalDocumentSymbolSupport: false },
           signatureHelp: {
@@ -697,6 +701,7 @@ export class LspSession implements LspServerSessionLike {
         case "textDocument/formatting": capabilities.formatting = true; break;
         case "textDocument/rangeFormatting": capabilities.rangeFormatting = true; break;
         case "textDocument/documentSymbol": capabilities.documentSymbols = true; break;
+        case "textDocument/foldingRange": capabilities.foldingRange = true; break;
         case "textDocument/documentHighlight": capabilities.documentHighlight = true; break;
         case "textDocument/inlayHint": capabilities.inlayHints = true; break;
         case "textDocument/signatureHelp":

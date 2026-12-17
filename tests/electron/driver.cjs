@@ -125,7 +125,7 @@ app.whenReady().then(() => {
         },
       );
       traceStep("renderer initialized");
-      if (phase !== "write" && phase !== "multiwindow" && phase !== "benchmark" && phase !== "notifications" && phase !== "source-control" && phase !== "explorer-highlight" && phase !== "search" && phase !== "version-manager" && phase !== "run" && phase !== "typing" && phase !== "agent-navigation") {
+      if (phase !== "write" && phase !== "multiwindow" && phase !== "benchmark" && phase !== "notifications" && phase !== "source-control" && phase !== "explorer-highlight" && phase !== "search" && phase !== "version-manager" && phase !== "run" && phase !== "typing" && phase !== "agent-navigation" && phase !== "folding") {
         await waitForCondition(
           async () => (await run(`typeof AgentSidebar !== "undefined" &&
             editor.agentSidebar instanceof AgentSidebar &&
@@ -367,6 +367,147 @@ app.whenReady().then(() => {
           path.join(directory, "multi-cursor-benchmark.json"),
           JSON.stringify(report, null, 2),
         );
+        fs.writeFileSync(path.join(directory, `${phase}.ok`), "ok");
+        await nce.requestQuitAll();
+        return;
+      }
+      if (phase === "folding") {
+        const foldingPath = path.join(directory, "folding-smoke.js");
+        const foldingSource = [
+          "function outer() {",
+          "  const ready = true;",
+          "  if (ready) {",
+          "    run();",
+          "  }",
+          "}",
+          "const after = true;",
+        ].join("\n");
+        fs.writeFileSync(foldingPath, foldingSource);
+        assert.equal(await authorizeFile(foldingPath), foldingPath);
+        await run(`(async () => {
+          const manager = editor.tabManager;
+          const file = new FileNode(editor, manager.getNextID(), "folding-smoke.js", ${JSON.stringify(foldingPath)});
+          await manager.openFile(file);
+          return true;
+        })()`);
+        await waitForCondition(
+          async () => (await run(`editor.tabManager.activeFile?.path === ${JSON.stringify(foldingPath)} &&
+            editor.tabManager.activeFile?.isLoaded === true &&
+            Boolean(editor.foldingController.getRangeStartingAt(0))`)) === true,
+          { description: "folding fixture to open and detect its local ranges" },
+        );
+
+        const initial = await run(`(() => {
+          const file = editor.tabManager.activeFile;
+          const source = file.serializeContent();
+          const lineCount = editor.lineController.getDisplayLineCount();
+          const ordinaryLine = document.querySelector('.line-numbers .line-el[data-line="1"] .editor-fold-chevron');
+          const foldButton = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
+          return {
+            lineCount,
+            ordinaryHasChevron: ordinaryLine?.classList.contains('is-foldable') === true,
+            parentFoldable: foldButton?.classList.contains('is-foldable') === true,
+            isSaved: file.isSaved,
+            source,
+            baseX: editor.baseX,
+          };
+        })()`);
+        assert.equal(initial.lineCount, 7);
+        assert.equal(initial.ordinaryHasChevron, false);
+        assert.equal(initial.parentFoldable, true);
+        assert.equal(initial.isSaved, true);
+
+        await run(`document.querySelector('.line-numbers .line-el[data-line="2"] .editor-fold-chevron').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 5")) === true,
+          { description: "nested code block to fold" },
+        );
+        await run(`document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
+          { description: "parent code block to fold" },
+        );
+        const folded = await run(`(() => {
+          const rows = [...editor.output.children];
+          const numbers = [...document.querySelectorAll('.line-numbers .line-el')];
+          return {
+            renderedDocuments: rows.map(row => Number(row.dataset.line)),
+            renderedNumbers: numbers.map(row => row.querySelector('.editor-line-number-value')?.textContent),
+            hasEllipsis: Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]')),
+            rowGap: rows.length > 1 ? rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top : null,
+            lineHeight: editor.lineController.getLineHeight(),
+            source: editor.tabManager.activeFile.serializeContent(),
+            isSaved: editor.tabManager.activeFile.isSaved,
+            baseX: editor.baseX,
+          };
+        })()`);
+        assert.deepEqual(folded.renderedDocuments, [0, 6]);
+        assert.deepEqual(folded.renderedNumbers, ["1", "7"]);
+        assert.equal(folded.hasEllipsis, true);
+        assert.ok(Math.abs(folded.rowGap - folded.lineHeight) <= 1,
+          `folded rows are adjacent in the virtualized viewport: ${JSON.stringify(folded)}`);
+        assert.equal(folded.source, initial.source, "folding leaves document content unchanged");
+        assert.equal(folded.isSaved, true, "folding does not mark the file dirty");
+        assert.equal(folded.baseX, initial.baseX, "gutter hover and folding preserve code alignment");
+
+        await run(`editor.cursorController.setCursorPosition(1, 0); editor.keyBinding.key_arrow_down(false)`);
+        assert.deepEqual(await run(`({
+          row: editor.cursorController.row,
+          displayIndex: editor.lineController.getDisplayIndexForCursor(editor.cursorController.row),
+        })`), { row: 7, displayIndex: 1 }, "ArrowDown follows the next visible row after a folded range");
+        await run("editor.keyBinding.key_page_up(false)");
+        assert.deepEqual(await run(`({
+          row: editor.cursorController.row,
+          displayIndex: editor.lineController.getDisplayIndexForCursor(editor.cursorController.row),
+        })`), { row: 1, displayIndex: 0 }, "PageUp follows visible display rows");
+        await run("editor.keyBinding.key_page_down(false)");
+        assert.equal(await run("editor.cursorController.row"), 7,
+          "PageDown follows visible display rows");
+
+        await run(`editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 5")) === true,
+          { description: "parent block to unfold while preserving child folding" },
+        );
+        assert.equal(await run("editor.foldingController.getRangeStartingAt(2).collapsed"), true);
+        await run(`editor.output.querySelector('.editor-fold-indicator[data-fold-line="2"]').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 7")) === true,
+          { description: "nested block to unfold" },
+        );
+
+        await run(`document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
+          { description: "parent block to fold before revealing a document position" },
+        );
+        await run(`editor.searchController.input.value = "run()"; editor.searchController.onInput()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 7")) === true,
+          { description: "search result inside a folded block to reveal its parent" },
+        );
+        assert.equal(await run("editor.cursorController.row"), 4,
+          "search positions the caret on the real document row");
+        await run("editor.searchController.clearResults()");
+        await run(`document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
+          { description: "parent block to fold again before a direct cursor reveal" },
+        );
+        await run("editor.cursorController.setCursorPosition(4, 0)");
+        assert.deepEqual(await run(`({
+          row: editor.cursorController.row,
+          visibleIndex: editor.lineController.getDisplayIndexForCursor(editor.cursorController.row),
+          lineCount: editor.lineController.getDisplayLineCount(),
+          content: editor.tabManager.activeFile.serializeContent(),
+        })`), {
+          row: 4,
+          visibleIndex: 3,
+          lineCount: 7,
+          content: initial.source,
+        });
+        assert.equal(fs.readFileSync(foldingPath, "utf8"), initial.source,
+          "saved disk content remains byte-for-byte unchanged");
         fs.writeFileSync(path.join(directory, `${phase}.ok`), "ok");
         await nce.requestQuitAll();
         return;
