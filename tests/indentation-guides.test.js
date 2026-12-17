@@ -115,7 +115,7 @@ function strokeSegments(color = null) {
     });
 }
 
-test("draws zero-based guides and keeps level zero continuous across blank lines", () => {
+test("draws every zero-based guide continuously across blank lines", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
@@ -131,7 +131,7 @@ test("draws zero-based guides and keeps level zero continuous across blank lines
   );
   assert.deepEqual(
     Array.from(controller.visibleRows, (row) => controller.getDrawableGuideDepth(row)),
-    [0, 1, 2, 1],
+    [0, 1, 2, 2],
   );
   assert.equal(strokes.length, 1);
   assert.equal(strokes[0].color, "--editor-indent-guide");
@@ -141,15 +141,16 @@ test("draws zero-based guides and keeps level zero continuous across blank lines
     [40.5, 40],
     [60.5, 40],
     [40.5, 60],
+    [60.5, 60],
   ]);
   assert.deepEqual(
-    strokeSegments().filter(({ from }) => from[1] === 60),
-    [{
-      color: "--editor-indent-guide",
-      from: [40.5, 60],
-      to: [40.5, 80],
-    }],
-    "only the first guide continues through a blank row in an indented block",
+    strokeSegments().filter(({ from }) => from[1] === 60)
+      .map(({ from, to }) => [from, to]),
+    [
+      [[40.5, 60], [40.5, 80]],
+      [[60.5, 60], [60.5, 80]],
+    ],
+    "all guides shared by the surrounding rows continue through the blank row",
   );
   assert.equal(file.lines.map((line) => line.getText()).join("\n"),
     "root\n  child\n    nested\n\n    sibling\nrootEnd");
@@ -169,7 +170,7 @@ test("does not draw a guide on blank lines outside an indented block", () => {
   assert.deepEqual(strokeSegments(), []);
 });
 
-test("whitespace-only rows keep their content and retain the first guide", () => {
+test("whitespace-only rows keep their content and inherit every shared guide", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
@@ -184,12 +185,12 @@ test("whitespace-only rows keep their content and retain the first guide", () =>
   const tabBlank = controller.visibleRows[3];
   assert.equal(spaceBlank.info.blank, true);
   assert.equal(tabBlank.info.blank, true);
-  assert.equal(controller.getDrawableGuideDepth(spaceBlank), 1);
-  assert.equal(controller.getDrawableGuideDepth(tabBlank), 1);
-  assert.equal(controller.getActiveGuideDepth(), 1);
+  assert.equal(controller.getDrawableGuideDepth(spaceBlank), 4);
+  assert.equal(controller.getDrawableGuideDepth(tabBlank), 4);
+  assert.equal(controller.getActiveGuideDepth(), 4);
   for (const row of [spaceBlank, tabBlank]) {
     const blankSegments = strokeSegments().filter(({ from }) => from[1] === row.top);
-    assert.deepEqual(blankSegments.map(({ from }) => from[0]), [40.5]);
+    assert.deepEqual(blankSegments.map(({ from }) => from[0]), [40.5, 60.5, 80.5, 100.5]);
   }
   assert.equal(file.lines.map((line) => line.getText()).join("\n"),
     `root\n${" ".repeat(8)}child\n${" ".repeat(4)}\n\t\t\n${" ".repeat(8)}sibling`);
@@ -197,13 +198,13 @@ test("whitespace-only rows keep their content and retain the first guide", () =>
   strokes.length = 0;
   editor.cursorController.row = 4;
   controller.refreshActive();
-  assert.equal(controller.getActiveGuideDepth(), 1);
+  assert.equal(controller.getActiveGuideDepth(), 4);
   assert.deepEqual(
     strokeSegments("--editor-indent-guide-active")
       .filter(({ from }) => from[1] === tabBlank.top)
       .map(({ from }) => from[0]),
-    [40.5],
-    "the first guide stays active across a tabs-only cursor row",
+    [100.5],
+    "the active innermost guide stays continuous across a tabs-only cursor row",
   );
 });
 
@@ -359,13 +360,13 @@ test("an outer active guide continues through its child block while a child guid
   assert.ok(strokeSegments("--editor-indent-guide").some(({ from }) => from[1] === 80));
 });
 
-test("blank cursor rows keep the first guide continuous and active", () => {
+test("multiple blank cursor rows keep shared guides continuous and active", () => {
   tabWidth = 2;
   enabled = true;
   strokes.length = 0;
-  const { controller } = makeFixture(
-    ["root", "for item in items:", "    ", "    first", "", "    second", "after"].join("\n"),
-    { cursorRow: 3, viewportHeight: 140 },
+  const { controller, editor } = makeFixture(
+    ["root", "for item in items:", "    first", "", "    ", "    second", "after"].join("\n"),
+    { cursorRow: 3, cursorColumn: 1, viewportHeight: 140 },
   );
 
   controller.refresh();
@@ -375,15 +376,90 @@ test("blank cursor rows keep the first guide continuous and active", () => {
   assert.equal(blankRows.length, 2);
   for (const row of blankRows) {
     assert.deepEqual(
-      strokeSegments().filter(({ from }) => from[1] === row.top)
+      strokeSegments("--editor-indent-guide").filter(({ from }) => from[1] === row.top)
         .map(({ from }) => from[0]),
-      [40.5],
-      "empty and whitespace-only rows retain the first guide",
+      [60.5],
+      "the non-active nested guide remains continuous through both blank rows",
     );
+    assert.ok(strokeSegments("--editor-indent-guide-active").some(
+      ({ from }) => from[0] === 40.5 && from[1] === row.top,
+    ));
   }
-  assert.ok(strokeSegments("--editor-indent-guide-active").some(
-    ({ from }) => from[0] === 40.5 && from[1] === 40,
-  ));
+  assert.ok(blankRows.every((row) => strokeSegments("--editor-indent-guide-active").some(
+    ({ from }) => from[0] === 40.5 && from[1] === row.top,
+  )), "zero-based guide level 0 remains active through the whole blank run");
+
+  strokes.length = 0;
+  editor.cursorController.column = 4;
+  controller.refreshActive();
+  assert.equal(controller.getActiveGuideDepth(), 2);
+  assert.ok(blankRows.every((row) => strokeSegments("--editor-indent-guide-active").some(
+    ({ from }) => from[0] === 60.5 && from[1] === row.top,
+  )), "the nested active guide remains continuous through the whole blank run");
+});
+
+test("blank guides stop at the next dedent and update when indentation changes", () => {
+  tabWidth = 2;
+  enabled = true;
+  strokes.length = 0;
+  const source = [
+    "root",
+    "  outer",
+    "    nested",
+    "        ",
+    "    sibling",
+    "  outer sibling",
+    "",
+    "root end",
+  ].join("\n");
+  const { controller, file } = makeFixture(source, { viewportHeight: 180 });
+
+  controller.refresh();
+
+  let nestedGap = controller.visibleRows[3];
+  const outerGap = controller.visibleRows[6];
+  assert.equal(nestedGap.depth, 2);
+  assert.equal(controller.getDrawableGuideDepth(nestedGap), 2);
+  assert.equal(outerGap.depth, 0);
+  assert.equal(controller.getDrawableGuideDepth(outerGap), 0);
+  assert.deepEqual(
+    strokeSegments().filter(({ from }) => from[1] === nestedGap.top)
+      .map(({ from }) => from[0]),
+    [40.5, 60.5],
+    "both levels continue when the surrounding nested rows share them",
+  );
+  assert.deepEqual(
+    strokeSegments().filter(({ from }) => from[1] === outerGap.top),
+    [],
+    "no guide extends past the block's dedent",
+  );
+
+  file.lines[4].setText("  sibling");
+  controller.invalidateAt(4);
+  strokes.length = 0;
+  controller.refresh();
+  nestedGap = controller.visibleRows[3];
+  assert.equal(nestedGap.depth, 1);
+  assert.deepEqual(
+    strokeSegments().filter(({ from }) => from[1] === nestedGap.top)
+      .map(({ from }) => from[0]),
+    [40.5],
+    "the inner guide stops when the following row dedents by one level",
+  );
+
+  file.lines[4].setText("root sibling");
+  controller.invalidateAt(4);
+  strokes.length = 0;
+  controller.refresh();
+  nestedGap = controller.visibleRows[3];
+  assert.equal(nestedGap.depth, 0);
+  assert.deepEqual(
+    strokeSegments().filter(({ from }) => from[1] === nestedGap.top),
+    [],
+    "all guides stop when the following row dedents to level zero",
+  );
+  assert.equal(file.lines.map((line) => line.getText()).join("\n"),
+    source.replace("    sibling", "root sibling"));
 });
 
 test("editing an indentation boundary invalidates the cached active block", () => {

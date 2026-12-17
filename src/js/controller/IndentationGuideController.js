@@ -232,14 +232,6 @@ class IndentationGuideController {
     return run;
   }
 
-  getResolvedBlankDepth(info, run) {
-    const deepestNeighbor = Math.max(run.previousDepth ?? 0, run.nextDepth ?? 0);
-    const explicitDepth = info.depth > 0 && deepestNeighbor > 0
-      ? Math.min(info.depth, deepestNeighbor)
-      : 0;
-    return Math.max(run.depth, explicitDepth);
-  }
-
   invalidateAt(documentIndex) {
     const lineController = this.getLineController();
     if (!Number.isInteger(documentIndex)) return;
@@ -404,10 +396,9 @@ class IndentationGuideController {
         rows[last].displayIndex,
       );
       for (let index = first; index <= last; index++) {
-        // Whitespace on a blank row is real document content, so use it as
-        // context without changing it. The surrounding rows still provide a
-        // floor for empty rows that contain no indentation characters.
-        rows[index].depth = this.getResolvedBlankDepth(rows[index].info, run);
+        // Blank-row whitespace stays untouched and cannot extend guides past
+        // the depth resolved from surrounding non-blank rows.
+        rows[index].depth = run.depth;
         const key = rows[index].info?.key;
         const info = key && this.lineInfoCache.get(key);
         if (info) info.blankRun = run;
@@ -419,13 +410,9 @@ class IndentationGuideController {
   }
 
   getDrawableGuideDepth(row) {
-    const depth = row?.depth || 0;
-    // Depth is a guide count. Rendering uses zero-based indexes, so a line
-    // with one indentation level draws level 0 at the start of its indent.
-    if (!depth) return 0;
-    // Keep the first guide continuous through blank rows in an indented block.
-    if (row.info?.blank) return 1;
-    return depth;
+    // Depth is a guide count; blank rows draw every level inferred from their
+    // surrounding non-blank rows, including zero-based guide level 0.
+    return row?.depth || 0;
   }
 
   getActiveGuideContext() {
@@ -440,10 +427,7 @@ class IndentationGuideController {
     const info = visibleRow?.info || this.getRowInfo(displayIndex);
     if (!info) return null;
     const rowDepth = visibleRow?.depth ?? (info.blank
-      ? this.getResolvedBlankDepth(
-        info,
-        this.resolveBlankRun(displayIndex, displayIndex),
-      )
+      ? this.resolveBlankRun(displayIndex, displayIndex).depth
       : info.depth);
     const row = visibleRow || { info, depth: rowDepth };
     const depth = this.getDrawableGuideDepth(row);
