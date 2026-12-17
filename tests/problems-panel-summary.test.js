@@ -244,3 +244,31 @@ test("a zero count is not coloured, so an empty severity stays quiet", () => {
   assert.equal(items[2].dataset.count, undefined);
   assert.equal(items[3].dataset.count, undefined);
 });
+
+// The server name ("Pyright", "TypeScript") used to trail on the right of every
+// row via diagnostic.source. It identifies the tool, not the problem, and
+// repeated the same word down a whole file. The row keeps the position and the
+// diagnostic code, which is the part a reader can act on.
+test("a problem row does not repeat the server name on the right", () => {
+  const { panel } = createPanel();
+  panel.render([{
+    path: "/ws/a.py",
+    uri: "file:///ws/a.py",
+    diagnostics: [
+      {
+        severity: 1,
+        message: "Undefined variable",
+        source: "Pyright",
+        code: "reportUndefinedVariable",
+        range: { start: { line: 3, character: 7 } },
+      },
+    ],
+  }]);
+
+  const rows = panel.list.children.filter((child) => child.className?.startsWith("problem-row"));
+  assert.equal(rows.length, 1);
+  const meta = rows[0].children.find((child) => child.className === "problem-meta");
+  assert.ok(meta, "the row still carries a meta segment");
+  assert.equal(meta.textContent, "4:8 \u00B7 reportUndefinedVariable");
+  assert.ok(!meta.textContent.includes("Pyright"), "the server name is gone");
+});

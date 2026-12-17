@@ -230,10 +230,11 @@ class ProblemsPanel {
     const relative = root && entry.path.startsWith(root)
       ? entry.path.slice(root.length).replace(/^[\\/]/, "")
       : entry.path;
-    // The group already names the file, so the row only needs the position,
-    // plus the source and code when the server sent them.
+    // The group already names the file, so the row only needs the position.
+    // The server name ("Pyright", "TypeScript") used to trail on the right of
+    // every row: it identifies the tool, not the problem, and repeated the same
+    // word down a whole file. The diagnostic code stays: it is actionable.
     const parts = [`${start.line + 1}:${start.character + 1}`];
-    if (diagnostic.source) parts.push(diagnostic.source);
     if (diagnostic.code !== undefined && diagnostic.code !== null) parts.push(String(diagnostic.code));
     meta.textContent = parts.join(" \u00B7 ");
     meta.title = `${relative}:${start.line + 1}:${start.character + 1}`;
