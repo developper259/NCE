@@ -437,6 +437,7 @@ test("diagnostics isolate servers, clear empty sets and reject stale versions", 
     range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
     message: "problem",
     severity: 1,
+    source: "typescript",
   };
   assert.equal(store.publish("file:///a.ts", "a", 2, [diagnostic]), true);
   assert.equal(store.publish("file:///a.ts", "b", 1, [diagnostic]), true);
@@ -445,6 +446,7 @@ test("diagnostics isolate servers, clear empty sets and reject stale versions", 
   assert.equal(aggregate.length, 1);
   assert.equal(aggregate[0].diagnostics.length, 2);
   assert.deepEqual(aggregate[0].diagnostics.map((entry) => entry.serverName).sort(), ["Server A", "Server B"]);
+  assert.deepEqual(aggregate[0].diagnostics.map((entry) => entry.source), ["typescript", "typescript"]);
   assert.equal(store.publish("file:///a.ts", "a", 3, []), true);
   assert.equal(store.aggregate()[0].diagnostics.length, 1);
   assert.equal(store.clearServer("b"), true);

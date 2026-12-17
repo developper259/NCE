@@ -459,18 +459,49 @@ module.exports = async function exerciseUI() {
   problemsPanel.render([{
     path: `${editor.fileExplorer.rootPath}/main.ts`,
     uri: 'file:///main.ts',
-    diagnostics: [{
-      severity: 1,
-      message: 'Type error',
-      source: 'typescript',
-      serverName: 'typescript-language-server',
-      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
-    }],
+    diagnostics: [
+      {
+        severity: 1,
+        message: 'Type error',
+        source: 'typescript',
+        serverName: 'typescript-language-server',
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+      },
+      {
+        severity: 2,
+        message: 'Unused variable',
+        source: 'eslint',
+        serverName: 'eslint-language-server',
+        code: 'no-unused-vars',
+        range: { start: { line: 1, character: 2 }, end: { line: 1, character: 8 } },
+      },
+    ],
   }]);
-  const problemMeta = problemsPanel.list.querySelector('.problem-meta')?.textContent || '';
+  const problemRows = Array.from(problemsPanel.list.querySelectorAll('.problem-row'));
+  const problemMetas = problemRows.map((row) =>
+    row.querySelector('.problem-meta')?.textContent || '',
+  );
   check(
-    problemMeta === '1:1 · typescript' && !problemMeta.includes('typescript-language-server'),
-    'Problems hide the language server name',
+    problemMetas.length === 2 && problemMetas[0] === '1:1',
+    'Problems show the position without a code when the diagnostic has none',
+  );
+  check(
+    !problemMetas[0].includes('typescript') &&
+      !problemMetas[0].includes('typescript-language-server'),
+    'Problems metadata omits diagnostic.source and diagnostic.serverName',
+  );
+  check(
+    problemMetas[1] === '2:3 · no-unused-vars' &&
+      !problemMetas[1].includes('eslint') &&
+      !problemMetas[1].includes('eslint-language-server'),
+    'Problems keep the diagnostic code and position without source or server name',
+  );
+  check(
+    problemsPanel.lastEntries[0].diagnostic.source === 'typescript' &&
+      problemsPanel.lastEntries[0].diagnostic.serverName === 'typescript-language-server' &&
+      problemsPanel.lastEntries[1].diagnostic.source === 'eslint' &&
+      problemsPanel.lastEntries[1].diagnostic.serverName === 'eslint-language-server',
+    'Problems retain source and serverName on their internal diagnostic entries',
   );
   const settingsView = editor.getSettingsView();
   const settingsCategories = Array.from(

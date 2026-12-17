@@ -245,11 +245,9 @@ test("a zero count is not coloured, so an empty severity stays quiet", () => {
   assert.equal(items[3].dataset.count, undefined);
 });
 
-// The server name ("Pyright", "TypeScript") used to trail on the right of every
-// row via diagnostic.source. It identifies the tool, not the problem, and
-// repeated the same word down a whole file. The row keeps the position and the
-// diagnostic code, which is the part a reader can act on.
-test("a problem row does not repeat the server name on the right", () => {
+// Diagnostic source and serverName stay in the model for other consumers, but
+// the Problems row metadata only shows position and, when available, code.
+test("problem metadata shows position and code without source or server names", () => {
   const { panel } = createPanel();
   panel.render([{
     path: "/ws/a.py",
@@ -259,16 +257,35 @@ test("a problem row does not repeat the server name on the right", () => {
         severity: 1,
         message: "Undefined variable",
         source: "Pyright",
-        code: "reportUndefinedVariable",
+        serverName: "Pyright Language Server",
         range: { start: { line: 3, character: 7 } },
+      },
+      {
+        severity: 2,
+        message: "Unused variable",
+        source: "eslint",
+        serverName: "ESLint Language Server",
+        code: "no-unused-vars",
+        range: { start: { line: 5, character: 2 } },
       },
     ],
   }]);
 
   const rows = panel.list.children.filter((child) => child.className?.startsWith("problem-row"));
-  assert.equal(rows.length, 1);
-  const meta = rows[0].children.find((child) => child.className === "problem-meta");
-  assert.ok(meta, "the row still carries a meta segment");
-  assert.equal(meta.textContent, "4:8 \u00B7 reportUndefinedVariable");
-  assert.ok(!meta.textContent.includes("Pyright"), "the server name is gone");
+  assert.equal(rows.length, 2);
+  const [withoutCode, withCode] = rows.map((row) =>
+    row.children.find((child) => child.className === "problem-meta"),
+  );
+  assert.ok(withoutCode && withCode, "both rows still carry a meta segment");
+  assert.equal(withoutCode.textContent, "4:8");
+  assert.ok(!withoutCode.textContent.includes("Pyright"));
+  assert.ok(!withoutCode.textContent.includes("Pyright Language Server"));
+  assert.equal(withCode.textContent, "6:3 \u00B7 no-unused-vars");
+  assert.ok(!withCode.textContent.includes("eslint"));
+  assert.ok(!withCode.textContent.includes("ESLint Language Server"));
+
+  assert.equal(panel.lastEntries[0].diagnostic.source, "Pyright");
+  assert.equal(panel.lastEntries[0].diagnostic.serverName, "Pyright Language Server");
+  assert.equal(panel.lastEntries[1].diagnostic.source, "eslint");
+  assert.equal(panel.lastEntries[1].diagnostic.serverName, "ESLint Language Server");
 });
