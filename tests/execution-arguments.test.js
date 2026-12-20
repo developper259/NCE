@@ -139,7 +139,7 @@ test("the dialog refuses to open with no file", async () => {
 
 // ---- Run in Terminal ------------------------------------------------------
 
-function makeLauncher({ shell = "bash", describe } = {}) {
+function makeLauncher({ shell = "bash", describe, build } = {}) {
   const document = createDocument();
   const window = createWindow();
   const Launcher = loadGlobals(RUN_SCRIPTS, "RunTerminalLauncher", { document, window });
@@ -160,6 +160,11 @@ function makeLauncher({ shell = "bash", describe } = {}) {
           args: ["main.py", "--port", "3000"],
           cwd: "/project",
         };
+      },
+      async buildTerminalCommandLine(request) {
+        calls.push(["build", request]);
+        if (build) return build(request);
+        return { ok: true, command: "'python' 'main.py' '--port' '3000'" };
       },
       async writeTerminalSession(sessionId, workspaceKey, data) {
         calls.push(["write", sessionId, workspaceKey, data]);
@@ -215,65 +220,40 @@ test("Run in Terminal writes the command into the existing session", async () =>
   assert.match(write[3], /main\.py/);
   // A trailing carriage return is what actually runs it.
   assert.equal(write[3].endsWith("\r"), true);
+  const build = calls.find(([name]) => name === "build");
+  assert.ok(build);
+  assert.equal(build[1].shell, "bash");
+  assert.deepEqual(build[1].args, ["main.py", "--port", "3000"]);
   // No second terminal was created for the same run.
   assert.equal(calls.some(([name]) => name === "createTerminal"), false);
 });
 
-test("a path with spaces survives being typed into a POSIX shell", () => {
-  const { launcher } = makeLauncher();
-  const line = launcher.buildCommandLine(
-    { executable: "python", args: ["my script.py"], cwd: "/home/me/My Files" },
-    "bash",
-  );
-  assert.equal(line, `cd '/home/me/My Files' && 'python' 'my script.py'`);
+test("Run in Terminal never writes when the main process refuses command construction", async () => {
+  const { launcher, calls } = makeLauncher({
+    build: async () => ({
+      ok: false,
+      error: { code: "UNSUPPORTED_SHELL", message: "This terminal shell is not supported for generated commands." },
+    }),
+  });
+  const result = await launcher.launch();
+  assert.equal(result.success, false);
+  assert.equal(result.code, "UNSUPPORTED_SHELL");
+  assert.equal(calls.some(([name]) => name === "write"), false);
 });
 
-test("a path with spaces survives PowerShell quoting", () => {
-  const { launcher } = makeLauncher();
-  const line = launcher.buildCommandLine(
-    { executable: "python.exe", args: ["C:\\My Files\\main.py"], cwd: "C:\\My Files" },
-    "powershell",
-  );
-  // `&` is the call operator: without it PowerShell reads `'python.exe'` as a
-  // string literal and fails with a ParserError instead of running anything.
-  // `-LiteralPath` stops a bracket or wildcard in the directory being expanded.
-  assert.equal(
-    line,
-    `Set-Location -LiteralPath 'C:\\My Files'; & 'python.exe' 'C:\\My Files\\main.py'`,
-  );
-});
+test("Run in Terminal refuses a missing or failed command-builder IPC without fallback", async () => {
+  const missing = makeLauncher();
+  delete missing.editor.api.buildTerminalCommandLine;
+  const refused = await missing.launcher.launch();
+  assert.equal(refused.success, false);
+  assert.equal(refused.code, "COMMAND_BUILDER_UNAVAILABLE");
+  assert.equal(missing.calls.some(([name]) => name === "write"), false);
 
-test("a PowerShell command line is a real invocation, not a string literal", () => {
-  const { launcher } = makeLauncher();
-  const line = launcher.buildCommandLine(
-    {
-      executable: "C:\\Users\\me\\AppData\\Local\\NCE\\resources\\internal-node\\24.22.3\\node.exe",
-      args: ["eyfge.js"],
-      cwd: "C:\\Users\\me\\Documents\\test",
-    },
-    "pwsh.exe",
-  );
-  // The exact shape of the bug this replaces:
-  //   Set-Location 'C:\...'; 'node' 'eyfge.js'
-  // which PowerShell parses as two strings and a ParserError.
-  assert.equal(
-    line,
-    "Set-Location -LiteralPath 'C:\\Users\\me\\Documents\\test'; & 'C:\\Users\\me\\AppData\\Local\\NCE\\resources\\internal-node\\24.22.3\\node.exe' 'eyfge.js'",
-  );
-});
-
-test("a single quote in an argument cannot break out of PowerShell quoting", () => {
-  const { launcher } = makeLauncher();
-  const quoted = launcher.quoteArgument("it's; Remove-Item C:\\ /r", "pwsh");
-  // PowerShell escapes a literal quote by doubling it, so the semicolon stays
-  // inside the string and never becomes a statement separator.
-  assert.equal(quoted, "'it''s; Remove-Item C:\\ /r'");
-});
-
-test("a single quote in an argument cannot break out of POSIX quoting", () => {
-  const { launcher } = makeLauncher();
-  const quoted = launcher.quoteArgument("it's; rm -rf /", "bash");
-  assert.equal(quoted, `'it'\\''s; rm -rf /'`);
+  const unavailable = makeLauncher({ build: async () => { throw new Error("IPC disconnected"); } });
+  const failed = await unavailable.launcher.launch();
+  assert.equal(failed.success, false);
+  assert.equal(failed.code, "COMMAND_BUILD_FAILED");
+  assert.equal(unavailable.calls.some(([name]) => name === "write"), false);
 });
 
 test("Run in Terminal refuses a file that cannot run", async () => {
