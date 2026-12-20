@@ -4,6 +4,10 @@ class LanguageEnvironmentPopover {
     this.anchor = anchor;
     this.open = false;
     this.busy = new Set();
+    this.packageOperations = new Map();
+    this.componentOperations = new Map();
+    this.operationEventVersion = 0;
+    this.destroyed = false;
     this.lastRender = "";
     this.ui = null;
     this.currentLanguage = null;
@@ -26,12 +30,8 @@ class LanguageEnvironmentPopover {
     window.addEventListener("resize", this.resize);
     this.unsubscribeLsp = editor.lspController?.onEnvironmentChange?.(() => this.refresh());
     this.unsubscribeTab = editor.tabManager?.onActiveTabChange?.(() => this.refresh());
-    this.unsubscribeInventory = editor.api?.versionManager?.onEvent?.((event) => {
-      if (event?.type === "inventory-changed" || event?.type === "component-operation") {
-        editor.runAction?.invalidateRuntimeAnswers?.();
-        this.refresh();
-      }
-    });
+    this.unsubscribeInventory = editor.api?.versionManager?.onEvent?.((event) => this.handleVersionManagerEvent(event));
+    void this.loadPackageOperations();
     this.refresh();
   }
 
@@ -62,12 +62,49 @@ class LanguageEnvironmentPopover {
     return true;
   }
   destroy() {
+    this.destroyed = true;
     this.close();
     document.removeEventListener("pointerdown", this.clickOutside, true);
     window.removeEventListener("keydown", this.keyDown, true);
     window.removeEventListener("resize", this.resize);
     this.unsubscribeLsp?.(); this.unsubscribeTab?.(); this.unsubscribeInventory?.();
     this.element.remove();
+  }
+  async loadPackageOperations() {
+    try {
+      const eventVersion = this.operationEventVersion;
+      const state = await this.editor.api?.versionManager?.getState?.();
+      if (this.destroyed || eventVersion !== this.operationEventVersion || !Array.isArray(state?.operations)) return;
+      this.packageOperations.clear();
+      for (const operation of state.operations) {
+        if (operation?.state === "running" && typeof operation.packageId === "string")
+          this.packageOperations.set(operation.packageId, operation);
+      }
+      this.refresh();
+    } catch { /* Live operation events still update the popover when state is unavailable. */ }
+  }
+  handleVersionManagerEvent(event) {
+    if (event?.type === "inventory-changed") {
+      this.editor.runAction?.invalidateRuntimeAnswers?.();
+      this.refresh();
+      return;
+    }
+    if (event?.type === "operation") {
+      this.operationEventVersion += 1;
+      const operation = event.operation;
+      if (typeof operation?.packageId !== "string") return;
+      if (operation.state === "running") this.packageOperations.set(operation.packageId, operation);
+      else this.packageOperations.delete(operation.packageId);
+      this.refresh();
+      return;
+    }
+    if (event?.type === "component-operation") {
+      this.operationEventVersion += 1;
+      if (typeof event.packageId !== "string") return;
+      if (event.state === "running") this.componentOperations.set(event.packageId, event);
+      else this.componentOperations.delete(event.packageId);
+      this.refresh();
+    }
   }
   position() {
     if (!this.open) return;
@@ -98,12 +135,19 @@ class LanguageEnvironmentPopover {
     const language = String(file.language).toLowerCase();
     const label = this.editor.bottomBar?.getLanguageLabel(language) || language;
     const runtime = this.editor.runAction?.getRuntimeStatus?.(file) || { state: "unknown" };
-    const lsp = this.editor.lspController?.getLanguageEnvironment?.(file) || { state: "unknown", servers: [] };
+    const environment = this.editor.lspController?.getLanguageEnvironment?.(file) || { state: "unknown", servers: [] };
+    const lsp = { ...environment, servers: (environment.servers || []).map((server) => {
+      const operation = server.packageId && (this.packageOperations.get(server.packageId) || this.componentOperations.get(server.packageId));
+      return operation?.state === "running" ? { ...server, state: "installing" } : server;
+    }) };
     const values = [label, runtime.state, runtime.available, runtime.canRetry, runtime.label, runtime.version, runtime.source,
       runtime.executable, runtime.reason, runtime.expectedPath,
       ...lsp.servers.flatMap((server) => [server.id, server.name, server.state, server.error,
-        server.source, server.installable, server.attached, server.root,
-        server.progress?.message, server.progress?.percentage])];
+        server.source, server.installable, server.packageId, server.unavailableReason, server.attached, server.root,
+        server.progress?.message, server.progress?.percentage,
+        this.packageOperations.get(server.packageId)?.progress?.percentage,
+        this.packageOperations.get(server.packageId)?.progress?.message,
+        this.componentOperations.get(server.packageId)?.message])];
     const health = this.health(runtime, lsp);
     const fingerprint = JSON.stringify([file.path, language, values, health, [...this.busy].sort()]);
     this.anchor.dataset.state = health;
@@ -118,9 +162,9 @@ class LanguageEnvironmentPopover {
   health(runtime, lsp) {
     const runtimeState = runtime.state || (runtime.available === true ? "available" : "unknown");
     const states = [runtimeState, ...(lsp.servers || []).map((server) => server.state)];
-    if (states.includes("error")) return "error";
-    if (states.includes("checking") || states.includes("starting") || states.includes("initializing") || states.includes("indexing")) return "checking";
-    if (states.some((state) => ["not-installed", "invalid-configuration", "installed-inactive", "not-attached", "stopped"].includes(state))) return "attention";
+    if (states.includes("error") || states.includes("installation-corrupt")) return "error";
+    if (states.includes("checking") || states.includes("starting") || states.includes("initializing") || states.includes("indexing") || states.includes("installing")) return "checking";
+    if (states.some((state) => ["invalid-configuration", "dependency-missing", "installed-inactive", "not-attached", "stopped"].includes(state))) return "attention";
     if (states.some((state) => ["unknown", "unavailable", "disabled", "unsupported"].includes(state))) return "unknown";
     const applicable = states.filter((state) => state !== "not-applicable");
     if (applicable.length && applicable.every((state) => state === "available" || state === "ready")) return "ready";
@@ -129,8 +173,9 @@ class LanguageEnvironmentPopover {
   stateLabel(state) {
     return ({ available: "Available", checking: "Checking…", "not-installed": "Not installed",
       "invalid-configuration": "Invalid configuration", unsupported: "Unsupported", "not-applicable": "Not applicable",
-      unavailable: "Unavailable", unknown: "Unable to verify", ready: "Ready", starting: "Starting…",
+      unavailable: "Unavailable", unknown: "Unable to verify", ready: "Ready", installing: "Installing…", starting: "Starting…",
       initializing: "Initializing…", indexing: "Indexing", "installed-inactive": "Installed · inactive", "not-attached": "Not attached to document",
+      "installation-corrupt": "Installation corrupted", "dependency-missing": "Dependency missing",
       disabled: "Disabled", stopped: "Stopped", error: "Unable to start" })[state] || "Unknown";
   }
   render(file, label, runtime, lsp) {
@@ -160,16 +205,27 @@ class LanguageEnvironmentPopover {
 
     const server = lsp.servers?.[0] || null;
     if (server) {
-      const state = server.progress ? "indexing" :
+      const packageOperation = server.packageId ? this.packageOperations?.get(server.packageId) : null;
+      const componentOperation = server.packageId ? this.componentOperations?.get(server.packageId) : null;
+      const installOperation = packageOperation || componentOperation || null;
+      const installing = installOperation?.state === "running";
+      const state = installing ? "installing" : server.progress ? "indexing" :
         server.state === "ready" && !server.attached ? "not-attached" : server.state;
       const progress = server.progress;
-      const progressText = progress
+      const installProgress = installOperation?.progress;
+      const installText = installing
+        ? Number.isFinite(installProgress?.percentage)
+          ? `Installing ${Math.round(installProgress.percentage)}%`
+          : ["Installing…", installProgress?.message || installOperation?.message].filter(Boolean).join(" · ")
+        : "";
+      const progressText = installing ? installText : progress
         ? Number.isFinite(progress.percentage)
           ? `Indexing ${progress.percentage}%`
           : ["Indexing", progress.message].filter(Boolean).join(" · ")
         : this.stateLabel(state);
       const error = typeof server.error === "string" ? server.error : "";
-      const detail = [error, server.root, server.executable, progress?.message]
+      const detail = [installing ? installProgress?.message || installOperation?.message : error,
+        server.root, server.executable, progress?.message]
         .filter((value) => typeof value === "string" && value.trim()).join("\n");
       this.updateRow(this.ui.server, {
         visible: true,
@@ -253,10 +309,10 @@ class LanguageEnvironmentPopover {
   }
   statusIcon(state) {
     if (state === "available" || state === "ready") return { name: "fi-rr-check-circle", spinning: false };
-    if (["not-installed", "invalid-configuration", "disabled", "installed-inactive", "not-attached", "unsupported"].includes(state))
+    if (["invalid-configuration", "dependency-missing", "disabled", "installed-inactive", "not-attached", "unsupported"].includes(state))
       return { name: "fi-rr-triangle-warning", spinning: false };
-    if (state === "error") return { name: "fi-rr-cross-circle", spinning: false };
-    if (["checking", "starting", "initializing", "indexing"].includes(state))
+    if (["error", "installation-corrupt"].includes(state)) return { name: "fi-rr-cross-circle", spinning: false };
+    if (["checking", "installing", "starting", "initializing", "indexing"].includes(state))
       return { name: "fi-rr-refresh", spinning: true };
     return { name: "fi-rr-minus-circle", spinning: false };
   }
@@ -272,7 +328,11 @@ class LanguageEnvironmentPopover {
   }
   serverAction(server, state, language) {
     if (state === "not-installed" && server.installable === true)
-      return { kind: "install", label: "Install Language Server", icon: "fi-rr-download", run: () => this.manage(language) };
+      return { kind: "install", label: "Download Language Server", icon: "fi-rr-download", run: () => this.manage(language) };
+    if (state === "invalid-configuration")
+      return { kind: "configure", label: "Configure Language Server", icon: "fi-rr-settings", run: () => this.configureLanguageServer() };
+    if (["installation-corrupt", "dependency-missing"].includes(state) && server.installable === true)
+      return { kind: "repair", label: "Repair Language Server", icon: "fi-rr-rotate-right", run: () => this.manage(language) };
     if (state === "disabled")
       return { kind: "enable", label: "Enable Language Server", icon: "fi-rr-play", disabled: this.busy.has(server.id), run: () => this.enableServer(server) };
     if (["ready", "error", "stopped"].includes(state))
@@ -288,6 +348,10 @@ class LanguageEnvironmentPopover {
   async configureRuntime(language) {
     this.close();
     await this.editor.openSettings?.("Run");
+  }
+  async configureLanguageServer() {
+    this.close();
+    await this.editor.openSettingsJson?.();
   }
   async enableServer(server) {
     if (this.busy.has(server.id)) return;

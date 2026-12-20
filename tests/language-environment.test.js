@@ -60,16 +60,54 @@ test("LSP environment distinguishes installed inactive, unattached, disabled, an
   assert.equal(unattached.getLanguageEnvironment(file).servers[0].state, "not-attached");
   const disabled = controllerFor(file, [{ ...definition, enabled: false }], []);
   assert.equal(disabled.getLanguageEnvironment(file).servers[0].state, "disabled");
-  const missing = controllerFor(file, [{ ...definition, available: false }], []);
+  const missing = controllerFor(file, [{ ...definition, available: false, installable: true, unavailableReason: "not-installed" }], []);
   assert.equal(missing.getLanguageEnvironment(file).servers[0].state, "not-installed");
   const invalidConfiguration = controllerFor(file, [{
-    ...definition, available: false, configured: true, error: "Configured executable is missing.",
+    ...definition, available: false, configured: true, unavailableReason: "configuration-invalid", error: "Configured executable is missing.",
   }], []);
-  assert.equal(invalidConfiguration.getLanguageEnvironment(file).servers[0].state, "error");
+  assert.equal(invalidConfiguration.getLanguageEnvironment(file).servers[0].state, "invalid-configuration");
   const configurationRequired = controllerFor(file, [{
-    ...definition, available: false, requiresConfiguration: true,
+    ...definition, available: false, requiresConfiguration: true, unavailableReason: "configuration-required",
   }], []);
   assert.equal(configurationRequired.getLanguageEnvironment(file).servers[0].state, "invalid-configuration");
+});
+
+test("an old failed attempt cannot override confirmed absence of the server", () => {
+  const file = { id: 21, path: "/work/app/main.py", language: "python" };
+  const server = {
+    id: "pyright", name: "Pyright", languages: ["python"], enabled: true,
+    available: false, installable: true, packageId: "pyright", unavailableReason: "not-installed",
+    error: "Executable not found",
+  };
+  const staleSession = {
+    serverId: "pyright", root: "/work/app", state: "failed", error: "Executable not found",
+  };
+  const controller = controllerFor(file, [server], [staleSession]);
+  const status = controller.getLanguageEnvironment(file).servers[0];
+  assert.equal(status.state, "not-installed");
+  assert.equal(status.error, null);
+  assert.equal(status.installable, true);
+});
+
+test("unavailable resolver causes remain distinct from launch failures", () => {
+  const file = { id: 22, path: "/work/app/main.py", language: "python" };
+  const cases = [
+    ["installation-corrupt", "installation-corrupt"],
+    ["dependency-missing", "dependency-missing"],
+    ["executable-not-found", "unavailable"],
+  ];
+  for (const [unavailableReason, expected] of cases) {
+    const controller = controllerFor(file, [{
+      id: "pyright", name: "Pyright", languages: ["python"], enabled: true, available: false,
+      installable: true, unavailableReason, error: `Reason: ${unavailableReason}`,
+    }], [{ serverId: "pyright", root: "/work/app", state: "failed", error: "old failure" }]);
+    assert.equal(controller.getLanguageEnvironment(file).servers[0].state, expected, unavailableReason);
+  }
+  const popover = Object.create(Popover.prototype);
+  popover.busy = new Set();
+  assert.equal(popover.serverAction({ id: "pyright", installable: true }, "installation-corrupt", "python").kind, "repair");
+  assert.equal(popover.serverAction({ id: "pyright", installable: true }, "dependency-missing", "python").kind, "repair");
+  assert.equal(popover.serverAction({ id: "pyright", installable: true }, "error", "python").kind, "restart");
 });
 
 test("LSP progress is matched to the active server session and keeps its real percentage", () => {
@@ -149,8 +187,39 @@ test("runtime-free languages hide the runtime row and missing managed LSP offers
     servers: [{ id: "css-language-server", name: "CSS Language Server", state: "not-installed", installable: true }],
   });
   assert.equal(popover.ui.runtime.row.hidden, true);
-  assert.equal(popover.ui.server.action.getAttribute("aria-label"), "Install Language Server");
+  assert.equal(popover.ui.server.action.getAttribute("aria-label"), "Download Language Server");
   assert.equal(popover.ui.server.actionIcon.className, "fi fi-rr-download");
+  assert.equal(popover.ui.server.icon.className, "fi fi-rr-minus-circle language-environment-state-icon");
+  assert.equal(popover.health({ state: "not-applicable" }, { servers: [{ state: "not-installed" }] }), "unknown");
+});
+
+test("LSP install events immediately show progress and invalid configurations offer Configure", () => {
+  const document = createDocument();
+  const CompactPopover = loadGlobal("src/js/addon/LanguageEnvironmentPopover.js", "LanguageEnvironmentPopover", { document });
+  const popover = Object.create(CompactPopover.prototype);
+  popover.element = document.createElement("section");
+  popover.busy = new Set();
+  popover.packageOperations = new Map();
+  popover.componentOperations = new Map();
+  popover.ui = null;
+  popover.editor = {};
+  popover.refresh = () => {};
+  const file = { language: "python" };
+  const runtime = { state: "not-applicable" };
+  const server = { id: "pyright", name: "Pyright", packageId: "pyright", installable: true, state: "not-installed" };
+
+  popover.handleVersionManagerEvent({ type: "operation", operation: {
+    packageId: "pyright", state: "running", progress: { percentage: 46, message: "Extracting files" },
+  } });
+  popover.render(file, "Python", runtime, { servers: [server] });
+  assert.equal(popover.ui.server.row.dataset.state, "installing");
+  assert.match(popover.ui.server.subtitle.textContent, /Installing 46%/);
+  assert.equal(popover.ui.server.action.hidden, true);
+
+  popover.handleVersionManagerEvent({ type: "operation", operation: { packageId: "pyright", state: "completed" } });
+  popover.render(file, "Python", runtime, { servers: [{ ...server, state: "invalid-configuration" }] });
+  assert.equal(popover.ui.server.action.getAttribute("aria-label"), "Configure Language Server");
+  assert.equal(popover.ui.server.action.dataset.action, "configure");
 });
 
 test("popover toggles, closes on outside click and Escape, and restores focus", () => {

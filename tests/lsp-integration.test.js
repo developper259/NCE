@@ -329,10 +329,12 @@ test("LSP manager reports missing executables without breaking documents", { tim
     assert.deepEqual(opened.servers, []);
     const status = await manager.getStatus();
     assert.equal(status.success, true);
-    assert.equal(status.servers.find((server) => server.id === "typescript-language-server").configured, true);
+    const definition = status.servers.find((server) => server.id === "typescript-language-server");
+    assert.equal(definition.configured, true);
+    assert.equal(definition.unavailableReason, "configuration-invalid");
     const unavailable = status.sessions.find((session) =>
       session.serverId === "typescript-language-server");
-    assert.equal(unavailable.state, "failed");
+    assert.equal(unavailable.state, "unavailable");
     assert.match(unavailable.error, /missing or not executable/);
   } finally {
     await manager.dispose();

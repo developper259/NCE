@@ -194,6 +194,7 @@ test("a missing TypeScript SDK is an explicit failure, not a silent launch", asy
 
   assert.equal(resolution.available, false);
   assert.match(resolution.error, /TypeScript SDK could not be resolved/);
+  assert.equal(resolution.unavailableReason, "dependency-missing");
 });
 
 test("a missing internal runtime is an explicit failure", async () => {
@@ -207,6 +208,7 @@ test("a missing internal runtime is an explicit failure", async () => {
 
   assert.equal(resolution.available, false);
   assert.match(resolution.error, /internal Node\.js runtime/);
+  assert.equal(resolution.unavailableReason, "dependency-missing");
 });
 
 test("a failing internal runtime is reported, never replaced by PATH Node", async () => {
@@ -286,6 +288,7 @@ test("PATH discovery is still used when nothing is installed by NCE", async () =
   // No pyright on PATH in a clean environment: the inline status stays short.
   assert.equal(resolution.available, false);
   assert.equal(resolution.error, "Executable not found");
+  assert.equal(resolution.unavailableReason, "not-installed");
 });
 
 test("a corrupted managed install does not silently fall back to PATH", async () => {
@@ -302,6 +305,7 @@ test("a corrupted managed install does not silently fall back to PATH", async ()
 
   assert.equal(resolution.available, false);
   assert.match(resolution.error, /installed by NCE but cannot be launched/);
+  assert.equal(resolution.unavailableReason, "installation-corrupt");
 });
 
 test("servers without a managed spec keep the historical PATH behaviour", async () => {
@@ -316,6 +320,7 @@ test("servers without a managed spec keep the historical PATH behaviour", async 
 
   assert.equal(resolution.available, false);
   assert.match(resolution.error, /Executable not found/);
+  assert.equal(resolution.unavailableReason, "executable-not-found");
 });
 
 test("Pyright is the single Python server id and basedpyright is an alias", () => {

@@ -86,6 +86,17 @@ export interface LspServerDefinitionView {
   configured: boolean;
   /** True when NCE's Version Manager can install this registered server. */
   installable: boolean;
+  /** Why executable resolution failed, when the server is unavailable. */
+  unavailableReason:
+    | "not-installed"
+    | "configuration-required"
+    | "configuration-invalid"
+    | "installation-corrupt"
+    | "dependency-missing"
+    | "executable-not-found"
+    | null;
+  /** Existing Version Manager package backing this server, when installable. */
+  packageId: string | null;
   error: string | null;
   description: string;
   requiresConfiguration: boolean;
@@ -101,7 +112,8 @@ export interface LspServerSessionView {
     | "ready"
     | "stopping"
     | "stopped"
-    | "failed";
+    | "failed"
+    | "unavailable";
   error: string | null;
   documents: number;
   capabilities: {

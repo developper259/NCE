@@ -5,6 +5,14 @@ import type { LspServerConfiguration } from "./LspTypes";
 import type { ManagedToolResolver } from "../packages/ManagedToolResolver";
 
 export type LspExecutableSource = "configured" | "managed" | "path" | null;
+export type LspUnavailableReason =
+  | "not-installed"
+  | "configuration-required"
+  | "configuration-invalid"
+  | "installation-corrupt"
+  | "dependency-missing"
+  | "executable-not-found"
+  | null;
 
 export interface LspExecutableResolution {
   available: boolean;
@@ -12,6 +20,7 @@ export interface LspExecutableResolution {
   args: string[];
   source: LspExecutableSource;
   error: string | null;
+  unavailableReason: LspUnavailableReason;
   /**
    * Extra initialization options produced during resolution (for example the
    * resolved `tsserver.path`). Merged over the definition's own options.
@@ -198,6 +207,7 @@ export async function resolveServerExecutable(
       args: [],
       source: null,
       error: `${definition.name} requires an explicit executable path and arguments. Configure lsp.servers in settings.json.`,
+      unavailableReason: "configuration-required",
     };
   }
 
@@ -210,6 +220,7 @@ export async function resolveServerExecutable(
         args: [],
         source: null,
         error: "The configured server path must be absolute.",
+        unavailableReason: "configuration-invalid",
       };
     }
     const resolved = await checkCandidate(path.resolve(configuredPath), platform);
@@ -220,6 +231,7 @@ export async function resolveServerExecutable(
         args: [],
         source: null,
         error: `The configured executable is missing or not executable: ${configuredPath}`,
+        unavailableReason: "configuration-invalid",
       };
     }
     return {
@@ -228,13 +240,16 @@ export async function resolveServerExecutable(
       args: configuredArgs ?? definition.commands[0]?.args ?? [],
       source: "configured",
       error: null,
+      unavailableReason: null,
     };
   }
 
   // 2. A server NCE installed itself.
+  let managedConfirmedMissing = false;
   if (definition.managed && managed) {
     const managedResolution = await resolveManaged(definition, managed, configuredArgs, internalRuntime);
     if (managedResolution) return managedResolution;
+    managedConfirmedMissing = true;
   }
 
   // 3. PATH discovery of the registry candidates.
@@ -247,6 +262,7 @@ export async function resolveServerExecutable(
         args: configuredArgs ?? candidate.args,
         source: "path",
         error: null,
+        unavailableReason: null,
       };
     }
   }
@@ -259,6 +275,7 @@ export async function resolveServerExecutable(
     args: [],
     source: null,
     error: "Executable not found",
+    unavailableReason: managedConfirmedMissing ? "not-installed" : "executable-not-found",
   };
 }
 
@@ -291,6 +308,7 @@ async function resolveManaged(
       args: [],
       source: null,
       error: `${definition.name} is installed by NCE but cannot be launched: ${server.error || "unknown error"}.`,
+      unavailableReason: "installation-corrupt",
     };
   }
 
@@ -307,6 +325,7 @@ async function resolveManaged(
         args: [],
         source: null,
         error: `${definition.name} needs the internal Node.js runtime, but no runtime resolver was provided.`,
+        unavailableReason: "dependency-missing",
       };
     }
     let runtime;
@@ -319,11 +338,12 @@ async function resolveManaged(
         args: [],
         source: null,
         error: `${definition.name} cannot start: ${errorMessage(error)}`,
+        unavailableReason: "dependency-missing",
       };
     }
     const expanded = await expandPlaceholders(spec.initializationOptions, managed);
     if (expanded.error) {
-      return { available: false, command: null, args: [], source: null, error: expanded.error };
+      return { available: false, command: null, args: [], source: null, error: expanded.error, unavailableReason: "dependency-missing" };
     }
     return {
       available: true,
@@ -331,13 +351,14 @@ async function resolveManaged(
       args: [server.executable, ...args],
       source: "managed",
       error: null,
+      unavailableReason: null,
       initializationOptions: expanded.options,
     };
   }
 
   const expanded = await expandPlaceholders(spec.initializationOptions, managed);
   if (expanded.error) {
-    return { available: false, command: null, args: [], source: null, error: expanded.error };
+    return { available: false, command: null, args: [], source: null, error: expanded.error, unavailableReason: "dependency-missing" };
   }
   return {
     available: true,
@@ -345,6 +366,7 @@ async function resolveManaged(
     args,
     source: "managed",
     error: null,
+    unavailableReason: null,
     initializationOptions: expanded.options,
   };
 }

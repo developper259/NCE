@@ -674,20 +674,35 @@ class LspController {
       const session = sessions[0] || nearbySession || null;
       const progress = session && this.progressByServer.get(`${definition.id}::${session.root}`);
       let state = "unknown";
-      if (!this.status.enabled) state = "disabled";
-      else if (!definition.enabled) state = "disabled";
+      if (!this.status.enabled || !definition.enabled) state = "disabled";
+      // Executable resolution is the source of truth for installation and
+      // configuration. A previous failed launch attempt must not turn a
+      // currently absent or invalid executable into a startup error.
+      else if (!definition.available) {
+        const reason = definition.unavailableReason;
+        if (reason === "configuration-required" || reason === "configuration-invalid" || definition.configured || definition.requiresConfiguration)
+          state = "invalid-configuration";
+        else if (reason === "installation-corrupt") state = "installation-corrupt";
+        else if (reason === "dependency-missing") state = "dependency-missing";
+        else if (reason === "not-installed" || (!reason && definition.installable)) state = "not-installed";
+        else state = "unavailable";
+      }
       else if (session?.state === "ready") state = "ready";
       else if (session?.state === "starting") state = "starting";
       else if (session?.state === "initializing") state = "initializing";
       else if (session?.state === "failed") state = "error";
       else if (session?.state === "stopped" || session?.state === "stopping") state = "stopped";
-      else if (!definition.available) state = definition.configured ? "error" :
-        definition.requiresConfiguration ? "invalid-configuration" : "not-installed";
       else state = "installed-inactive";
-      if (session?.state === "ready" && associated.length === 0) state = "not-attached";
-      return { id: definition.id, name: definition.name, state, error: session?.error || definition.error || null,
+      if (definition.available && session?.state === "ready" && associated.length === 0) state = "not-attached";
+      const error = state === "not-installed" ? null
+        : !definition.available ? definition.error || null
+        : session?.state === "failed" ? session.error || definition.error || null
+          : definition.error || null;
+      return { id: definition.id, name: definition.name, state, error,
         executable: definition.executable || null, source: definition.source || null,
         installable: definition.installable === true,
+        packageId: definition.packageId || null,
+        unavailableReason: definition.unavailableReason || null,
         attached: associated.length > 0 && session?.state === "ready",
         root: session?.root || associated[0]?.root || null,
         progress: progress || null };

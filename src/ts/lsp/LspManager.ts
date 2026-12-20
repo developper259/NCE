@@ -995,6 +995,8 @@ export class LspManager {
           available: resolution.available,
           configured: Boolean(this.serverSettings(definition, settings)?.path?.trim()),
           installable: Boolean(definition.managed),
+          unavailableReason: resolution.unavailableReason,
+          packageId: definition.managed?.packageId ?? null,
           error: resolution.error,
           description: definition.description,
           requiresConfiguration: definition.requiresConfiguration === true,
@@ -1013,7 +1015,7 @@ export class LspManager {
           serverId: attempt.serverId,
           serverName: attempt.serverName,
           root: attempt.root,
-          state: attempt.state === "unavailable" ? "failed" : attempt.state as LspSessionState,
+          state: attempt.state === "unavailable" ? "unavailable" : attempt.state as LspSessionState,
           error: attempt.error,
           documents: 0,
           capabilities: {

@@ -256,8 +256,8 @@
 .language-environment-state-icon { justify-self: center; color: var(--text-tertiary); font-size: 14px; line-height: 1; }
 .language-environment-row[data-state="available"] .language-environment-state-icon,
 .language-environment-row[data-state="ready"] .language-environment-state-icon { color: var(--state-success); }
-.language-environment-row[data-state="not-installed"] .language-environment-state-icon,
 .language-environment-row[data-state="invalid-configuration"] .language-environment-state-icon,
+.language-environment-row[data-state="dependency-missing"] .language-environment-state-icon,
 .language-environment-row[data-state="disabled"] .language-environment-state-icon,
 .language-environment-row[data-state="installed-inactive"] .language-environment-state-icon,
 .language-environment-row[data-state="not-attached"] .language-environment-state-icon,
@@ -267,6 +267,7 @@
 .language-environment-row[data-state="initializing"] .language-environment-state-icon,
 .language-environment-row[data-state="indexing"] .language-environment-state-icon { color: var(--state-warning); }
 .language-environment-row[data-state="error"] .language-environment-state-icon { color: var(--state-error); }
+.language-environment-row[data-state="installation-corrupt"] .language-environment-state-icon { color: var(--state-error); }
 .language-environment-copy { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .language-environment-name,
 .language-environment-subtitle { display: block; overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
