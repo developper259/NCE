@@ -998,6 +998,10 @@ class HighlightController {
       visibleTokens,
       visibleDiffSegments,
     );
+    const foldIndicator = this.editor.foldingController
+      ?.getRangeStartingAt?.(lineNumber)?.collapsed === true
+      ? lineNode.querySelector?.(".editor-fold-indicator")
+      : null;
 
     try {
       lineNode.replaceChildren(fragment);
@@ -1009,6 +1013,12 @@ class HighlightController {
       });
       this.markDirty(lineNumber);
       return false;
+    }
+    if (
+      foldIndicator &&
+      this.editor.foldingController?.getRangeStartingAt?.(lineNumber)?.collapsed === true
+    ) {
+      lineNode.appendChild(foldIndicator);
     }
     return true;
   }

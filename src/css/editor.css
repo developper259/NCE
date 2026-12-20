@@ -166,10 +166,20 @@
   opacity: 0;
 }
 
-.line-numbers:hover .editor-fold-chevron.is-foldable,
-.editor-fold-chevron.is-foldable.is-folded,
-.editor-fold-chevron.is-foldable:focus-visible {
+.editor-fold-chevron.is-foldable {
   opacity: 1;
+}
+
+.line-el.has-fold-chevron {
+  cursor: pointer;
+}
+
+.line-el.has-fold-chevron:hover .editor-line-number-value {
+  color: var(--text-primary);
+}
+
+.line-el.has-fold-chevron:hover .editor-fold-chevron {
+  color: var(--text-primary);
 }
 
 .editor-fold-chevron:not(.is-foldable) {

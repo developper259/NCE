@@ -144,6 +144,7 @@ function makeController(lineCount = 12, visibleRows = 4, scrollBufferLines = 0) 
         tokenVersion: line.tokensVersion,
         diffVersion: line.diffVersion,
         diffState: "unchanged",
+        folded: false,
       },
     };
     output.children.push(node);

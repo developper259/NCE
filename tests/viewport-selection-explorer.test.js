@@ -293,6 +293,43 @@ test("async highlighting preserves the partial renderer horizontal slice", () =>
   assert.equal(renderedText, fullText);
 });
 
+test("async highlighting preserves an ellipsis only while its folding range stays collapsed", () => {
+  const HighlightController = loadGlobal(
+    "src/js/controller/HighlightController.js",
+    "HighlightController",
+    { NSHClient: class {} },
+  );
+  const lineNode = element();
+  const foldIndicator = element("button");
+  lineNode.appendChild(foldIndicator);
+  lineNode.querySelector = (selector) =>
+    selector === ".editor-fold-indicator" && lineNode.children.includes(foldIndicator)
+      ? foldIndicator
+      : null;
+  const documentLine = new LineNode("function outer() {");
+  let collapsed = true;
+  const controller = Object.create(HighlightController.prototype);
+  controller.lineNodes = new Map([[0, lineNode]]);
+  controller.editor = {
+    foldingController: { getRangeStartingAt: () => ({ collapsed }) },
+    lineController: {
+      lines: [documentLine],
+      getSlicedLine(text) { return { text, displayText: text }; },
+      getVisibleTokens(tokens) { return tokens; },
+    },
+    writerController: { textToOBJ: (text) => ({ text }) },
+  };
+
+  assert.equal(controller.applyHighlightToLine(0, [{ column: 1, value: documentLine.getText() }]), true);
+  assert.equal(lineNode.children.includes(foldIndicator), true,
+    "syntax highlighting must not remove the folded line's ellipsis");
+
+  collapsed = false;
+  assert.equal(controller.applyHighlightToLine(0, [{ column: 1, value: documentLine.getText() }]), true);
+  assert.equal(lineNode.children.includes(foldIndicator), false,
+    "an expanded range must not keep a stale ellipsis");
+});
+
 test("late highlighting paints the current horizontal slice after its slot was remapped", () => {
   const HighlightController = loadGlobal(
     "src/js/controller/HighlightController.js",

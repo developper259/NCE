@@ -1191,7 +1191,7 @@ class LineController {
     this.dirtyLines.clear();
   }
 
-  isLineOutputCurrent(child, displayRow) {
+  isLineOutputCurrent(child, displayRow, folded = this.isLineFolded(displayRow)) {
     if (!child || !displayRow) return false;
 
     const documentIndex = displayRow.documentIndex;
@@ -1212,9 +1212,17 @@ class LineController {
       renderMeta.tokenVersion === (lineNode?.tokensVersion || 0) &&
       renderMeta.diffVersion === (lineNode?.diffVersion || 0) &&
       renderMeta.diffState === (displayRow.type || null) &&
+      renderMeta.folded === folded &&
       renderMeta.horizontalOffset === this.offsetX &&
       renderMeta.maxCharactersPerLine === this.maxCharactersPerLine &&
       renderMeta.tabWidth === tabWidth;
+  }
+
+  isLineFolded(displayRow) {
+    if (!Number.isInteger(displayRow?.documentIndex)) return false;
+    const folding = this.editor.foldingController;
+    return folding?.getRangeStartingAt?.(displayRow.documentIndex)?.collapsed === true &&
+      folding?.isAvailable?.() === true;
   }
 
   refreshForVerticalScroll(previousStartIndex) {
@@ -1399,8 +1407,9 @@ class LineController {
     const documentIndex = displayRow.documentIndex;
     const lineNode = documentIndex === null ? null : this.lines[documentIndex];
     const fullText = displayRow.text;
+    const folded = this.isLineFolded(displayRow);
 
-    if (this.isLineOutputCurrent(child, displayRow)) {
+    if (this.isLineOutputCurrent(child, displayRow, folded)) {
       if (documentIndex !== null)
         this.editor.highlightController.setLineNode(documentIndex, child);
       return;
@@ -1430,7 +1439,8 @@ class LineController {
       renderMeta.textVersion !== (lineNode?.textVersion || 0) ||
       renderMeta.tokenVersion !== tokenVersion ||
       renderMeta.diffVersion !== diffVersion ||
-      renderMeta.diffState !== (displayRow.type || null);
+      renderMeta.diffState !== (displayRow.type || null) ||
+      renderMeta.folded !== folded;
 
     if (needsRender) {
       let lineOBJ = this.createLineOBJ(line, screenIndex);
@@ -1460,6 +1470,7 @@ class LineController {
         tokenVersion,
         diffVersion,
         diffState: displayRow.type || null,
+        folded,
       };
 
       childFast?.replaceWith(lineOBJ);
@@ -1546,6 +1557,7 @@ class LineController {
           tokenVersion: lineNode?.tokensVersion || 0,
           diffVersion: lineNode?.diffVersion || 0,
           diffState: displayRow.type || null,
+          folded: this.isLineFolded(displayRow),
         };
 
         if (documentIndex !== null) {
@@ -1681,6 +1693,10 @@ class LineController {
       const foldable = Boolean(foldRange && this.editor.foldingController?.isAvailable?.());
       foldButton.classList.toggle("is-foldable", foldable);
       foldButton.classList.toggle("is-folded", foldable && foldRange.collapsed);
+      const foldButtonOpacity = foldable ? "1" : "";
+      if (foldButton.style.opacity !== foldButtonOpacity)
+        foldButton.style.opacity = foldButtonOpacity;
+      spanFast.toggleClass("has-fold-chevron", foldable);
       foldButton.dataset.foldLine = foldable ? String(displayRow.documentIndex) : "";
       foldButton.tabIndex = foldable ? 0 : -1;
       foldButton.setAttribute("aria-hidden", foldable ? "false" : "true");
@@ -1871,10 +1887,8 @@ class LineController {
       diffSegments,
     );
 
-    const foldRange = Number.isInteger(displayRow?.documentIndex)
-      ? this.editor.foldingController?.getRangeStartingAt?.(displayRow.documentIndex)
-      : null;
-    if (foldRange?.collapsed && this.editor.foldingController?.isAvailable?.()) {
+    const folded = this.isLineFolded(displayRow);
+    if (folded) {
       const indicator = document.createElement("button");
       indicator.className = "editor-fold-indicator";
       indicator.type = "button";
@@ -1884,10 +1898,10 @@ class LineController {
       const startVisual = Number.isFinite(slicedLine?.startVisual)
         ? slicedLine.startVisual
         : this.offsetX;
-      const endVisual = Number.isFinite(slicedLine?.endVisual)
-        ? slicedLine.endVisual
+      const lineEndVisual = Number.isFinite(slicedLine?.visualLength)
+        ? slicedLine.visualLength
         : this.getViewTextLength(displayText) + startVisual;
-      indicator.style.left = Math.max(0, endVisual - startVisual) *
+      indicator.style.left = (lineEndVisual - startVisual) *
         this.editor.letterSize + 4 + "px";
       lineOBJ.appendChild(indicator);
     }

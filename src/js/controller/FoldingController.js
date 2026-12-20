@@ -887,8 +887,11 @@ class FoldingController {
   }
 
   handleGutterClick(event) {
-    const button = event.target?.closest?.(".editor-fold-chevron");
-    if (!button) return;
+    const line = event.target?.closest?.(".line-el");
+    if (!line) return;
+    const button = event.target?.closest?.(".editor-fold-chevron") ||
+      line.querySelector?.(".editor-fold-chevron");
+    if (!button?.classList?.contains?.("is-foldable")) return;
     event.preventDefault();
     event.stopPropagation();
     const range = this.getRangeStartingAt(Number(button.dataset.foldLine));

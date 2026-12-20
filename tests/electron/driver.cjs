@@ -374,7 +374,7 @@ app.whenReady().then(() => {
       if (phase === "folding") {
         const foldingPath = path.join(directory, "folding-smoke.js");
         const foldingSource = [
-          "function outer() {",
+          "function outer() { // " + "x".repeat(160),
           "  const ready = true;",
           "  if (ready) {",
           "    run();",
@@ -403,6 +403,10 @@ app.whenReady().then(() => {
           const lineCount = editor.lineController.getDisplayLineCount();
           const ordinaryLine = document.querySelector('.line-numbers .line-el[data-line="1"] .editor-fold-chevron');
           const foldButton = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
+          const foldChevronOpacities = [...document.querySelectorAll('.line-numbers .editor-fold-chevron.is-foldable')]
+            .map(button => getComputedStyle(button).opacity);
+          const foldChevronInlineOpacities = [...document.querySelectorAll('.line-numbers .editor-fold-chevron.is-foldable')]
+            .map(button => button.style.opacity);
           const firstNumber = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-line-number-value');
           const longerNumber = document.querySelector('.line-numbers .line-el[data-line="6"] .editor-line-number-value');
           const firstChevron = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
@@ -418,6 +422,8 @@ app.whenReady().then(() => {
             lineCount,
             ordinaryHasChevron: ordinaryLine?.classList.contains('is-foldable') === true,
             parentFoldable: foldButton?.classList.contains('is-foldable') === true,
+            foldChevronOpacities,
+            foldChevronInlineOpacities,
             chevronAfterNumber: Boolean(firstNumber.compareDocumentPosition(firstChevron) &
               Node.DOCUMENT_POSITION_FOLLOWING) && firstNumberRect.right <= firstChevronRect.left,
             chevronsAligned: Math.abs(firstChevronRect.left - longerChevronRect.left) <= 1,
@@ -433,6 +439,10 @@ app.whenReady().then(() => {
         assert.equal(initial.lineCount, 7);
         assert.equal(initial.ordinaryHasChevron, false);
         assert.equal(initial.parentFoldable, true);
+        assert.ok(initial.foldChevronOpacities.length >= 2 &&
+          initial.foldChevronOpacities.every(opacity => opacity === '1') &&
+          initial.foldChevronInlineOpacities.every(opacity => opacity === '1'),
+        `all foldable chevrons stay visible without hover: ${JSON.stringify(initial.foldChevronInlineOpacities)}`);
         assert.equal(initial.chevronAfterNumber, true, 'the real chevron follows the line number in the gutter');
         assert.equal(initial.chevronsAligned, true, 'chevrons share one x position across short and long line numbers');
         assert.ok(initial.chevronGap >= 0 && initial.chevronGap <= 3,
@@ -444,10 +454,11 @@ app.whenReady().then(() => {
         assert.equal(initial.isSaved, true);
 
         const hoverTarget = await run(`(() => {
-          const button = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
-          const rect = button.getBoundingClientRect();
+          const number = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-line-number-value');
+          const rect = number.getBoundingClientRect();
           return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
-            codeX: editor.output.getBoundingClientRect().left, baseX: editor.baseX };
+            codeX: editor.output.getBoundingClientRect().left, baseX: editor.baseX,
+            chevronColor: getComputedStyle(number.parentElement.querySelector('.editor-fold-chevron')).color };
         })()`);
         win.webContents.sendInputEvent({
           type: 'mouseMove', x: Math.round(hoverTarget.x), y: Math.round(hoverTarget.y),
@@ -455,9 +466,10 @@ app.whenReady().then(() => {
         await waitForCondition(
           async () => (await run(`(() => {
             const button = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
-            return getComputedStyle(button).opacity === '1';
+            return getComputedStyle(button).opacity === '1' &&
+              getComputedStyle(button).color !== ${JSON.stringify(hoverTarget.chevronColor)};
           })()`)) === true,
-          { description: "folding chevron to appear on gutter hover" },
+          { description: "line number and folding chevron to share one hover state" },
         );
         assert.deepEqual(await run(`({ codeX: editor.output.getBoundingClientRect().left, baseX: editor.baseX })`),
           { codeX: hoverTarget.codeX, baseX: hoverTarget.baseX },
@@ -472,6 +484,10 @@ app.whenReady().then(() => {
         await waitForCondition(
           async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
           { description: "parent code block to fold" },
+        );
+        await waitForCondition(
+          async () => (await run(`Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]'))`)) === true,
+          { description: "folded parent line to receive its ellipsis" },
         );
         const awayFromGutter = await run(`({ x: Math.max(0, innerWidth - 8), y: Math.max(0, innerHeight - 8) })`);
         win.webContents.sendInputEvent({
@@ -488,6 +504,12 @@ app.whenReady().then(() => {
             renderedDocuments: rows.map(row => Number(row.dataset.line)),
             renderedNumbers: numbers.map(row => row.querySelector('.editor-line-number-value')?.textContent),
             hasEllipsis: Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]')),
+            parentFoldCollapsed: editor.foldingController.getRangeStartingAt(0)?.collapsed,
+            parentLineFolded: editor.lineController.isLineFolded(editor.lineController.getDisplayRow(0)),
+            parentRenderFolded: editor.output.children[0]?.__nceRenderMeta?.folded,
+            indicatorLeft: Number.parseFloat(editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]')?.style.left),
+            indicatorExpectedLeft: editor.tabManager.activeFile.lines[0].getPositionIndex().visualLength * editor.letterSize + 4,
+            visibleLineWidth: editor.lineController.maxCharactersPerLine * editor.letterSize,
             rowGap: rows.length > 1 ? rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top : null,
             lineHeight: editor.lineController.getLineHeight(),
             source: editor.tabManager.activeFile.serializeContent(),
@@ -497,12 +519,39 @@ app.whenReady().then(() => {
         })()`);
         assert.deepEqual(folded.renderedDocuments, [0, 6]);
         assert.deepEqual(folded.renderedNumbers, ["1", "7"]);
-        assert.equal(folded.hasEllipsis, true);
+        assert.equal(folded.hasEllipsis, true, `collapsed parent line output: ${JSON.stringify(folded)}`);
+        assert.ok(Math.abs(folded.indicatorLeft - folded.indicatorExpectedLeft) <= 1,
+          `ellipsis follows the complete line, even when it extends beyond the viewport: ${JSON.stringify(folded)}`);
+        assert.ok(folded.indicatorLeft > folded.visibleLineWidth,
+          `the long header keeps the ellipsis after its real final character: ${JSON.stringify(folded)}`);
         assert.ok(Math.abs(folded.rowGap - folded.lineHeight) <= 1,
           `folded rows are adjacent in the virtualized viewport: ${JSON.stringify(folded)}`);
         assert.equal(folded.source, initial.source, "folding leaves document content unchanged");
         assert.equal(folded.isSaved, true, "folding does not mark the file dirty");
         assert.equal(folded.baseX, initial.baseX, "gutter hover and folding preserve code alignment");
+
+        const horizontalIndicator = await run(`(() => {
+          const line = editor.tabManager.activeFile.lines[0];
+          const end = line.getPositionIndex().visualLength;
+          const viewportCharacters = Math.floor(editor.lineController.outputWidth / editor.letterSize);
+          editor.lineController.offsetX = Math.max(0, end - viewportCharacters + 4);
+          editor.lineController.refreshHorizontalViewport();
+          const indicator = editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]');
+          const indicatorRect = indicator?.getBoundingClientRect();
+          const outputRect = editor.output.getBoundingClientRect();
+          return {
+            offset: editor.lineController.offsetX,
+            left: Number.parseFloat(indicator?.style.left),
+            expectedLeft: (end - editor.lineController.offsetX) * editor.letterSize + 4,
+            visible: indicatorRect?.left >= outputRect.left - 1 && indicatorRect?.right <= outputRect.right + 1,
+          };
+        })()`);
+        assert.ok(horizontalIndicator.offset > 0);
+        assert.ok(Math.abs(horizontalIndicator.left - horizontalIndicator.expectedLeft) <= 1,
+          `horizontal scrolling keeps the ellipsis next to the line end: ${JSON.stringify(horizontalIndicator)}`);
+        assert.equal(horizontalIndicator.visible, true,
+          `the ellipsis is visible after scrolling the line end into view: ${JSON.stringify(horizontalIndicator)}`);
+        await run(`editor.lineController.offsetX = 0; editor.lineController.refreshHorizontalViewport()`);
 
         await run(`editor.cursorController.setCursorPosition(1, 0); editor.keyBinding.key_arrow_down(false)`);
         assert.deepEqual(await run(`({
@@ -523,14 +572,35 @@ app.whenReady().then(() => {
           async () => (await run("editor.lineController.getDisplayLineCount() === 5")) === true,
           { description: "parent block to unfold while preserving child folding" },
         );
+        assert.deepEqual(await run(`({
+          parentIndicator: Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]')),
+          childIndicator: Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="2"]')),
+        })`), { parentIndicator: false, childIndicator: true },
+        "unfolding immediately removes the parent ellipsis and restores the nested one");
         assert.equal(await run("editor.foldingController.getRangeStartingAt(2).collapsed"), true);
         await run(`editor.output.querySelector('.editor-fold-indicator[data-fold-line="2"]').click()`);
         await waitForCondition(
           async () => (await run("editor.lineController.getDisplayLineCount() === 7")) === true,
           { description: "nested block to unfold" },
         );
+        assert.equal(await run(`Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="2"]'))`), false,
+          "unfolding immediately removes the nested ellipsis");
 
-        await run(`document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron').click()`);
+        await run(`document.querySelector('.line-numbers .line-el[data-line="0"] .editor-line-number-value').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
+          { description: "clicking the line number to fold the parent before revealing a document position" },
+        );
+        assert.equal(await run(`Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]'))`), true,
+          "folding through the line number immediately adds the ellipsis");
+        await run(`document.querySelector('.line-numbers .line-el[data-line="0"] .editor-line-number-value').click()`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 7")) === true,
+          { description: "clicking a collapsed line number to unfold the parent" },
+        );
+        assert.equal(await run(`Boolean(editor.output.querySelector('.editor-fold-indicator[data-fold-line="0"]'))`), false,
+          "unfolding through the line number immediately removes the ellipsis");
+        await run(`document.querySelector('.line-numbers .line-el[data-line="0"] .editor-line-number-value').click()`);
         await waitForCondition(
           async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
           { description: "parent block to fold before revealing a document position" },

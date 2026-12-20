@@ -158,6 +158,90 @@ test("waits for progressive file loading and ignores closed file objects", () =>
   controller.destroy();
 });
 
+test("LineController invalidates a rendered line when its collapsed state changes", () => {
+  const lineNode = { textVersion: 0, tokensVersion: 0, diffVersion: 0 };
+  let collapsed = false;
+  const lineController = Object.create(LineController.prototype);
+  lineController.editor = {
+    tabManager: { activeFile: { type: "file", lines: [lineNode] } },
+    foldingController: {
+      getRangeStartingAt: () => ({ collapsed }),
+      isAvailable: () => true,
+    },
+  };
+  lineController.offsetX = 0;
+  lineController.outputWidth = 560;
+  lineController.marginChars = 0;
+  lineController.editor.letterSize = 7;
+  const displayRow = { documentIndex: 0, text: "function block() {", type: "unchanged" };
+  const child = {
+    dataset: { line: "0" },
+    __nceRenderMeta: {
+      documentIndex: 0,
+      lineNode,
+      displayText: displayRow.text,
+      textVersion: 0,
+      tokenVersion: 0,
+      diffVersion: 0,
+      diffState: "unchanged",
+      folded: false,
+      horizontalOffset: 0,
+      maxCharactersPerLine: 80,
+      tabWidth: 4,
+    },
+  };
+
+  assert.equal(lineController.lines[0], lineNode);
+  assert.equal(lineController.isLineFolded(displayRow), false);
+  assert.equal(lineController.isLineOutputCurrent(child, displayRow), true);
+  collapsed = true;
+  assert.equal(lineController.isLineOutputCurrent(child, displayRow), false,
+    "a stale row is rerendered as soon as its fold collapses");
+  child.__nceRenderMeta.folded = true;
+  assert.equal(lineController.isLineOutputCurrent(child, displayRow), true);
+  collapsed = false;
+  assert.equal(lineController.isLineOutputCurrent(child, displayRow), false,
+    "the ellipsis is removed as soon as the fold expands");
+});
+
+test("clicking a foldable line number toggles its range once and ignores ordinary numbers", () => {
+  const { controller, file } = makeController([
+    "function block() {",
+    "  run();",
+    "}",
+  ].join("\n"));
+  controller.setRanges(file, [{ start: 0, endExclusive: 3 }]);
+  const button = {
+    dataset: { foldLine: "0" },
+    classList: { contains: (name) => name === "is-foldable" },
+  };
+  const line = { querySelector: () => button };
+  const target = { closest: (selector) => selector === ".line-el" ? line : null };
+  let prevented = 0;
+  let stopped = 0;
+  const event = {
+    target,
+    preventDefault() { prevented += 1; },
+    stopPropagation() { stopped += 1; },
+  };
+
+  controller.handleGutterClick(event);
+  assert.equal(controller.getRangeStartingAt(0, file).collapsed, true);
+  controller.handleGutterClick(event);
+  assert.equal(controller.getRangeStartingAt(0, file).collapsed, false);
+  assert.equal(prevented, 2);
+  assert.equal(stopped, 2, "the delegated click is handled once without reaching another handler");
+
+  line.querySelector = () => ({
+    dataset: { foldLine: "1" },
+    classList: { contains: () => false },
+  });
+  controller.handleGutterClick(event);
+  assert.equal(prevented, 2, "ordinary line numbers keep their existing behavior");
+  assert.equal(stopped, 2);
+  controller.destroy();
+});
+
 test("detects nested, adjacent and end-of-file brace blocks without reading strings or comments", () => {
   const source = [
     "function first() {",
