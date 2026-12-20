@@ -24,6 +24,7 @@ function makeController(source, language = "javascript") {
     type: "file",
     language,
     lines: source.split("\n"),
+    isLoaded: true,
     row: 1,
     column: 0,
     editVersion: 0,
@@ -75,6 +76,86 @@ test("normalizes ranges, removing invalid duplicates and partial overlaps", () =
     { start: 1, endExclusive: 4 },
     { start: 5, endExclusive: 8 },
   ]);
+});
+
+test("initializes folding after full content is installed and ignores duplicate ready signals", () => {
+  const { controller, file } = makeController([
+    "function ready() {",
+    "  run();",
+    "}",
+  ].join("\n"));
+  file.isLoaded = true;
+  file.contentGeneration = 1;
+  file.loadingState = {
+    status: "loaded",
+    expectedTotalLines: file.lines.length,
+    loadedLineCount: file.lines.length,
+  };
+  let localCalculations = 0;
+  const detect = controller.getLocalRanges.bind(controller);
+  controller.getLocalRanges = (...args) => {
+    localCalculations += 1;
+    return detect(...args);
+  };
+
+  assert.equal(controller.onFileOpened(file), true);
+  assert.ok(controller.getRangeStartingAt(0, file));
+  assert.equal(controller.onFileOpened(file), true);
+  assert.equal(localCalculations, 1, "duplicate FileLoader completion signals are idempotent");
+
+  file.contentGeneration += 1;
+  file.lines = [
+    "function reloaded() {",
+    "  runAgain();",
+    "}",
+  ];
+  file.loadingState = {
+    status: "loaded",
+    expectedTotalLines: file.lines.length,
+    loadedLineCount: file.lines.length,
+  };
+  assert.equal(controller.onFileOpened(file), true, "a renderer reload receives a new content generation");
+  assert.equal(localCalculations, 2);
+  assert.equal(controller.getRanges(file)[0].endExclusive, 3);
+  controller.destroy();
+});
+
+test("waits for progressive file loading and ignores closed file objects", () => {
+  const { controller, editor, file } = makeController([
+    "function progressive() {",
+    "  run();",
+    "}",
+    "after();",
+  ].join("\n"));
+  file.isLoaded = true;
+  file.contentGeneration = 1;
+  file.lines = file.lines.slice(0, 3);
+  file.loadingState = {
+    status: "loading",
+    expectedTotalLines: 4,
+    loadedLineCount: 3,
+  };
+  let localCalculations = 0;
+  const detect = controller.getLocalRanges.bind(controller);
+  controller.getLocalRanges = (...args) => {
+    localCalculations += 1;
+    return detect(...args);
+  };
+
+  assert.equal(controller.onFileOpened(file), false);
+  assert.equal(file._foldingState, undefined, "partial content does not get a folding state");
+  assert.equal(localCalculations, 0, "local ranges are not calculated against an incomplete file");
+
+  file.lines.push("after();");
+  file.loadingState = { ...file.loadingState, status: "loaded", loadedLineCount: 4 };
+  assert.equal(controller.onFileOpened(file), true);
+  assert.ok(controller.getRangeStartingAt(0, file));
+  assert.equal(localCalculations, 1, "the completed progressive file is calculated once");
+
+  editor.tabManager.files.length = 0;
+  editor.tabManager.getFileByID = () => null;
+  assert.equal(controller.onFileOpened(file), false, "a closed object cannot initialize folding");
+  controller.destroy();
 });
 
 test("detects nested, adjacent and end-of-file brace blocks without reading strings or comments", () => {

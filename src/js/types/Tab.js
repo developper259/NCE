@@ -297,6 +297,7 @@ class FileNode extends Tab {
     this.largeFileSize = 0;
     if (!this.path) {
       this.isLoaded = true;
+      this.editor.foldingController?.onFileOpened?.(this);
       return;
     }
     try {
@@ -340,6 +341,7 @@ class FileNode extends Tab {
         result.totalLines,
       );
       this.isLoaded = true;
+      this.editor.foldingController?.onFileOpened?.(this);
       if (result.incrementalEligible === true && !this.largeFileMode &&
           result.initialLines.length === result.totalLines)
         this.rememberMergeBase(this.serializeContent());

@@ -240,6 +240,34 @@ test('real Electron: virtualized code folding keeps document rows and content in
   }
 });
 
+test('real Electron: folding initializes on an active file restored from a multi-tab session and renderer reload', { timeout: 120000 }, async () => {
+  if (process.env.NCE_ELECTRON_SMOKE_EXTERNAL_ONLY === '1') return;
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nce-electron-folding-restore-'));
+  await fs.writeFile(path.join(directory, '.nce-smoke'), '');
+  try {
+    await launchElectron(directory, 'folding-session-save');
+    const sessionStore = JSON.parse(await fs.readFile(
+      path.join(directory, 'profile', 'window-sessions.json'), 'utf8',
+    ));
+    const state = sessionStore.sessions
+      .map(session => session.rendererState)
+      .find(rendererState => rendererState?.noWorkspaceState?.tabManager?.tabs?.length);
+    assert.ok(state, 'the saved renderer session contains the opened tabs');
+    assert.equal(state.noWorkspaceState.tabManager.tabs.length, 2);
+    const savedTabs = state.noWorkspaceState.tabManager.tabs;
+    const savedActiveTab = savedTabs.find(tab =>
+      tab.id === state.noWorkspaceState.tabManager.activeTab?.id);
+    assert.equal(
+      savedActiveTab?.path,
+      path.join(directory, 'folding-active.js'),
+      'the folding fixture is the active tab saved to disk',
+    );
+    await launchElectron(directory, 'folding-session-restore');
+  } finally {
+    await removeSmokeDirectory(directory);
+  }
+});
+
 test('real Electron: Version Manager popup lifecycle', { timeout: 120000 }, async () => {
   // The planted Git fixture is a POSIX shell script; Windows coverage lives
   // in the fixture-based PackageManager suites.

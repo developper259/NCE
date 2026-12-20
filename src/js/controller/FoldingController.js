@@ -476,8 +476,7 @@ class FoldingController {
   }
 
   refreshForFile(file, { requestLsp = true, debounceLsp = false } = {}) {
-    if (!file || file.type !== TAB_TYPES.FILE) return false;
-    if (file.loadingState && file.loadingState.status !== "loaded") return false;
+    if (!file || file.type !== TAB_TYPES.FILE || !this.isReadyForFolding(file)) return false;
     const state = this.getState(file);
     if (!state) return false;
     if (file.isDiffView || file.diffRows?.length) return true;
@@ -508,8 +507,35 @@ class FoldingController {
     );
   }
 
+  isReadyForFolding(file) {
+    if (!file || file.type !== TAB_TYPES.FILE || file.isLoaded !== true || file.loadError ||
+        !Array.isArray(file.lines)) return false;
+    const manager = this.editor.tabManager;
+    if (typeof manager?.getFileByID === "function" &&
+        manager.getFileByID(file.id) !== file) return false;
+    const loading = file.loadingState;
+    if (!loading) return true;
+    if (loading.status !== "loaded") return false;
+    const expectedLineCount = Number.isSafeInteger(loading.expectedTotalLines)
+      ? loading.expectedTotalLines
+      : file.lines.length;
+    return loading.loadedLineCount === expectedLineCount &&
+      expectedLineCount === file.lines.length;
+  }
+
   onFileOpened(file) {
-    if (file) this.refreshForFile(file);
+    if (!this.isReadyForFolding(file)) return false;
+    const state = this.getState(file);
+    const contentToken = [
+      file.contentGeneration || 0,
+      this.getDocumentIdentity(file),
+      file.editVersion || 0,
+      file.lines.length,
+    ].join(":");
+    if (state.openedContentToken === contentToken) return true;
+    const refreshed = this.refreshForFile(file);
+    if (refreshed) state.openedContentToken = contentToken;
+    return refreshed;
   }
 
   onLanguageChanged(file) {

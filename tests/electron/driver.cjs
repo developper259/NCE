@@ -125,7 +125,7 @@ app.whenReady().then(() => {
         },
       );
       traceStep("renderer initialized");
-      if (phase !== "write" && phase !== "multiwindow" && phase !== "benchmark" && phase !== "notifications" && phase !== "source-control" && phase !== "explorer-highlight" && phase !== "search" && phase !== "version-manager" && phase !== "run" && phase !== "typing" && phase !== "agent-navigation" && phase !== "folding") {
+      if (phase !== "write" && phase !== "multiwindow" && phase !== "benchmark" && phase !== "notifications" && phase !== "source-control" && phase !== "explorer-highlight" && phase !== "search" && phase !== "version-manager" && phase !== "run" && phase !== "typing" && phase !== "agent-navigation" && phase !== "folding" && phase !== "folding-session-save" && phase !== "folding-session-restore") {
         await waitForCondition(
           async () => (await run(`typeof AgentSidebar !== "undefined" &&
             editor.agentSidebar instanceof AgentSidebar &&
@@ -562,6 +562,82 @@ app.whenReady().then(() => {
         });
         assert.equal(fs.readFileSync(foldingPath, "utf8"), initial.source,
           "saved disk content remains byte-for-byte unchanged");
+        fs.writeFileSync(path.join(directory, `${phase}.ok`), "ok");
+        await nce.requestQuitAll();
+        return;
+      }
+      if (phase === "folding-session-save") {
+        const inactivePath = path.join(directory, "folding-inactive.js");
+        const activePath = path.join(directory, "folding-active.js");
+        fs.writeFileSync(inactivePath, "function inactive() {\n  return false;\n}\n");
+        fs.writeFileSync(activePath, "function restoredActive() {\n  return true;\n}\n");
+        assert.equal(await authorizeFile(inactivePath), inactivePath);
+        await run(`(async () => {
+          const manager = editor.tabManager;
+          await manager.openFile(new FileNode(editor, manager.getNextID(), "folding-inactive.js", ${JSON.stringify(inactivePath)}));
+          return true;
+        })()`);
+        assert.equal(await authorizeFile(activePath), activePath);
+        await run(`(async () => {
+          const manager = editor.tabManager;
+          await manager.openFile(new FileNode(editor, manager.getNextID(), "folding-active.js", ${JSON.stringify(activePath)}));
+          return true;
+        })()`);
+        assert.deepEqual(await run(`({
+          tabCount: editor.tabManager.tabs.length,
+          activePath: editor.tabManager.activeFile?.path,
+          activeLoaded: editor.tabManager.activeFile?.isLoaded,
+          activeRange: Boolean(editor.foldingController.getRangeStartingAt(0)),
+        })`), {
+          tabCount: 2,
+          activePath,
+          activeLoaded: true,
+          activeRange: true,
+        });
+        fs.writeFileSync(path.join(directory, `${phase}.ok`), "ok");
+        await nce.requestQuitAll();
+        return;
+      }
+      if (phase === "folding-session-restore") {
+        const inactivePath = path.join(directory, "folding-inactive.js");
+        const activePath = path.join(directory, "folding-active.js");
+        const restoredState = async () => run(`(() => {
+          const manager = editor.tabManager;
+          const inactive = manager.getFileByPath(${JSON.stringify(inactivePath)});
+          const active = manager.getFileByPath(${JSON.stringify(activePath)});
+          const button = [...document.querySelectorAll('.line-numbers .editor-fold-chevron')]
+            .find(candidate => candidate.classList.contains('is-foldable'));
+          return {
+            tabCount: manager.tabs.length,
+            activePath: manager.activeFile?.path,
+            activeLoaded: active?.isLoaded === true,
+            activeRange: Boolean(editor.foldingController.getRangeStartingAt(0, active)),
+            activeChevron: Boolean(button),
+            inactiveLoaded: inactive?.isLoaded === true,
+          };
+        })()`);
+        await waitForCondition(async () => {
+          const state = await restoredState();
+          return state.tabCount === 2 && state.activePath === activePath &&
+            state.activeLoaded && state.activeRange && state.activeChevron;
+        }, { description: "active restored file to initialize folding without switching tabs" });
+        const beforeReload = await restoredState();
+        assert.equal(beforeReload.inactiveLoaded, false,
+          "session restoration does not load the inactive tab");
+
+        await new Promise(resolve => {
+          win.webContents.once("did-finish-load", resolve);
+          win.webContents.reload();
+        });
+        await waitForCondition(async () => {
+          if (await run("editor.isOnInit === false") !== true) return false;
+          const state = await restoredState();
+          return state.tabCount === 2 && state.activePath === activePath &&
+            state.activeLoaded && state.activeRange && state.activeChevron;
+        }, { description: "renderer reload to restore active folding immediately" });
+        const afterReload = await restoredState();
+        assert.equal(afterReload.inactiveLoaded, false,
+          "renderer reload leaves the inactive tab unloaded");
         fs.writeFileSync(path.join(directory, `${phase}.ok`), "ok");
         await nce.requestQuitAll();
         return;
