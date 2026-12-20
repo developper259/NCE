@@ -560,6 +560,33 @@ app.whenReady().then(() => {
           lineCount: 7,
           content: initial.source,
         });
+        await run(`editor.cursorController.setCursorPosition(7, 0);
+          editor.foldingController.foldRange(editor.foldingController.getRangeStartingAt(0))`);
+        await waitForCondition(
+          async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
+          { description: "parent block to fold with the caret on the following line" },
+        );
+        await run(`editor.selectController.setSelection({ row: 7, column: 0 }, { row: 7, column: 5 })`);
+        const selectedOverlay = await run(`(() => {
+          const overlay = editor.selectOutput.querySelector('.selected');
+          return {
+            text: editor.selectController.getSelectedText(),
+            row: overlay?.dataset.line,
+            left: Number.parseFloat(overlay?.style.left),
+            top: Number.parseFloat(overlay?.style.top),
+            expectedLeft: editor.cursorController.columnToX(1),
+            expectedTop: editor.cursorController.rowToY(7) - 4,
+            cursorDisplayIndex: editor.lineController.getDisplayIndexForCursor(editor.cursorController.row),
+          };
+        })()`);
+        assert.equal(selectedOverlay.text, "const");
+        assert.equal(selectedOverlay.row, "6", "selection overlay keeps its document row after folding");
+        assert.ok(Math.abs(selectedOverlay.left - selectedOverlay.expectedLeft) <= 1,
+          `selection overlay stays aligned with the cursor's code column: ${JSON.stringify(selectedOverlay)}`);
+        assert.ok(Math.abs(selectedOverlay.top - selectedOverlay.expectedTop) <= 1,
+          `selection overlay follows the folded display row: ${JSON.stringify(selectedOverlay)}`);
+        assert.equal(selectedOverlay.cursorDisplayIndex, 1,
+          "cursor and selection share the document/display mapping");
         assert.equal(fs.readFileSync(foldingPath, "utf8"), initial.source,
           "saved disk content remains byte-for-byte unchanged");
         fs.writeFileSync(path.join(directory, `${phase}.ok`), "ok");

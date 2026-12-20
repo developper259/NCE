@@ -15,17 +15,22 @@ function foldingIndentColumns(text, tabWidth) {
   return column;
 }
 
-function normalizeFoldingRanges(input, lineCount) {
+function normalizeFoldingRanges(input, lineCount, sourceLines = null) {
   if (!Array.isArray(input) || !Number.isSafeInteger(lineCount) || lineCount < 0)
     return [];
   const unique = new Map();
   for (const item of input.slice(0, 100000)) {
     const start = Number.isSafeInteger(item?.start) ? item.start : item?.startLine;
-    const end = Number.isSafeInteger(item?.endExclusive)
+    let end = Number.isSafeInteger(item?.endExclusive)
       ? item.endExclusive
       : Number.isSafeInteger(item?.endLine) ? item.endLine + 1 : null;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
         start < 0 || end > lineCount || end - start < 2) continue;
+    if (Array.isArray(sourceLines)) {
+      while (end > start + 1 && foldingText(sourceLines[end - 1]).trim() === "")
+        end -= 1;
+      if (end - start < 2) continue;
+    }
     unique.set(start + ":" + end, { start, endExclusive: end });
   }
   const sorted = [...unique.values()].sort((a, b) =>
@@ -249,7 +254,7 @@ function detectLocalFoldingRanges(sourceLines, language, tabWidth = 2) {
       multilineQuote = quote && (quote.length === 3 || quote === "`") ? quote : null;
     }
   }
-  return normalizeFoldingRanges(ranges, lines.length);
+  return normalizeFoldingRanges(ranges, lines.length, lines);
 }
 
 class FoldingController {
@@ -428,7 +433,7 @@ class FoldingController {
   }
 
   normalizeForFile(input, file, previous = []) {
-    const ranges = normalizeFoldingRanges(input, file.lines.length);
+    const ranges = normalizeFoldingRanges(input, file.lines.length, file.lines);
     const old = new Map();
     for (const range of previous) {
       if (!range.startNode || !range.endNode) continue;

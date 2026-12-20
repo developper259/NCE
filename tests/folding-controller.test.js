@@ -218,8 +218,86 @@ test("detects nested Python indentation blocks with configured tab stops and bla
   assert.deepEqual(plain(detectLocalFoldingRanges(source, "python", 4)), [
     { start: 0, endExclusive: 6 },
     { start: 1, endExclusive: 5 },
-    { start: 6, endExclusive: 9 },
+    { start: 6, endExclusive: 8 },
   ]);
+});
+
+test("preserves blank separators while folding internal blank lines and nested EOF blocks", () => {
+  const source = [
+    "def first():",
+    "  if ready:",
+    "    before()",
+    "    ",
+    "\t",
+    "    after()",
+    "  # comment belongs to first",
+    " \t",
+    "def second():",
+    "  run()",
+    " ",
+    "\t",
+  ];
+  const ranges = detectLocalFoldingRanges(source, "python", 4);
+  assert.deepEqual(plain(ranges), [
+    { start: 0, endExclusive: 7 },
+    { start: 1, endExclusive: 7 },
+    { start: 8, endExclusive: 10 },
+  ]);
+
+  const { controller, file } = makeController(source.join("\n"), "python");
+  controller.setRanges(file, ranges);
+  const [outer, nested, sibling] = controller.getRanges(file);
+  assert.equal(controller.foldRange(nested), true);
+  assert.deepEqual(
+    Array.from({ length: controller.getVisibleLineCount(file) }, (_, index) =>
+      controller.getDocumentIndexForDisplay(index, file)),
+    [0, 1, 7, 8, 9, 10, 11],
+    "the nested fold hides internal blank rows while preserving the separator and EOF blanks",
+  );
+  assert.equal(controller.unfoldRange(nested), true);
+  assert.equal(controller.foldRange(outer), true);
+  assert.equal(controller.getDocumentIndexForDisplay(1, file), 7,
+    "outer folding leaves the first separator row visible");
+  assert.equal(controller.getDisplayIndexForDocument(8, file), 2,
+    "document/display mapping skips the collapsed parent and preserves the next block");
+  assert.equal(controller.foldRange(sibling), true);
+  assert.deepEqual(
+    Array.from({ length: controller.getVisibleLineCount(file) }, (_, index) =>
+      controller.getDocumentIndexForDisplay(index, file)),
+    [0, 7, 8, 10, 11],
+    "the EOF fold does not absorb its trailing whitespace-only lines",
+  );
+  controller.destroy();
+});
+
+test("normalizes LSP ranges to retain closing lines and comments but exclude trailing whitespace", () => {
+  const { controller, file } = makeController([
+    "function lspBlock() {",
+    "  run();",
+    "}",
+    "// comment remains in the range",
+    "   ",
+    "\t",
+    "outside();",
+  ].join("\n"));
+  assert.equal(controller.setRanges(file, [
+    { start: 0, endExclusive: 6 },
+    { start: 4, endExclusive: 6 },
+  ], "lsp"), true);
+  assert.deepEqual(plain(controller.getRanges(file).map(({ start, endExclusive, collapsed }) => ({
+    start, endExclusive, collapsed,
+  }))), [
+    { start: 0, endExclusive: 4, collapsed: false },
+  ]);
+  const [range] = controller.getRanges(file);
+  assert.equal(controller.foldRange(range), true);
+  assert.deepEqual(
+    Array.from({ length: controller.getVisibleLineCount(file) }, (_, index) =>
+      controller.getDocumentIndexForDisplay(index, file)),
+    [0, 4, 5, 6],
+    "closing lines and comments stay hidden inside the block while trailing blanks remain visible",
+  );
+  controller.destroy();
 });
 
 test("recognizes explicit regions and ignores braces in multiline template text", () => {
