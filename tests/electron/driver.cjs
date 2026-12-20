@@ -403,10 +403,28 @@ app.whenReady().then(() => {
           const lineCount = editor.lineController.getDisplayLineCount();
           const ordinaryLine = document.querySelector('.line-numbers .line-el[data-line="1"] .editor-fold-chevron');
           const foldButton = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
+          const firstNumber = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-line-number-value');
+          const longerNumber = document.querySelector('.line-numbers .line-el[data-line="6"] .editor-line-number-value');
+          const firstChevron = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
+          const longerChevron = document.querySelector('.line-numbers .line-el[data-line="6"] .editor-fold-chevron');
+          const previousLongerNumber = longerNumber.textContent;
+          longerNumber.textContent = '1000';
+          const firstNumberRect = firstNumber.getBoundingClientRect();
+          const longerNumberRect = longerNumber.getBoundingClientRect();
+          const firstChevronRect = firstChevron.getBoundingClientRect();
+          const longerChevronRect = longerChevron.getBoundingClientRect();
+          longerNumber.textContent = previousLongerNumber;
           return {
             lineCount,
             ordinaryHasChevron: ordinaryLine?.classList.contains('is-foldable') === true,
             parentFoldable: foldButton?.classList.contains('is-foldable') === true,
+            chevronAfterNumber: Boolean(firstNumber.compareDocumentPosition(firstChevron) &
+              Node.DOCUMENT_POSITION_FOLLOWING) && firstNumberRect.right <= firstChevronRect.left,
+            chevronsAligned: Math.abs(firstChevronRect.left - longerChevronRect.left) <= 1,
+            chevronGap: firstChevronRect.left - firstNumberRect.right,
+            longerNumberWidth: longerNumberRect.width,
+            gutterZIndex: Number.parseInt(getComputedStyle(editor.lineNumberOutput).zIndex, 10),
+            guideZIndex: Number.parseInt(getComputedStyle(editor.indentationGuideOutput).zIndex, 10),
             isSaved: file.isSaved,
             source,
             baseX: editor.baseX,
@@ -415,7 +433,35 @@ app.whenReady().then(() => {
         assert.equal(initial.lineCount, 7);
         assert.equal(initial.ordinaryHasChevron, false);
         assert.equal(initial.parentFoldable, true);
+        assert.equal(initial.chevronAfterNumber, true, 'the real chevron follows the line number in the gutter');
+        assert.equal(initial.chevronsAligned, true, 'chevrons share one x position across short and long line numbers');
+        assert.ok(initial.chevronGap >= 0 && initial.chevronGap <= 3,
+          `line number and chevron keep a compact gap: ${JSON.stringify(initial)}`);
+        assert.ok(initial.longerNumberWidth > 2 * initial.chevronGap,
+          `the alignment check uses a visibly longer line number: ${JSON.stringify(initial)}`);
+        assert.ok(initial.gutterZIndex > initial.guideZIndex,
+          `chevrons remain above indentation guides: ${JSON.stringify(initial)}`);
         assert.equal(initial.isSaved, true);
+
+        const hoverTarget = await run(`(() => {
+          const button = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
+          const rect = button.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+            codeX: editor.output.getBoundingClientRect().left, baseX: editor.baseX };
+        })()`);
+        win.webContents.sendInputEvent({
+          type: 'mouseMove', x: Math.round(hoverTarget.x), y: Math.round(hoverTarget.y),
+        });
+        await waitForCondition(
+          async () => (await run(`(() => {
+            const button = document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron');
+            return getComputedStyle(button).opacity === '1';
+          })()`)) === true,
+          { description: "folding chevron to appear on gutter hover" },
+        );
+        assert.deepEqual(await run(`({ codeX: editor.output.getBoundingClientRect().left, baseX: editor.baseX })`),
+          { codeX: hoverTarget.codeX, baseX: hoverTarget.baseX },
+          'gutter hover does not move the code or overlays');
 
         await run(`document.querySelector('.line-numbers .line-el[data-line="2"] .editor-fold-chevron').click()`);
         await waitForCondition(
@@ -426,6 +472,14 @@ app.whenReady().then(() => {
         await waitForCondition(
           async () => (await run("editor.lineController.getDisplayLineCount() === 2")) === true,
           { description: "parent code block to fold" },
+        );
+        const awayFromGutter = await run(`({ x: Math.max(0, innerWidth - 8), y: Math.max(0, innerHeight - 8) })`);
+        win.webContents.sendInputEvent({
+          type: 'mouseMove', x: awayFromGutter.x, y: awayFromGutter.y,
+        });
+        await waitForCondition(
+          async () => (await run(`getComputedStyle(document.querySelector('.line-numbers .line-el[data-line="0"] .editor-fold-chevron')).opacity === '1'`)) === true,
+          { description: "collapsed fold chevron to stay visible away from the gutter" },
         );
         const folded = await run(`(() => {
           const rows = [...editor.output.children];

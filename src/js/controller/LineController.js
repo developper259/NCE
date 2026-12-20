@@ -1736,7 +1736,7 @@ class LineController {
 
     const number = document.createElement("span");
     number.className = "editor-line-number-value";
-    span.append(foldButton, number);
+    span.append(number, foldButton);
 
     this.syncNumberLineRow(span, screenIndex, dataIndex);
 
@@ -1767,7 +1767,7 @@ class LineController {
     // the CSS right offset (10px) plus a small breathing gap in the gutter.
     // Diff views reserve an extra column for the +/- change markers.
     const markerExtra = file?.isDiffView === true ? 14 : 0;
-    const foldingExtra = this.editor.foldingController?.isAvailable?.(file) ? 14 : 0;
+    const foldingExtra = this.editor.foldingController?.isAvailable?.(file) ? 18 : 0;
     return Math.max(50, Math.ceil(maxDigits * characterWidth) + 15 + markerExtra + foldingExtra);
   }
 
