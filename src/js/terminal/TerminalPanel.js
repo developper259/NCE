@@ -110,6 +110,7 @@ export class TerminalPanel {
     this.workspaceSessions = new Map();
     this.sessionIndex = new Map();
     this.pendingOutput = new Map();
+    this.pendingExit = new Map();
     this.closedSessionIds = new Set();
     this.currentWorkspaceKey = "no-workspace";
     this.currentWorkspaceRoot = null;
@@ -229,6 +230,7 @@ export class TerminalPanel {
         initialOpenPromise: null,
         initialOpenAttempted: false,
         lastError: null,
+        lastErrorCode: null,
       };
       this.workspaceSessions.set(key, state);
     } else if (workspaceRoot) {
@@ -356,7 +358,7 @@ export class TerminalPanel {
     return ids.length > 0;
   }
 
-  onOpen({ focus = true } = {}) {
+  onOpen({ focus = true, createIfEmpty = true } = {}) {
     const state = this.currentState;
     this.clearStatus();
     const scroller = this.ensureScroller();
@@ -376,6 +378,7 @@ export class TerminalPanel {
       this.showError(state.lastError, state.workspaceKey);
       return undefined;
     }
+    if (createIfEmpty === false && !state.pendingRestoreTabs?.length) return undefined;
     if (!state.initialOpenPromise && !state.initialOpenAttempted) {
       state.initialOpenAttempted = true;
       state.initialOpenPromise = this.restoreOrCreateInitialSessions(state, { focus })
@@ -462,6 +465,7 @@ export class TerminalPanel {
     activate = true,
     reportError = true,
     returnRecord = false,
+    createSession = null,
   } = {}) {
     if (this.destroyed || typeof workspaceKey !== "string" || !workspaceKey) return null;
     const state = this.getWorkspaceState(workspaceKey);
@@ -559,12 +563,18 @@ export class TerminalPanel {
       if (this.destroyed || record.disposed || scope?.workspaceKey !== workspaceKey) {
         throw new Error("The active workspace changed. Reopen the terminal and try again.");
       }
-      const result = await this.editor.api.createTerminalSession({
+      const size = {
         cols: Math.max(2, terminal.cols || 80),
         rows: Math.max(2, terminal.rows || 24),
-      }, workspaceKey);
-      if (!result?.success || typeof result.sessionId !== "string")
-        throw new Error(result?.error?.message || "Failed to start terminal.");
+      };
+      const result = typeof createSession === "function"
+        ? await createSession({ ...size, workspaceKey })
+        : await this.editor.api.createTerminalSession(size, workspaceKey);
+      if (!result?.success || typeof result.sessionId !== "string") {
+        const error = new Error(result?.error?.message || "Failed to start terminal.");
+        error.code = result?.error?.code || "TERMINAL_START_FAILED";
+        throw error;
+      }
       if (result.workspaceKey !== workspaceKey) {
         void this.editor.api.closeTerminalSession(result.sessionId, result.workspaceKey).catch(() => false);
         throw new Error("Terminal ownership could not be verified.");
@@ -586,14 +596,7 @@ export class TerminalPanel {
       this.sessionIndex.set(record.id, record);
       if (state.activeSessionId === pendingId) state.activeSessionId = record.id;
       this.recomputeLabels(state);
-      const pending = this.pendingOutput.get(record.id) || [];
-      this.pendingOutput.delete(record.id);
-      for (const payload of pending) {
-        if (payload.workspaceKey === workspaceKey) this.writeOutput(record, payload);
-        else void this.editor.api.acknowledgeTerminalOutput(
-          payload.sessionId, payload.workspaceKey, payload.sequence,
-        );
-      }
+      this.replayPendingSessionEvents(record);
 
       if (workspaceKey === this.currentWorkspaceKey) {
         this.renderTabs();
@@ -603,6 +606,7 @@ export class TerminalPanel {
           record.terminal.focus();
       }
       state.lastError = null;
+      state.lastErrorCode = null;
       this.notifyWorkspaceChanged(workspaceKey);
       return returnRecord ? record : true;
     } catch (error) {
@@ -613,7 +617,10 @@ export class TerminalPanel {
       if (state.activeSessionId === record.internalId)
         state.activeSessionId = state.sessions.keys().next().value || null;
       this.recomputeLabels(state);
-      if (!cancelled) state.lastError = error?.message || "Failed to start terminal.";
+      if (!cancelled) {
+        state.lastError = error?.message || "Failed to start terminal.";
+        state.lastErrorCode = error?.code || "TERMINAL_START_FAILED";
+      }
       if (workspaceKey === this.currentWorkspaceKey) {
         this.renderTabs();
         const active = this.getActiveSession();
@@ -744,9 +751,31 @@ export class TerminalPanel {
     });
   }
 
+  replayPendingSessionEvents(record) {
+    const pending = this.pendingOutput.get(record.id) || [];
+    this.pendingOutput.delete(record.id);
+    for (const payload of pending) {
+      if (payload.workspaceKey === record.workspaceKey) this.writeOutput(record, payload);
+      else void this.editor.api.acknowledgeTerminalOutput(
+        payload.sessionId, payload.workspaceKey, payload.sequence,
+      );
+    }
+    const exit = this.pendingExit.get(record.id);
+    this.pendingExit.delete(record.id);
+    if (exit) this.handleExit(exit);
+  }
+
   handleExit(payload) {
     const record = this.sessionIndex.get(payload?.sessionId);
-    if (!record || payload.workspaceKey !== record.workspaceKey || record.exited) return;
+    if (!record) {
+      if (typeof payload?.sessionId !== "string" || typeof payload?.workspaceKey !== "string" ||
+          this.closedSessionIds.has(payload.sessionId)) return;
+      if (this.pendingExit.size >= 8 && !this.pendingExit.has(payload.sessionId))
+        this.pendingExit.delete(this.pendingExit.keys().next().value);
+      this.pendingExit.set(payload.sessionId, payload);
+      return;
+    }
+    if (payload.workspaceKey !== record.workspaceKey || record.exited) return;
     record.exited = true;
     record.exitCode = Number.isInteger(payload.exitCode) ? payload.exitCode : null;
     const exitLabel = record.exitCode === null
@@ -841,6 +870,7 @@ export class TerminalPanel {
       if (this.closedSessionIds.size > 32)
         this.closedSessionIds.delete(this.closedSessionIds.values().next().value);
       this.pendingOutput.delete(record.id);
+      this.pendingExit.delete(record.id);
       state.restoreSessionIds = state.restoreSessionIds.filter((sessionId) => sessionId !== record.id);
     }
     if (wasActive) {
@@ -1380,6 +1410,7 @@ export class TerminalPanel {
     this.workspaceSessions.clear();
     this.sessionIndex.clear();
     this.pendingOutput.clear();
+    this.pendingExit.clear();
     this.element.remove();
   }
 }

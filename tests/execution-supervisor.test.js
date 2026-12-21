@@ -57,11 +57,11 @@ function runtimeOptions() {
   };
 }
 
-function createHarness(workspaceRoot) {
+function createHarness(workspaceRoot, terminalManager = null) {
   const events = [];
   const waiters = [];
   const supervisor = new (loadSupervisor())(
-    { window: null, watcher: { getWatchedPath: () => workspaceRoot } },
+    { window: null, watcher: { getWatchedPath: () => workspaceRoot }, terminalManager },
     { handle() {} },
     runtimeOptions(),
   );
@@ -464,4 +464,74 @@ test("the terminal command refuses a non-array argument list", { skip: !hasNode 
 
   assert.equal(described.ok, false);
   assert.equal(described.error.code, "INVALID_REQUEST");
+});
+
+test("Run in Terminal passes validated executable and argv directly to TerminalManager", { skip: !hasNode }, async () => {
+  const dir = makeWorkspace();
+  const file = writeProgram(dir, "direct.js", "process.exit(0);\n");
+  let captured = null;
+  const terminalManager = {
+    async startProgramSession(invocation, size, workspaceKey) {
+      captured = { invocation, size, workspaceKey };
+      return { success: true, sessionId: "pty-run-1", shell: "Run", cwd: invocation.cwd, workspaceKey };
+    },
+  };
+  const { supervisor } = createHarness(dir, terminalManager);
+  const args = ["", "with spaces", 'quote "', "C:\\folder\\", "; echo secondary", "雪🙂"];
+  const started = await supervisor.startTerminalRun({
+    strategy: "node-script",
+    projectRoot: dir,
+    workspaceRoot: dir,
+    target: file,
+    language: "javascript",
+    name: "direct.js",
+    args,
+  }, { cols: 90, rows: 28 }, "workspace-key");
+
+  assert.equal(started.success, true);
+  assert.equal(captured.invocation.executable, process.execPath);
+  assert.deepEqual(captured.invocation.args, [path.relative(dir, file), ...args]);
+  assert.equal(captured.invocation.cwd, path.resolve(dir));
+  assert.deepEqual(captured.size, { cols: 90, rows: 28 });
+  assert.equal(captured.workspaceKey, "workspace-key");
+  supervisor.dispose();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("Run in Terminal refuses a request before creating a PTY when target validation fails", { skip: !hasNode }, async () => {
+  const dir = makeWorkspace();
+  const outside = makeWorkspace();
+  const file = writeProgram(outside, "outside.js", "");
+  let starts = 0;
+  const { supervisor } = createHarness(dir, {
+    async startProgramSession() { starts += 1; return { success: true, sessionId: "should-not-exist" }; },
+  });
+  const refused = await supervisor.startTerminalRun({
+    strategy: "node-script", projectRoot: dir, workspaceRoot: dir, target: file,
+    language: "javascript", name: "outside.js", args: [],
+  }, { cols: 80, rows: 24 }, "workspace-key");
+  assert.equal(refused.success, false);
+  assert.equal(refused.error.code, "OUTSIDE_WORKSPACE");
+  assert.equal(starts, 0);
+  supervisor.dispose();
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+test("Run in Terminal refuses unknown shell metadata instead of treating it as POSIX", { skip: !hasNode }, async () => {
+  const dir = makeWorkspace();
+  const file = writeProgram(dir, "direct.js", "");
+  let starts = 0;
+  const { supervisor } = createHarness(dir, {
+    async startProgramSession() { starts += 1; return { success: true, sessionId: "should-not-exist" }; },
+  });
+  const refused = await supervisor.startTerminalRun({
+    strategy: "node-script", projectRoot: dir, workspaceRoot: dir, target: file,
+    language: "javascript", name: "direct.js", args: [], shell: "mystery-shell",
+  }, { cols: 80, rows: 24 }, "workspace-key");
+  assert.equal(refused.success, false);
+  assert.equal(refused.error.code, "UNSUPPORTED_SHELL");
+  assert.equal(starts, 0);
+  supervisor.dispose();
+  fs.rmSync(dir, { recursive: true, force: true });
 });

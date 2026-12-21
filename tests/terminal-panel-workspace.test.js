@@ -34,6 +34,7 @@ function makePanel() {
     workspaceSessions: new Map(),
     sessionIndex: new Map(),
     pendingOutput: new Map(),
+    pendingExit: new Map(),
     closedSessionIds: new Set(),
     currentWorkspaceKey: "no-workspace",
     currentWorkspaceRoot: null,
@@ -74,7 +75,7 @@ function record(id, workspaceKey, baseLabel, customLabel = null) {
     displayLabel: baseLabel,
     cwd: "/secret/workspace",
     commandHistory: ["secret command"],
-    terminal: { output: "secret output" },
+    terminal: { output: "secret output", writes: [], write(text) { this.writes.push(text); } },
     exited: false,
     disposed: false,
     wrapper: { hidden: false },
@@ -90,6 +91,40 @@ function contextMenuEvent(target) {
     stopPropagation() { this.stopped = true; },
   };
 }
+
+test("TerminalPanel buffers a fast session exit until its PTY session is indexed", () => {
+  const panel = makePanel();
+  const terminalRecord = record("fast-session", "no-workspace", "Run fast.js");
+
+  panel.handleExit({
+    sessionId: terminalRecord.id,
+    workspaceKey: terminalRecord.workspaceKey,
+    exitCode: 0,
+    signal: null,
+  });
+  assert.equal(panel.pendingExit.has(terminalRecord.id), true);
+  assert.equal(terminalRecord.exited, false);
+
+  panel.sessionIndex.set(terminalRecord.id, terminalRecord);
+  panel.replayPendingSessionEvents(terminalRecord);
+  assert.equal(terminalRecord.exited, true);
+  assert.equal(terminalRecord.exitCode, 0);
+  assert.match(terminalRecord.terminal.writes[0], /Process exited with code 0/);
+  assert.equal(panel.pendingExit.size, 0);
+});
+
+test("TerminalPanel can open for a Run PTY without creating an idle shell", () => {
+  const panel = makePanel();
+  let createCalls = 0;
+  panel.clearStatus = () => {};
+  panel.ensureScroller = () => null;
+  panel.restoreOrCreateInitialSessions = () => { createCalls++; };
+
+  assert.equal(panel.onOpen({ focus: false, createIfEmpty: false }), undefined);
+  assert.equal(createCalls, 0);
+  assert.equal(panel.currentState.initialOpenAttempted, false);
+  assert.equal(panel.currentState.sessions.size, 0);
+});
 
 function terminalScrollerHarness({ baseY = 50, viewportY = 50, length = 100, rows = 24 } = {}) {
   const created = [];

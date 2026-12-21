@@ -67,6 +67,7 @@ class ExecutionManager {
 
     /** Listeners notified when any execution state changes. */
     this.listeners = new Set();
+    this.pendingTerminalExits = new Map();
 
     this.unsubscribe = null;
     this.unsubscribeTerminal = null;
@@ -86,10 +87,9 @@ class ExecutionManager {
   /**
    * Follow terminal exits for runs launched in the integrated terminal.
    *
-   * A terminal run is a shell command, not a supervised process: the supervisor
-   * never sees it, so no run event ever arrives. Without this the button would
-   * stay on Stop forever after a Run in Terminal. The session id is the run id
-   * for those records, which is what makes the exit findable here.
+   * A terminal run is a direct PTY child, not a panel-supervised process. Its
+   * Terminal:exit event carries the session id used as the run id, so the button
+   * can finish the correct per-file record without a second lifecycle channel.
    */
   subscribeTerminalExits() {
     if (this.unsubscribeTerminal) return true;
@@ -104,6 +104,19 @@ class ExecutionManager {
     const sessionId = typeof payload?.sessionId === "string" ? payload.sessionId : null;
     if (!sessionId) return false;
     const record = this.findByRunId(sessionId);
+    if (!record) {
+      if (this.pendingTerminalExits.size >= 32 && !this.pendingTerminalExits.has(sessionId))
+        this.pendingTerminalExits.delete(this.pendingTerminalExits.keys().next().value);
+      this.pendingTerminalExits.set(sessionId, {
+        exitCode: Number.isFinite(payload?.exitCode) ? payload.exitCode : null,
+        signal: payload?.signal ? String(payload.signal) : null,
+      });
+      return false;
+    }
+    return this.finishTerminalExit(record, payload);
+  }
+
+  finishTerminalExit(record, payload) {
     if (!record || record.mode !== EXECUTION_MODES.TERMINAL) return false;
     if (!EXECUTION_LIVE_STATES.has(record.state)) return false;
     record.exit = {
@@ -129,6 +142,7 @@ class ExecutionManager {
     this.unsubscribeTerminal = null;
     this.listeners.clear();
     this.records.clear();
+    this.pendingTerminalExits.clear();
   }
 
   /** Register a callback for state changes. Returns an unsubscribe function. */
@@ -301,6 +315,11 @@ class ExecutionManager {
     if (typeof runId !== "string" || !runId) return false;
     const record = this.record(path);
     record.runId = runId;
+    const pendingExit = this.pendingTerminalExits.get(runId);
+    if (pendingExit) {
+      this.pendingTerminalExits.delete(runId);
+      this.finishTerminalExit(record, { sessionId: runId, ...pendingExit });
+    }
     this.notify();
     return true;
   }
@@ -309,7 +328,7 @@ class ExecutionManager {
    * The process is really up.
    *
    * A panel run learns this from the supervisor's `running` event; a terminal
-   * run has no such event, so the launcher says so once the command is written.
+   * run learns it after the main process creates its dedicated PTY child.
    */
   markRunning(path) {
     const record = this.record(path);
@@ -351,6 +370,7 @@ class ExecutionManager {
    * Run control answering for a file that is no longer open.
    */
   resetWorkspace() {
+    this.pendingTerminalExits.clear();
     if (!this.records.size && !this.lastArguments.size) return false;
     this.records.clear();
     this.lastArguments.clear();

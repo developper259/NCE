@@ -15,7 +15,7 @@ import {
   type ResolvedRuntime,
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
-import { buildShellCommandLine } from "./ShellCommand";
+import { buildTerminalInvocation } from "./ShellCommand";
 import {
   MAX_ARGUMENTS,
   MAX_ARGUMENT_BYTES,
@@ -177,54 +177,51 @@ export class RunProcessSupervisor {
       this.resolve(request),
     );
     this.ipc.handle("Run:list", async () => this.list());
-    this.ipc.handle("Run:describeTerminal", async (_event, request: unknown) =>
-      this.describeTerminalCommand(request),
-    );
-    this.ipc.handle("Run:buildTerminalCommand", async (_event, request: unknown) =>
-      this.buildTerminalCommandLine(request),
+    this.ipc.handle("Run:startTerminal", async (_event, request: unknown, size: unknown, workspaceKey: unknown) =>
+      this.startTerminalRun(request, size, workspaceKey),
     );
   }
 
   /**
-   * Turn an already-resolved command into a line for a specific shell.
-   *
-   * The renderer writes this line into the integrated terminal, so the quoting
-   * has to match the shell that will read it. Doing it here keeps one copy of
-   * the shell grammar in the main process, where it can be tested without a
-   * terminal, instead of a second copy in the renderer that can drift.
+   * Resolve and start a program as a direct PTY child. The terminal gets a
+   * dedicated process session, so no generated command is typed into an
+   * interactive shell or mixed with user input.
    */
-  private buildTerminalCommandLine(request: unknown): {
-    ok: boolean;
-    command?: string;
-    error?: { code: string; message: string };
-  } {
-    if (!request || typeof request !== "object")
-      return { ok: false, error: { code: "INVALID_REQUEST", message: "A command is required." } };
-    const input = request as Record<string, unknown>;
-    if (typeof input.executable !== "string" || !input.executable.trim())
-      return { ok: false, error: { code: "INVALID_REQUEST", message: "An executable is required." } };
+  async startTerminalRun(request: unknown, size: unknown, workspaceKey: unknown) {
+    try {
+      if (request && typeof request === "object" && !Array.isArray(request) &&
+          Object.prototype.hasOwnProperty.call(request, "shell"))
+        return {
+          success: false as const,
+          error: {
+            code: "UNSUPPORTED_SHELL",
+            message: "Run in Terminal launches the resolved program directly and does not accept a shell.",
+          },
+        };
+      const described = await this.describeTerminalCommand(request);
+      if (!described.ok)
+        return { success: false as const, error: described.error || { code: "RUN_REFUSED", message: "The program could not be resolved." } };
 
-    const args: string[] = [];
-    if (input.args !== undefined) {
-      if (!Array.isArray(input.args))
-        return { ok: false, error: { code: "INVALID_REQUEST", message: "Arguments must be an array." } };
-      if (input.args.length > MAX_ARGUMENTS)
-        return { ok: false, error: { code: "INVALID_REQUEST", message: "Too many arguments." } };
-      for (const value of input.args) {
-        if (typeof value !== "string" || value.includes("\0"))
-          return { ok: false, error: { code: "INVALID_ARGUMENT", message: "An argument is not a valid string." } };
-        if (Buffer.byteLength(value, "utf8") > MAX_ARGUMENT_BYTES)
-          return { ok: false, error: { code: "INVALID_ARGUMENT", message: "An argument is too long." } };
-        args.push(value);
-      }
+      const built = buildTerminalInvocation({
+        executable: described.executable,
+        args: described.args,
+        cwd: described.cwd,
+      });
+      if (!built.ok) return { success: false as const, error: built.error };
+
+      const terminalManager = this.window.terminalManager;
+      if (!terminalManager)
+        return { success: false as const, error: { code: "TERMINAL_UNAVAILABLE", message: "The terminal process manager is unavailable." } };
+      return await terminalManager.startProgramSession(built.invocation, size, workspaceKey);
+    } catch (error) {
+      return {
+        success: false as const,
+        error: {
+          code: "TERMINAL_START_FAILED",
+          message: error instanceof Error ? error.message : "The program could not be started in the terminal.",
+        },
+      };
     }
-
-    const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : null;
-    const shell = typeof input.shell === "string" ? input.shell : "";
-    return {
-      ok: true,
-      command: buildShellCommandLine({ executable: input.executable, args, cwd }, shell),
-    };
   }
 
   /** Every live run, so the renderer can rebuild its per-file view. */
@@ -656,13 +653,10 @@ export class RunProcessSupervisor {
   }
 
   /**
-   * Start a run in the integrated terminal.
-   *
-   * The program is launched by the same supervisor, with the same runtime
-   * resolution and the same argument validation, but its output is not streamed
-   * into the Output panel: the renderer writes the resolved command into a
-   * terminal session instead. This method exists so the renderer can ask what
-   * the command is without being trusted to build it.
+   * Resolve a terminal run from renderer-owned file and argument data. The
+   * executable and working directory are resolved here and stay in the main
+   * process; this description is only an internal stage before the direct PTY
+   * launch below, never an IPC response containing an executable.
    */
   async describeTerminalCommand(request: unknown): Promise<{
     ok: boolean;

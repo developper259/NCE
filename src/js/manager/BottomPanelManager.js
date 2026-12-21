@@ -153,7 +153,8 @@ class BottomPanelManager {
     return this.openPanel(panelId, options);
   }
 
-  async openPanel(panelId, { restoring = false, focus = true } = {}) {
+  async openPanel(panelId, options = {}) {
+    const { restoring = false, focus = true } = options;
     const panel = this.panels.get(panelId);
     if (!panel || this.destroyed) return false;
     const activation = ++this.activationGeneration;
@@ -204,7 +205,7 @@ class BottomPanelManager {
         });
       }
       if (!panel.viewActive) {
-        await panel.view?.onOpen?.({ restoring, focus });
+        await panel.view?.onOpen?.({ ...options, restoring, focus });
         if (
           this.destroyed ||
           activation !== this.activationGeneration ||

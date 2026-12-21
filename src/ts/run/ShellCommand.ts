@@ -1,87 +1,123 @@
+import path from "node:path";
+import { MAX_ARGUMENTS, MAX_ARGUMENT_BYTES } from "./RunArguments";
+
 /**
- * Turning a structured execution command into a line a real shell will accept.
+ * A command prepared for node-pty's direct executable and native argv API.
  *
- * A panel run spawns the executable directly with an argv array, so no shell
- * ever parses it. A terminal run is different: the command is typed into an
- * interactive shell, and that shell has its own grammar. The two must not be
- * confused, which is why this module exists and why it is the only place that
- * knows shell syntax.
- *
- * The bug this replaces: NCE used to emit
- *
- *   Set-Location 'C:\dir'; 'node' 'file.js'
- *
- * PowerShell reads `'node'` as a string literal, not as a command, so it fails
- * with a ParserError. The call operator `&` is what makes a quoted path a
- * command. Every shell below gets its own correct form.
+ * No shell string is produced here. node-pty starts `executable` directly and
+ * gives the operating system the arguments; shell metacharacters, variable
+ * syntax and quote rules are data rather than commands.
  */
-
-/** Shell families NCE can generate a command line for. */
-export type ShellFamily = "powershell" | "cmd" | "posix";
-
-export interface ShellCommandInput {
+export interface TerminalInvocation {
   executable: string;
-  args: readonly string[];
-  cwd?: string | null;
+  args: string[];
+  cwd: string;
+}
+
+export type TerminalInvocationResult =
+  | { ok: true; invocation: TerminalInvocation }
+  | { ok: false; error: { code: string; message: string } };
+
+const MAX_PATH_BYTES = 4096;
+const MAX_TOTAL_ARGUMENT_UNITS = 24_000;
+const MAX_WINDOWS_COMMAND_LINE_UNITS = 32_766;
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Serialize argv for CreateProcess consumers that use the standard Windows
+ * command-line parser. node-pty accepts a pre-escaped command line on Windows;
+ * its array helper treats strings already wrapped in quotes as pre-quoted, so
+ * an argv value whose data itself starts and ends with a quote is not
+ * round-tripped. Always quoting each argument avoids that ambiguity.
+ *
+ * This is native argv serialization only. The result is never passed through
+ * cmd.exe, PowerShell, or another command interpreter.
+ */
+export function serializeWindowsNativeArguments(args: readonly string[]): string {
+  return args.map((argument) => {
+    let output = '"';
+    let backslashes = 0;
+    for (const character of argument) {
+      if (character === "\\") {
+        backslashes++;
+      } else if (character === '"') {
+        output += "\\".repeat(backslashes * 2 + 1) + '"';
+        backslashes = 0;
+      } else {
+        output += "\\".repeat(backslashes) + character;
+        backslashes = 0;
+      }
+    }
+    return output + "\\".repeat(backslashes * 2) + '"';
+  }).join(" ");
+}
+
+function invalid(code: string, message: string): TerminalInvocationResult {
+  return { ok: false, error: { code, message } };
 }
 
 /**
- * Which family a shell belongs to.
+ * Validate and copy a structured process invocation.
  *
- * The name comes from the terminal session, so it is a file name such as
- * `pwsh.exe` or `/bin/zsh`. Anything unrecognised is treated as POSIX, which is
- * the safer default: its quoting is the strictest of the three.
+ * Arguments are never trimmed, split, quoted, or otherwise rewritten. A NUL
+ * cannot be passed to an OS process API; all other argument characters are
+ * retained because they do not pass through a shell or the terminal input
+ * stream. Paths are bounded and checked in the selected platform's grammar.
  */
-export function shellFamily(shellName: unknown): ShellFamily {
-  const name = String(shellName ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/\.exe$/, "");
-  const base = name.split(/[\\/]/).pop() || name;
-  if (base === "powershell" || base === "pwsh") return "powershell";
-  if (base === "cmd" || base === "cmd.exe") return "cmd";
-  return "posix";
-}
+export function buildTerminalInvocation(
+  input: unknown,
+  platform: NodeJS.Platform = process.platform,
+): TerminalInvocationResult {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    return invalid("INVALID_REQUEST", "A structured terminal invocation is required.");
+  const command = input as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(command, "shell"))
+    return invalid("UNSUPPORTED_SHELL", "Run in Terminal launches the resolved program directly and does not accept a shell.");
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
 
-/**
- * Quote one value for a shell.
- *
- * PowerShell and POSIX single quotes are literal, and an embedded quote is
- * escaped rather than closed: PowerShell doubles it, POSIX splices it. cmd.exe
- * has no literal quoting at all, so a double quote is backslash-escaped for the
- * C runtime the child program uses to parse its own argv.
- */
-export function quoteForShell(value: unknown, family: ShellFamily): string {
-  const text = String(value ?? "");
-  if (family === "powershell") return `'${text.replace(/'/g, "''")}'`;
-  if (family === "cmd") return `"${text.replace(/"/g, '\\"')}"`;
-  return `'${text.replace(/'/g, `'\\''`)}'`;
-}
+  if (typeof command.executable !== "string" || !command.executable ||
+      CONTROL_CHARACTERS.test(command.executable) ||
+      Buffer.byteLength(command.executable, "utf8") > MAX_PATH_BYTES ||
+      !pathApi.isAbsolute(command.executable))
+    return invalid("INVALID_EXECUTABLE", "The executable must be a valid absolute path.");
 
-/**
- * Build the line to type into a shell.
- *
- * The working directory is set first and the program is invoked with an
- * absolute path, so the line behaves the same wherever the prompt happens to
- * be. PowerShell needs `-LiteralPath` (a path may contain wildcard characters
- * such as `[` or `*`) and the `&` call operator; cmd needs `cd /d` to cross
- * drives; POSIX shells use `&&`.
- */
-export function buildShellCommandLine(
-  input: ShellCommandInput,
-  shellName: unknown,
-): string {
-  const family = shellFamily(shellName);
-  const quote = (value: unknown) => quoteForShell(value, family);
-  const program = [input.executable, ...(input.args || [])]
-    .map((part) => quote(part))
-    .join(" ");
-  const invocation = family === "powershell" ? `& ${program}` : program;
+  if (typeof command.cwd !== "string" || !command.cwd ||
+      CONTROL_CHARACTERS.test(command.cwd) ||
+      Buffer.byteLength(command.cwd, "utf8") > MAX_PATH_BYTES ||
+      !pathApi.isAbsolute(command.cwd))
+    return invalid("INVALID_CWD", "The working directory must be a valid absolute path.");
 
-  const cwd = typeof input.cwd === "string" ? input.cwd.trim() : "";
-  if (!cwd) return invocation;
+  if (!Array.isArray(command.args))
+    return invalid("INVALID_ARGUMENTS", "Program arguments must be an array of strings.");
+  if (command.args.length > MAX_ARGUMENTS)
+    return invalid("TOO_MANY_ARGUMENTS", `At most ${MAX_ARGUMENTS} program arguments are allowed.`);
 
-  if (family === "powershell") return `Set-Location -LiteralPath ${quote(cwd)}; ${invocation}`;
-  if (family === "cmd") return `cd /d ${quote(cwd)} && ${invocation}`;
-  return `cd ${quote(cwd)} && ${invocation}`;
+  const args: string[] = [];
+  let totalUnits = command.executable.length + command.cwd.length;
+  for (const value of command.args) {
+    if (typeof value !== "string" || value.includes("\0"))
+      return invalid("INVALID_ARGUMENT", "A program argument is not a valid string.");
+    if (Buffer.byteLength(value, "utf8") > MAX_ARGUMENT_BYTES)
+      return invalid("ARGUMENT_TOO_LONG", `Each program argument is limited to ${MAX_ARGUMENT_BYTES} bytes.`);
+    totalUnits += value.length + 1;
+    if (totalUnits > MAX_TOTAL_ARGUMENT_UNITS)
+      return invalid("ARGUMENTS_TOO_LONG", "The combined program arguments are too long to start safely.");
+    args.push(value);
+  }
+
+  if (
+    platform === "win32" &&
+    command.executable.length + serializeWindowsNativeArguments(args).length + 3 >
+      MAX_WINDOWS_COMMAND_LINE_UNITS
+  )
+    return invalid("ARGUMENTS_TOO_LONG", "The combined program arguments exceed the Windows process command-line limit.");
+
+  return {
+    ok: true,
+    invocation: {
+      executable: command.executable,
+      args,
+      cwd: command.cwd,
+    },
+  };
 }

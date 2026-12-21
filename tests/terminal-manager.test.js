@@ -10,6 +10,7 @@ const {
   resolveTerminalShell,
 } = require("../dist/ts/terminal/TerminalManager.js");
 const { normalizeTerminalLink, terminalLimits } = require("../dist/ts/terminal/TerminalTypes.js");
+const { serializeWindowsNativeArguments } = require("../dist/ts/run/ShellCommand.js");
 const nodePtyEntry = require.resolve("node-pty");
 const normalizePath = (value) => String(value).replace(/\\/g, "/");
 
@@ -122,6 +123,39 @@ test("TerminalManager validates creation and starts a real PTY in the verified w
   assert.equal((await f.manager.create({ sender: f.attacker }, { cols: 100, rows: 32 })).error.code, "UNAUTHORIZED");
   assert.equal((await f.manager.create({ sender: f.owner }, { cols: 1, rows: 32 })).error.code, "INVALID_SIZE");
   assert.equal(f.ptys.length, 1);
+});
+
+test("Run starts a direct argv process in its own PTY without passing through the configured shell", async () => {
+  const f = fixture({ shell: "/configured shell/cmd.exe", platform: "win32" });
+  const scope = await f.manager.getWorkspaceScope();
+  const args = ["", "two words", "it's", 'say "hello"', '"quoted phrase"', "C:\\work\\", "&|<>^()%PATH%!HOME!", "雪🙂"];
+  const result = await f.manager.startProgramSession({
+    executable: "C:\\NCE\\node.exe", args, cwd: scope.cwd,
+  }, { cols: 92, rows: 30 }, scope.workspaceKey);
+
+  assert.equal(result.success, true);
+  assert.equal(result.shell, "Run");
+  assert.equal(f.ptys.length, 1);
+  assert.equal(f.ptys[0].shell, "C:\\NCE\\node.exe");
+  assert.equal(f.ptys[0].args, serializeWindowsNativeArguments(args));
+  assert.equal(f.ptys[0].options.cwd, scope.cwd);
+  assert.deepEqual([f.ptys[0].options.cols, f.ptys[0].options.rows], [92, 30]);
+  assert.match(f.ptys[0].args, /%PATH%/);
+});
+
+test("direct program PTY rejects an invalid or stale workspace before spawning", async () => {
+  const f = fixture();
+  const scope = await f.manager.getWorkspaceScope();
+  const invocation = { executable: "/usr/bin/node", args: ["--version"], cwd: scope.cwd };
+  const invalid = await f.manager.startProgramSession({ ...invocation, args: "--version" }, { cols: 80, rows: 24 }, scope.workspaceKey);
+  assert.equal(invalid.success, false);
+  assert.equal(invalid.error.code, "INVALID_ARGUMENTS");
+  const stale = await f.manager.startProgramSession(invocation, { cols: 80, rows: 24 }, "stale-workspace");
+  assert.equal(stale.success, false);
+  assert.equal(stale.error.code, "WORKSPACE_CHANGED");
+  assert.equal(f.ptys.length, 0);
+  assert.equal(f.manager.sessions.size, 0);
+  assert.equal(f.manager.pendingCreates.size, 0);
 });
 
 test("Terminal shell arguments parse quotes and escapes without invoking a shell", () => {

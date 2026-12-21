@@ -13,6 +13,10 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { TerminalSession } from "./TerminalSession";
 import {
+  buildTerminalInvocation,
+  serializeWindowsNativeArguments,
+} from "../run/ShellCommand";
+import {
   terminalLimits,
   type TerminalActionResult,
   type TerminalCreateResult,
@@ -154,6 +158,12 @@ function workspaceKeyFor(value: string, platform: NodeJS.Platform): string {
 function validWorkspaceKey(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 4096 &&
     !value.includes("\0");
+}
+
+function pathIsWithin(root: string, candidate: string, platform: NodeJS.Platform): boolean {
+  const pathApi = workspacePathApi(platform);
+  const relative = pathApi.relative(root, candidate);
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(relative));
 }
 
 async function executablePath(
@@ -567,6 +577,124 @@ export class TerminalManager {
       const remaining = (this.pendingCreates.get(event.sender) || 1) - 1;
       if (remaining > 0) this.pendingCreates.set(event.sender, remaining);
       else this.pendingCreates.delete(event.sender);
+    }
+  }
+
+  /**
+   * Start a resolved program directly under node-pty, without a shell.
+   *
+   * This entry point is called by RunProcessSupervisor in the main process,
+   * never by renderer IPC. Its workspace key is checked against the current
+   * terminal workspace and its working directory is canonicalized again here
+   * to close the gap between runtime resolution and PTY creation.
+   */
+  async startProgramSession(
+    input: unknown,
+    size: unknown,
+    workspaceKey: unknown,
+  ): Promise<TerminalCreateResult> {
+    const owner = this.owner;
+    if (!owner || !this.isOwner(owner)) return this.failure("UNAUTHORIZED", "Terminal access is unavailable.");
+    const command = buildTerminalInvocation(input, this.platform);
+    if (!command.ok) return this.failure(command.error.code, command.error.message);
+    const request = isRecord(size) ? size : null;
+    const cols = request?.cols;
+    const rows = request?.rows;
+    if (!validDimensions(cols) || !validDimensions(rows))
+      return this.failure("INVALID_SIZE", "Invalid terminal dimensions.");
+    if (!validWorkspaceKey(workspaceKey))
+      return this.failure("INVALID_INPUT", "Invalid terminal workspace.");
+
+    const workspacePath = this.getWorkspacePath() || null;
+    if (!workspacePath) return this.failure("NO_WORKSPACE", "Open a folder before running a program in the terminal.");
+    const ownerGeneration = this.ownerGeneration;
+    const count = [...this.sessions.values()].filter((session) => session.owner === owner).length;
+    const pending = this.pendingCreates.get(owner) || 0;
+    if (count + pending >= terminalLimits.maxSessions)
+      return this.failure("SESSION_LIMIT", `NCE supports up to ${terminalLimits.maxSessions} live terminal sessions across all workspaces.`);
+    this.pendingCreates.set(owner, pending + 1);
+
+    let cwd: string | null = null;
+    try {
+      const scope = await this.resolveWorkspaceScope(workspacePath);
+      if (workspaceKey !== scope.workspaceKey)
+        return this.failure("WORKSPACE_CHANGED", "The active workspace changed. Reopen the terminal and try again.");
+
+      const [realWorkspace, realCwd] = await Promise.all([
+        this.fsApi.realpath(workspacePath),
+        this.fsApi.realpath(command.invocation.cwd),
+      ]);
+      cwd = realCwd;
+      if (!pathIsWithin(realWorkspace, realCwd, this.platform))
+        return this.failure("OUTSIDE_WORKSPACE", "The program working directory is outside the open folder.");
+      if (!await this.isUsableWorkingDirectory(realCwd))
+        return this.failure("INVALID_CWD", spawnFailureMessage("INVALID_CWD"));
+
+      const executable = await executablePath(
+        command.invocation.executable,
+        this.platform,
+        this.env,
+        this.fsApi,
+      );
+      if (!executable)
+        return this.failure("EXECUTABLE_NOT_FOUND", "The resolved program executable is no longer available.");
+      const currentScope = await this.resolveWorkspaceScope(this.getWorkspacePath() || null);
+      if (!this.isOwner(owner) || ownerGeneration !== this.ownerGeneration ||
+          currentScope.workspaceKey !== scope.workspaceKey)
+        return this.failure("WORKSPACE_CHANGED", "The active workspace changed. Reopen the terminal and try again.");
+
+      const childEnv: Record<string, string> = Object.fromEntries(
+        Object.entries(this.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      );
+      childEnv.TERM = "xterm-256color";
+      childEnv.COLORTERM = "truecolor";
+      childEnv.PWD = realCwd;
+      delete childEnv.ELECTRON_RUN_AS_NODE;
+
+      const spawnPty = this.spawnPty || require("node-pty").spawn as TerminalSpawn;
+      const helper = this.platform === "darwin" && !this.spawnPty
+        ? inspectPtySpawnHelper(this.platform, process.arch)
+        : null;
+      if (helper?.status === "unavailable" || helper?.status === "not-executable") {
+        const code = classifyPtySpawnFailure(new Error("The node-pty spawn helper is unavailable."), helper);
+        return this.failure(code, spawnFailureMessage(code));
+      }
+
+      // On Windows node-pty's string[] helper treats arguments already wrapped
+      // in quotes as pre-escaped command-line fragments. Serialize validated
+      // argv ourselves so a literal quote at either end remains argument data.
+      const spawnArgs = this.platform === "win32"
+        ? serializeWindowsNativeArguments(command.invocation.args)
+        : command.invocation.args;
+      const child = spawnPty(executable, spawnArgs, {
+        name: "xterm-256color",
+        cols,
+        rows,
+        cwd: realCwd,
+        env: childEnv,
+        ...(this.platform === "win32" ? { useConpty: true } : {}),
+      });
+      const id = randomUUID();
+      const session = new TerminalSession(id, scope.workspaceKey, owner, child, this.logger);
+      this.sessions.set(id, session);
+      return { success: true, sessionId: id, shell: "Run", cwd: realCwd, workspaceKey: scope.workspaceKey };
+    } catch (error) {
+      const helper = this.platform === "darwin" && !this.spawnPty
+        ? inspectPtySpawnHelper(this.platform, process.arch)
+        : null;
+      const code = classifyPtySpawnFailure(error, helper);
+      if (!app?.isPackaged)
+        this.logger.error("[Terminal] Failed to start a direct program session", {
+          code,
+          message: error instanceof Error ? error.message.slice(0, 512) : String(error).slice(0, 512),
+          platform: this.platform,
+          cwd,
+        });
+      return this.failure(code, spawnFailureMessage(code));
+    } finally {
+      const remaining = (this.pendingCreates.get(owner) || 1) - 1;
+      if (remaining > 0) this.pendingCreates.set(owner, remaining);
+      else this.pendingCreates.delete(owner);
     }
   }
 

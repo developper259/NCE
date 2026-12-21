@@ -452,10 +452,9 @@ class ExecutionButton {
         this.refresh();
         return false;
       }
-      // A terminal run is a shell command, not a supervised process, so the
-      // session id is the handle Stop and the exit listener work from. A
-      // success with no id would show Stop with nothing to stop it by, so it
-      // is treated as a failed launch instead.
+      // The direct PTY session id is the handle Stop and the exit listener
+      // work from. A success with no id would show Stop with nothing to stop
+      // it by, so it is treated as a failed launch instead.
       if (typeof result.sessionId !== "string" || !result.sessionId) {
         manager.fail(file.path, {
           code: "NO_SESSION",

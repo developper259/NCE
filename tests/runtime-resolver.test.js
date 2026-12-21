@@ -179,67 +179,64 @@ test("an unsupported runtime is refused by name", async () => {
   assert.equal(resolved.error.code, "UNSUPPORTED_RUNTIME");
 });
 
-// ---- Shell command generation --------------------------------------------
+// ---- Structured terminal invocation --------------------------------------
 
-const { buildShellCommandLine, quoteForShell, shellFamily } = load(shellPath);
+const { buildTerminalInvocation } = load(shellPath);
 
-test("PowerShell gets the call operator", () => {
-  const line = buildShellCommandLine(
-    {
-      executable: "C:\\NCE\\resources\\internal-node\\24.22.3\\node.exe",
-      args: ["eyfge.js"],
-      cwd: "C:\\Users\\me\\Documents\\test",
-    },
-    "powershell.exe",
-  );
-  assert.equal(
-    line,
-    "Set-Location -LiteralPath 'C:\\Users\\me\\Documents\\test'; & 'C:\\NCE\\resources\\internal-node\\24.22.3\\node.exe' 'eyfge.js'",
-  );
+test("terminal invocation preserves argv exactly without shell parsing", () => {
+  const args = [
+    "",
+    "two words",
+    "it's",
+    'say "hello"',
+    "\\",
+    "many\\\\slashes",
+    "C:\\path with spaces\\",
+    "雪と🙂",
+    "; echo secondary",
+    "&|<>^()%PATH%!HOME!$HOME",
+    "line one\nline two\tend",
+  ];
+  const result = buildTerminalInvocation({ executable: "/usr/bin/node", args, cwd: "/work folder" }, "linux");
+  assert.equal(result.ok, true);
+  assert.equal(result.invocation.executable, "/usr/bin/node");
+  assert.equal(result.invocation.cwd, "/work folder");
+  assert.deepEqual(result.invocation.args, args);
+  assert.notEqual(result.invocation.args, args, "the main process owns a defensive argv copy");
 });
 
-test("the old broken shape is not produced", () => {
-  const line = buildShellCommandLine(
-    { executable: "node.exe", args: ["eyfge.js"], cwd: "C:\\test" },
-    "pwsh",
-  );
-  // `'node.exe' 'eyfge.js'` with no call operator is a ParserError.
-  assert.ok(!line.includes("; 'node.exe'"), line);
-  assert.ok(line.includes("& 'node.exe'"), line);
+test("Windows terminal invocation preserves drive paths and trailing backslashes", () => {
+  const args = ["", "C:\\Program Files\\tool\\", 'quote " and slash \\\"', '"quoted phrase"', "雪🙂", "%PATH%!x!&|<>^()"];
+  const result = buildTerminalInvocation({
+    executable: "C:\\Program Files\\NCE\\node.exe",
+    args,
+    cwd: "D:\\work folder\\",
+  }, "win32");
+  assert.equal(result.ok, true);
+  assert.equal(result.invocation.executable, "C:\\Program Files\\NCE\\node.exe");
+  assert.equal(result.invocation.cwd, "D:\\work folder\\");
+  assert.deepEqual(result.invocation.args, args);
 });
 
-test("POSIX and cmd each get their own form", () => {
-  assert.equal(
-    buildShellCommandLine({ executable: "/usr/bin/node", args: ["a.js"], cwd: "/home/me" }, "bash"),
-    "cd '/home/me' && '/usr/bin/node' 'a.js'",
-  );
-  assert.equal(
-    buildShellCommandLine({ executable: "C:\\node.exe", args: ["a.js"], cwd: "D:\\work" }, "cmd.exe"),
-    'cd /d "D:\\work" && "C:\\node.exe" "a.js"',
-  );
+test("Windows native argv that would exceed CreateProcess limits is refused", () => {
+  const argument = '\\"'.repeat(8192);
+  const result = buildTerminalInvocation({
+    executable: "C:\\NCE\\node.exe",
+    args: [argument],
+    cwd: "C:\\work",
+  }, "win32");
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "ARGUMENTS_TOO_LONG");
 });
 
-test("a quote inside an argument cannot break out of the line", () => {
-  // PowerShell: doubling keeps the semicolon inside the string.
-  assert.equal(
-    quoteForShell("it's; Remove-Item C:\\ /r", "powershell"),
-    "'it''s; Remove-Item C:\\ /r'",
-  );
-  // POSIX: splicing closes, escapes and reopens the quote.
-  assert.equal(quoteForShell("it's; rm -rf /", "posix"), `'it'\\''s; rm -rf /'`);
-});
-
-test("an argument with a space stays one argument", () => {
-  assert.equal(quoteForShell("my script.py", "powershell"), "'my script.py'");
-  assert.equal(quoteForShell("my script.py", "posix"), "'my script.py'");
-});
-
-test("the shell family is read from the session's shell name", () => {
-  assert.equal(shellFamily("C:\\Program Files\\PowerShell\\7\\pwsh.exe"), "powershell");
-  assert.equal(shellFamily("powershell.exe"), "powershell");
-  assert.equal(shellFamily("cmd.exe"), "cmd");
-  assert.equal(shellFamily("/bin/zsh"), "posix");
-  // An unknown shell gets the strictest quoting rather than none.
-  assert.equal(shellFamily(""), "posix");
-  assert.equal(shellFamily(null), "posix");
+test("structured invocation rejects invalid paths, argument types, NUL and oversize inputs", () => {
+  const valid = { executable: "/usr/bin/node", args: [], cwd: "/work" };
+  assert.equal(buildTerminalInvocation({ ...valid, shell: "mystery-shell" }, "linux").error.code, "UNSUPPORTED_SHELL");
+  assert.equal(buildTerminalInvocation({ ...valid, executable: "node" }, "linux").error.code, "INVALID_EXECUTABLE");
+  assert.equal(buildTerminalInvocation({ ...valid, cwd: "work" }, "linux").error.code, "INVALID_CWD");
+  assert.equal(buildTerminalInvocation({ ...valid, args: "--flag" }, "linux").error.code, "INVALID_ARGUMENTS");
+  assert.equal(buildTerminalInvocation({ ...valid, args: ["bad\0arg"] }, "linux").error.code, "INVALID_ARGUMENT");
+  assert.equal(buildTerminalInvocation({ ...valid, executable: "/bad\nnode" }, "linux").error.code, "INVALID_EXECUTABLE");
+  assert.equal(buildTerminalInvocation({ ...valid, cwd: "/bad\rcwd" }, "linux").error.code, "INVALID_CWD");
+  assert.equal(buildTerminalInvocation({ ...valid, args: ["x".repeat(16 * 1024 + 1)] }, "linux").error.code, "ARGUMENT_TOO_LONG");
 });

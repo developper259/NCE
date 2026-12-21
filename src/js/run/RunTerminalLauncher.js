@@ -1,8 +1,6 @@
 /**
- * Run in Terminal asks the main process to resolve the program and build one
- * command line for the active terminal shell. The renderer never applies its
- * own quoting rules: a missing, failed, or refused main-process build stops
- * the launch before anything is written to the terminal.
+ * Run in Terminal asks the main process to resolve and start a program as a
+ * direct node-pty child. It never writes a generated command into a shell.
  */
 class RunTerminalLauncher {
   constructor(editor) {
@@ -15,7 +13,8 @@ class RunTerminalLauncher {
 
   async launch({ file = null, args = [] } = {}) {
     const target = file || this.editor.tabManager?.activeFile || null;
-    if (!target?.path) return { success: false, code: "NO_FILE", reason: "Open a file before running it." };
+    if (!target?.path)
+      return { success: false, code: "NO_FILE", reason: "Open a file before running it." };
 
     const described = RunPanel.describeRunTarget(target, { ignoreUnsaved: true });
     if (!described.runnable)
@@ -26,81 +25,72 @@ class RunTerminalLauncher {
       return { success: false, code: "NO_WORKSPACE", reason: "Open a folder before running a file." };
 
     const api = this.editor.api;
-    if (typeof api?.describeTerminalRun !== "function")
+    if (typeof api?.startTerminalRun !== "function")
       return { success: false, code: "UNAVAILABLE", reason: "Running in the terminal is unavailable in this build." };
 
-    let resolved;
+    const panelManager = this.editor.bottomPanelManager;
+    if (typeof panelManager?.openPanel !== "function")
+      return { success: false, code: "TERMINAL_UNAVAILABLE", reason: "The terminal panel is unavailable." };
     try {
-      resolved = await api.describeTerminalRun({
-        strategy: described.strategy,
-        projectRoot: root,
-        workspaceRoot: root,
-        target: target.path,
-        language: described.language,
-        name: target.name,
-        args,
+      const opened = await panelManager.openPanel("terminal", {
+        focus: false,
+        createIfEmpty: false,
       });
+      if (opened === false)
+        return { success: false, code: "TERMINAL_UNAVAILABLE", reason: "The terminal panel could not be opened." };
     } catch (error) {
-      return { success: false, code: "LAUNCH_FAILED", reason: error?.message || "The program could not be resolved." };
-    }
-    if (!resolved?.ok)
       return {
         success: false,
-        code: resolved?.error?.code || "LAUNCH_FAILED",
-        reason: resolved?.error?.message || "The program could not be resolved.",
+        code: "TERMINAL_UNAVAILABLE",
+        reason: error?.message || "The terminal panel could not be opened.",
       };
-
-    await this.editor.bottomPanelManager?.openPanel?.("terminal", { focus: false });
-    const terminal = this.terminal;
-    if (!terminal) return { success: false, code: "NO_TERMINAL", reason: "The terminal is unavailable." };
-
-    let sessionId = terminal.activeSessionId;
-    if (!sessionId) {
-      await terminal.createTerminal?.({ activate: true, focus: false });
-      sessionId = terminal.activeSessionId;
     }
-    if (!sessionId) return { success: false, code: "NO_SESSION", reason: "A terminal session could not be started." };
 
-    const record = terminal.getSession?.(sessionId);
-    const apiBuild = api.buildTerminalCommandLine;
-    if (typeof apiBuild !== "function")
-      return { success: false, code: "COMMAND_BUILDER_UNAVAILABLE", reason: "The main process cannot safely build a terminal command." };
+    // The BottomPanelManager owns the loaded view and can return it even when
+    // the editor's convenience reference has not been assigned yet.
+    const terminal = this.terminal || panelManager.getActivePanel?.()?.view || null;
+    if (!terminal || typeof terminal.createTerminal !== "function")
+      return { success: false, code: "NO_TERMINAL", reason: "The terminal is unavailable." };
 
-    let built;
-    try {
-      built = await apiBuild({
-        executable: resolved.executable,
-        args: resolved.args,
-        cwd: resolved.cwd,
-        shell: record?.shell || record?.shellName,
-      });
-    } catch (error) {
-      return { success: false, code: "COMMAND_BUILD_FAILED", reason: error?.message || "The main process could not build a terminal command." };
-    }
-    if (!built?.ok || typeof built.command !== "string" || !built.command)
+    const request = {
+      strategy: described.strategy,
+      projectRoot: root,
+      workspaceRoot: root,
+      target: target.path,
+      language: described.language,
+      name: target.name,
+      args,
+    };
+    const record = await terminal.createTerminal({
+      customLabel: `Run ${target.name || "program"}`,
+      focus: false,
+      activate: true,
+      reportError: false,
+      returnRecord: true,
+      createSession: async ({ cols, rows, workspaceKey }) => {
+        try {
+          return await api.startTerminalRun(request, { cols, rows }, workspaceKey);
+        } catch (error) {
+          return {
+            success: false,
+            error: {
+              code: "IPC_UNAVAILABLE",
+              message: error?.message || "The main process could not start the terminal program.",
+            },
+          };
+        }
+      },
+    });
+    if (!record?.id) {
+      const state = terminal.currentState;
       return {
         success: false,
-        code: built?.error?.code || "COMMAND_REFUSED",
-        reason: built?.error?.message || "The main process refused to build this terminal command.",
+        code: state?.lastErrorCode || "TERMINAL_START_FAILED",
+        reason: state?.lastError || "The program could not be started in the terminal.",
       };
-
-    if (typeof api.writeTerminalSession !== "function")
-      return { success: false, code: "TERMINAL_WRITE_UNAVAILABLE", reason: "Terminal input is unavailable." };
-    let written;
-    try {
-      written = await api.writeTerminalSession(sessionId, record?.workspaceKey, `${built.command}\r`);
-    } catch (error) {
-      return { success: false, code: "TERMINAL_WRITE_FAILED", reason: error?.message || "The command could not be sent to the terminal." };
     }
-    if (written?.success !== true)
-      return {
-        success: false,
-        code: written?.error?.code || "TERMINAL_WRITE_FAILED",
-        reason: written?.error?.message || "The command could not be sent to the terminal.",
-      };
-
-    terminal.activateSession?.(sessionId, { focus: true });
-    return { success: true, sessionId, command: built.command };
+    terminal.activateSession?.(record.id, { focus: true });
+    return { success: true, sessionId: record.id };
   }
 }
 
