@@ -4538,9 +4538,24 @@ app.whenReady().then(() => {
         const argvInjection = process.platform === "win32"
           ? `& echo NCE_PWN > "${argvMarker}"`
           : `; touch "${argvMarker}"`;
+        const terminalArgs = [
+          "",
+          "two words",
+          "[brackets]",
+          "it's",
+          'say "hello"',
+          '"quoted phrase"',
+          "\\",
+          "many\\\\slashes",
+          `C:\\work with spaces\\`,
+          "雪🙂",
+          argvInjection,
+          "&|<>^()%PATH%!HOME!$HOME",
+          "line one\nline two\tend\u0001",
+        ];
         fs.writeFileSync(
           argvFile,
-          "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+          'process.stdout.write("NCE_ARGV_BEGIN" + JSON.stringify(process.argv.slice(2)) + "NCE_ARGV_END");\n',
           "utf8",
         );
         const tsFile = path.join(runWorkspace, "typed.ts");
@@ -4564,7 +4579,7 @@ app.whenReady().then(() => {
             jsFile: await fs.promises.realpath(jsFile),
             failingFile: await fs.promises.realpath(failingFile),
             argvFile: await fs.promises.realpath(argvFile),
-            argvInjection,
+            terminalArgs,
           })})`,
         );
         assert.equal(runResult.actionPresent, true);
@@ -4593,21 +4608,8 @@ app.whenReady().then(() => {
         assert.equal(runResult.closeKeptRunning, true);
         assert.equal(runResult.clearKeptRunning, true);
         assert.equal(runResult.typescriptHidden, true);
-        assert.deepEqual(runResult.terminalArgv, [
-          "",
-          "two words",
-          "it's",
-          'say "hello"',
-          '"quoted phrase"',
-          "\\",
-          "many\\\\slashes",
-          `C:\\work with spaces\\`,
-          "雪🙂",
-          argvInjection,
-          "&|<>^()%PATH%!HOME!$HOME",
-          "line one\nline two\tend\u0001",
-        ]);
-        assert.equal(fs.existsSync(path.join(runWorkspace, "secondary-command-ran")), false,
+        assert.deepEqual(runResult.terminalArgv, terminalArgs);
+        assert.equal(fs.existsSync(argvMarker), false,
           "Run in Terminal does not execute shell-looking arguments as a secondary command");
         const runScreenshotPath = process.env.NCE_RUN_SCREENSHOT_PATH;
         if (runScreenshotPath) {

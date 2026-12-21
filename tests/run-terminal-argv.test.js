@@ -6,17 +6,14 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
-let pty = null;
-try { pty = require("node-pty"); } catch {}
+const pty = require("node-pty");
 const { serializeWindowsNativeArguments } = require("../dist/ts/run/ShellCommand.js");
 
-test("node-pty delivers Run arguments verbatim without executing shell syntax", {
-  skip: !pty?.spawn,
-}, async () => {
+test("node-pty delivers Run arguments verbatim without executing shell syntax", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nce-run-argv-"));
   const marker = path.join(directory, "secondary-command-ran");
-  const script = path.join(directory, "argv-json.js");
-  fs.writeFileSync(script, "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n", "utf8");
+  const script = path.join(directory, "argv-json.cjs");
+  const resultFile = path.join(directory, "argv.json");
   const args = [
     "",
     "two words",
@@ -28,43 +25,47 @@ test("node-pty delivers Run arguments verbatim without executing shell syntax", 
     `C:\\work with spaces\\`,
     `C:\\quoted\\ending\\`,
     "雪と🙂",
-    `; touch ${marker}`,
+    process.platform === "win32" ? `& echo NCE_PWN > "${marker}"` : `; touch "${marker}"`,
     "&|<>^()%PATH%!HOME!$HOME",
     "line one\nline two\tend\u0001",
   ];
 
-  let child;
   try {
-    const output = await new Promise((resolve, reject) => {
-      let text = "";
+    // ConPTY can add terminal control sequences even when the child prints nothing.
+    fs.writeFileSync(script,
+      `require("node:fs").writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify(process.argv.slice(2)));\n`,
+      "utf8",
+    );
+    const processArgs = [script, ...args];
+    const child = pty.spawn(
+      process.execPath,
+      process.platform === "win32" ? serializeWindowsNativeArguments(processArgs) : processArgs,
+      {
+        name: "xterm-256color",
+        cols: 80,
+        rows: 24,
+        cwd: directory,
+        env: { ...process.env, TERM: "xterm-256color" },
+      },
+    );
+    await new Promise((resolve, reject) => {
+      let diagnostics = "";
       const timer = setTimeout(() => {
-        try { child?.kill(); } catch {}
+        try { child.kill(); } catch {}
         reject(new Error("The direct PTY child did not exit."));
       }, 10_000);
-      const processArgs = [script, ...args];
-      child = pty.spawn(
-        process.execPath,
-        process.platform === "win32" ? serializeWindowsNativeArguments(processArgs) : processArgs,
-        {
-          name: "xterm-256color",
-          cols: 80,
-          rows: 24,
-          cwd: directory,
-          env: { ...process.env, TERM: "xterm-256color" },
-        },
-      );
-      child.onData((data) => { text += data; });
-      child.onExit(({ exitCode }) => {
+      child.onData((data) => { diagnostics += data; });
+      child.onExit(({ exitCode, signal }) => {
         clearTimeout(timer);
-        if (exitCode !== 0) return reject(new Error(`Direct PTY child exited with ${exitCode}: ${text}`));
-        resolve(text.replace(/\r/g, "").trim());
+        if (exitCode !== 0 || signal)
+          return reject(new Error(`Direct PTY child exited with ${exitCode} (signal ${signal}): ${diagnostics}`));
+        resolve();
       });
     });
 
-    assert.deepEqual(JSON.parse(output), args);
+    assert.deepEqual(JSON.parse(fs.readFileSync(resultFile, "utf8")), args);
     assert.equal(fs.existsSync(marker), false, "shell-looking arguments must not run a secondary command");
   } finally {
-    try { child?.kill(); } catch {}
-    fs.rmSync(directory, { recursive: true, force: true });
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
   }
 });
