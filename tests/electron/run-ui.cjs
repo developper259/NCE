@@ -8,7 +8,7 @@
  * It deliberately clicks the button rather than calling the panel directly:
  * the point is to prove the button, the panel and the main process agree.
  */
-module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, failingFile }) {
+module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, failingFile, argvFile, argvInjection }) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const waitFor = async (predicate, description, timeout = 25000) => {
@@ -309,6 +309,57 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
   await waitFor(() => controller.state === "success", "the final run to succeed");
   await sleep(200);
 
+  // Use the real Run menu and main-process IPC, then read the arguments back
+  // from a real Node child attached directly to a dedicated PTY session.
+  await openFile(argvFile);
+  const terminalArgs = [
+    "",
+    "two words",
+    "it's",
+    'say "hello"',
+    '"quoted phrase"',
+    "\\",
+    "many\\\\slashes",
+    `C:\\work with spaces\\`,
+    "雪🙂",
+    argvInjection,
+    "&|<>^()%PATH%!HOME!$HOME",
+    "line one\nline two\tend\u0001",
+  ];
+  const launcher = editor.runTerminalLauncher;
+  const originalLaunch = launcher.launch.bind(launcher);
+  let terminalLaunch = null;
+  launcher.launch = ({ file }) => originalLaunch({ file, args: terminalArgs });
+  const toggleButton = actionElement.querySelector(".execution-button-toggle");
+  toggleButton.click();
+  const terminalItem = document.querySelector(
+    '.execution-menu-item[data-action-id="run-in-terminal"]',
+  );
+  if (!terminalItem || terminalItem.disabled)
+    throw new Error("Run in Terminal is not available in the Run menu");
+  terminalItem.click();
+  try {
+    await waitFor(() => {
+      const state = editor.executionManager.records.get(argvFile);
+      terminalLaunch = state;
+      return state?.state === "success";
+    }, () => `Run in Terminal to finish (record=${JSON.stringify(terminalLaunch)})`);
+  } finally {
+    launcher.launch = originalLaunch;
+  }
+  const terminalRun = editor.terminalPanel.getSession(terminalLaunch.runId);
+  if (!terminalRun?.exited)
+    throw new Error("the dedicated Run PTY session did not report its exit");
+  const terminalText = Array.from(
+    { length: terminalRun.terminal.buffer.active.length },
+    (_, index) => terminalRun.terminal.buffer.active.getLine(index)?.translateToString(true) || "",
+  ).join("");
+  const jsonStart = terminalText.indexOf("[");
+  const jsonEnd = terminalText.indexOf("]", jsonStart) + 1;
+  if (jsonStart < 0 || jsonEnd <= jsonStart)
+    throw new Error(`the terminal did not return JSON arguments: ${terminalText}`);
+  const terminalArgv = JSON.parse(terminalText.slice(jsonStart, jsonEnd));
+
   return {
     actionPresent: true,
     actionAligned: true,
@@ -322,5 +373,6 @@ module.exports = async function runUiChecks({ workspace, pythonFile, jsFile, fai
     closeKeptRunning: true,
     clearKeptRunning: true,
     typescriptHidden: true,
+    terminalArgv,
   };
 };

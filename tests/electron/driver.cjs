@@ -4533,6 +4533,16 @@ app.whenReady().then(() => {
           'console.log("started"); setInterval(() => {}, 1000);\n',
           "utf8",
         );
+        const argvFile = path.join(runWorkspace, "argv.js");
+        const argvMarker = path.join(runWorkspace, "secondary-command-ran");
+        const argvInjection = process.platform === "win32"
+          ? `& echo NCE_PWN > "${argvMarker}"`
+          : `; touch "${argvMarker}"`;
+        fs.writeFileSync(
+          argvFile,
+          "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+          "utf8",
+        );
         const tsFile = path.join(runWorkspace, "typed.ts");
         fs.writeFileSync(tsFile, "const value: number = 1;\n", "utf8");
 
@@ -4553,6 +4563,8 @@ app.whenReady().then(() => {
             pythonFile: await fs.promises.realpath(pythonFile),
             jsFile: await fs.promises.realpath(jsFile),
             failingFile: await fs.promises.realpath(failingFile),
+            argvFile: await fs.promises.realpath(argvFile),
+            argvInjection,
           })})`,
         );
         assert.equal(runResult.actionPresent, true);
@@ -4581,6 +4593,22 @@ app.whenReady().then(() => {
         assert.equal(runResult.closeKeptRunning, true);
         assert.equal(runResult.clearKeptRunning, true);
         assert.equal(runResult.typescriptHidden, true);
+        assert.deepEqual(runResult.terminalArgv, [
+          "",
+          "two words",
+          "it's",
+          'say "hello"',
+          '"quoted phrase"',
+          "\\",
+          "many\\\\slashes",
+          `C:\\work with spaces\\`,
+          "雪🙂",
+          argvInjection,
+          "&|<>^()%PATH%!HOME!$HOME",
+          "line one\nline two\tend\u0001",
+        ]);
+        assert.equal(fs.existsSync(path.join(runWorkspace, "secondary-command-ran")), false,
+          "Run in Terminal does not execute shell-looking arguments as a secondary command");
         const runScreenshotPath = process.env.NCE_RUN_SCREENSHOT_PATH;
         if (runScreenshotPath) {
           fs.writeFileSync(runScreenshotPath, (await win.capturePage()).toPNG());
