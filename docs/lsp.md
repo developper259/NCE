@@ -47,27 +47,28 @@ Diagnostics are stored per `(document, server)` and aggregated for the renderer.
 
 | Languages | Servers |
 | --- | --- |
-| JavaScript / TypeScript | `typescript-language-server` (default, managed), `eslint-language-server` (optional) |
-| Python | `pyright` (default, managed), `ruff` (optional) || C / C++ | `clangd` (`clangd`) |
+| JavaScript / TypeScript (including JSX and TSX) | `typescript-language-server` (managed) |
+| Python | `pyright` (managed) |
+| C / C++ | `clangd` |
 | HTML / CSS / JSON / YAML | `vscode-html-language-server`, `vscode-css-language-server`, `vscode-json-language-server`, `yaml-language-server` |
-| PHP | `intelephense` (default), `phpactor` (optional) |
+| PHP | `intelephense` |
 | Java | `eclipse-jdtls` (`jdtls`, explicit configuration required) |
 | XML | `lemminx` |
 
 Adding a server means adding one declarative entry; the transport, document store, routing and renderer do not change. The initial registry follows the language ids used by NSH (`.h` maps to C, `.svg` to XML, unknown extensions stay plain text).
 
-Server ids that were renamed keep working through `SERVER_ID_ALIASES` in the registry, so a `settings.json` written before a rename still applies. `basedpyright` is an alias of `pyright`.
+The registry uses the React language IDs for JSX and TSX. Existing `basedpyright` settings still apply to `pyright` unless a `pyright` entry takes precedence. The separate ESLint, Ruff and Phpactor entries have been removed.
 
 ## Managed servers and the embedded runtime
 
-Two servers are installed by NCE rather than discovered on the machine: `typescript-language-server` and `pyright`. Both are JavaScript entry points, so neither is a native binary:
+The Version Manager can install two servers. Both run as JavaScript entry points.
 
 | Server | Package | Entry point | Runtime | Extra dependency |
 | --- | --- | --- | --- | --- |
 | TypeScript Language Server | `typescript-language-server` | `lib/cli.mjs` | embedded Node.js | `typescript` SDK (`lib/tsserver.js`) |
 | Pyright | `pyright` | `langserver.index.js` | embedded Node.js | none |
 
-The embedded Node.js runtime is a standalone binary shipped in the application resources, outside `app.asar`, pinned to one version in `scripts/internal-node-config.cjs` and verified by SHA-256 at build time. It exists so NCE never depends on a Node.js installation on the user's machine, and it is **not** the runtime of the user's project: running a project is a separate concern (see `docs/runtime.md`).
+NCE launches managed servers with the bundled Node.js executable, independently of the runtime chosen for [running files](runtime.md). The TypeScript SDK provides a fallback when a project has no usable TypeScript installation.
 
 `RunAsNode` stays disabled; the embedded binary is executed directly, never through `ELECTRON_RUN_AS_NODE`.
 
@@ -81,16 +82,19 @@ Resolution is deterministic and every failure names the source that was tried:
 2. A valid NCE-managed installation, when the server definition declares one. A managed installation wins over PATH so NCE never silently runs an unrelated system binary with the same name.
 3. A binary discovered on PATH.
 
-A server that declares `requiresConfiguration` (for example `eclipse-jdtls`) has no PATH fallback and reports that an explicit path is required. A managed server whose package is not installed, or whose files are missing, reports that instead of launching a process that would exit immediately.
+If the managed package is absent, NCE can search PATH. If an installed package is broken, NCE reports the problem so you can repair it. Servers marked `requiresConfiguration`, such as `eclipse-jdtls`, require an explicit path.
 
 ## Configuration
 
-Language servers are enabled by default and their paths are resolved from the server registry. Persistent overrides live in `settings.json` (the former Settings → Language Manager panel has been removed; language runtimes and servers are managed from the Version Manager):
+Language servers are enabled by default. Manage environments in the Version Manager and store persistent overrides in `settings.json`.
 
 ```json
 {
   "lsp": {
     "enabled": true,
+    "hoverAuto": true,
+    "hoverDelay": 2000,
+    "inlayHints": true,
     "servers": {
       "clangd": {
         "enabled": true,
@@ -102,23 +106,24 @@ Language servers are enabled by default and their paths are resolved from the se
 }
 ```
 
-Paths must be absolute and are validated at startup. The configured executable is trusted like any external tool: NCE does not sandbox language servers.
+Use absolute paths to trusted server executables. NCE checks the path when resolving the server and runs it without a sandbox.
 
 ## When a server is missing
 
-The document still opens and edits normally. Status reports `Pyright: Executable not found` (or the equivalent for the server in question), the Problems panel shows which servers are ready or unavailable, and feature commands report that no provider is available instead of pretending success.
+You can keep editing. Open the language indicator in the status bar to see server availability and choose an action such as enabling, configuring or restarting a server.
 
-For the two managed servers the fix is in the Version Manager: install the language environment, which installs the server and its runtime together. For every other server, NCE does not download anything: configure an absolute path in `settings.json` or install the binary on PATH.
+For Pyright or TypeScript Language Server, install or repair the corresponding environment in the Version Manager. For other servers, configure an absolute path or install the executable on PATH where supported.
 
 ## Feature policies
 
-- **Completion**: merged across capable servers, de-duplicated by label/kind/detail; the selected item is resolved before insertion. Items can provide `textEdit`, `insertText` and additional edits. Server-advertised trigger characters (static or dynamically registered) drive automatic requests. Resolvable items show the containing class for methods or the value type for variables on the right.
-- **Hover / signature help**: first provider by configured priority, cancellation on cursor/document changes. Both are shown on demand through their shortcuts, never automatically when the pointer rests on a word. Markdown hover content is rendered through the existing strict Markdown renderer.
+- **Completion** — Typing an identifier or a server trigger character requests suggestions. NCE filters and ranks matches as you type, refreshes incomplete lists and resolves the selected item before insertion.
+- **Hover and signature help** — Rest the pointer on a symbol to see documentation. Set `lsp.hoverAuto` to `false` to disable automatic hover or adjust `lsp.hoverDelay` from 0 to 2,000 ms. Signature help responds to server trigger characters and highlights the active parameter.
+- **Editor guides** — Compatible servers supply folding ranges, symbol highlights and inlay hints. Set `lsp.inlayHints` to `false` to hide hints. Local folding is available for supported languages when server ranges are unavailable.
 - **Definition, declaration, implementation, type definition, references**: merged and de-duplicated across servers; multiple results open a picker; targets outside authorized files are rejected.
 - **Rename and formatting**: a single deterministic provider (highest priority). Workspace edits are version-checked and confined to authorized paths. Text edits, creates, renames and deletes from a workspace edit are applied through the editor and file-management APIs; `.nce` state is always rejected.
 - **Code actions**: aggregated with their source; resolved and executed through opaque main-process tokens so the renderer cannot inject arbitrary server commands.
 - **Document symbols / workspace symbols**: merged across capable servers.
-- **Diagnostics**: always aggregated.
+- **Diagnostics** — The Problems panel groups results by file. Click a severity count to filter the list or select a diagnostic to jump to its location.
 - **Server-initiated edits**: `workspace/applyEdit` is sanitized in the main process, applied through the renderer's editor history, and acknowledged back to the server with the real outcome.
 - **Dynamic capabilities**: `client/registerCapability` and `client/unregisterCapability` update routing and completion/signature trigger characters.
 - **Progress**: work-done progress notifications are surfaced in the Problems panel server status.
@@ -151,9 +156,8 @@ Navigation, rename, code action, formatting, symbol and Problems commands are av
 ## Current limits
 
 - Managed installation covers `typescript-language-server` and `pyright` only. Every other server in the registry is resolved from a configured path or from PATH; NCE does not download it.
-- The embedded Node.js runtime is not a project runtime. It runs language servers, not the user's code.
 - Snippet placeholders are not expanded; completion inserts plain text.
-- Semantic tokens, code lenses, inlay hints, call hierarchy, document links and workspace-symbol resolution are not surfaced in the UI.
+- Semantic tokens, code lenses, call hierarchy, document links and workspace-symbol resolution are not surfaced in the UI.
 - Progress is displayed as status text, without a dedicated progress bar.
 - Watched-file notifications are forwarded without per-registration glob filtering; servers receive all workspace create/change/delete events.
 - Diagnostics are rendered as inline range highlights and the Problems panel, not as gutter icons.

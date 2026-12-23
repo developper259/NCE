@@ -19,7 +19,7 @@ The installer never writes into a project, the application bundle or `resources/
 | Preload | `src/js/main/Preload.js` | `window.api.installer.install/cancel/onProgress` |
 | Trigger | `src/js/sidebar/Git.Sidebar.js` | "Install Git" in the missing-Git state, progress display, `git.path` configuration |
 
-Downloads and child processes run exclusively in the Electron main process. The renderer only uses the explicit `window.api.installer` surface.
+The Electron main process handles downloads and child processes. Source Control uses `window.api.installer` for Git. The Version Manager uses `window.api.versionManager` to manage [language environments](runtime.md) and Git through the shared installer.
 
 ## Install flow
 
@@ -33,7 +33,7 @@ definition → platform/arch → existing install? → staging → steps → ver
 3. If `tools/{id}/{version}` already exists and passes verification, the call returns `alreadyInstalled: true` without downloading.
 4. Work happens in `tools/.staging-{id}-{uuid}` (`download/` and `install/`).
 5. Steps run in order: `download`, `extract`, `command`, `copy`, `move`, `delete`, `verify`. A step marked `required: false` may fail without aborting the installation.
-6. Final verification stats the executable, checks its exec bit and runs it (for Git: `git --version`).
+6. Verification checks the entry point. Native distributions also run a command such as `git --version` or `python --version`. JavaScript packages use a file presence check.
 7. Only then is the validated directory renamed into place. A previous installation is moved aside first and restored if the rename fails.
 8. Staging is always removed, on success and on failure.
 
@@ -49,7 +49,7 @@ definition → platform/arch → existing install? → staging → steps → ver
 | `typescript` | 6.0.3 | npm tarball | `tools/typescript/6.0.3/lib/tsserver.js` |
 | `typescript-language-server` | 6.1.0 | npm tarball | `tools/typescript-language-server/6.1.0/lib/cli.mjs` |
 
-The three JavaScript-based packages are script entry points, not native binaries: they are launched by the embedded Node.js runtime (see `docs/runtime.md`), never by a Node.js installed on the user's machine. Git and Python are native distributions.
+NCE launches the managed language servers with [bundled Node.js](runtime.md). The TypeScript SDK supplies the server backend. Git and Python are native distributions.
 
 ## Supported Git platforms
 
@@ -133,7 +133,7 @@ npm run test:electron                      # includes the Source Control install
 ## Current limits
 
 - One installation at a time across the whole app; a second request returns `INSTALL_BUSY`.
-- No auto-update, no version picker and no package-manager UI: the installed version is the one pinned in the definition.
+- The Version Manager installs the version pinned in each package definition. It offers no automatic package updates or version picker.
 - No system package manager is used or required.
 - Archive links become file copies, so a distribution that relies on symlink semantics at runtime is not supported.
 - Linux support means glibc/Ubuntu-compatible builds; there is no musl or 32-bit distribution.

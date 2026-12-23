@@ -15,7 +15,7 @@
 ---
 
 <p align="center">
-  <img src="./assets/screenshots/editor-overview.png" alt="NCE editor showing the file explorer, a TypeScript tab, the integrated terminal and the Agent sidebar" width="100%">
+  <img src="./assets/screenshots/editor-overview.png" alt="NCE editing the Trail Atlas Node.js API with JavaScript completions, the Run button, the integrated terminal and five Agent sessions" width="100%">
 </p>
 
 ## About
@@ -26,95 +26,60 @@
 - **Simplicity**
 - **Full control over the editor architecture**
 
-The editor core was designed and implemented from scratch, without relying on prebuilt editor engines such as **Monaco Editor** or **CodeMirror**.
+NCE's own editor engine handles text rendering, multi-cursor editing and undo history. Use workspace search to find code, review diffs and commit history in Source Control, or work with the AI coding agent alongside the editor.
 
-Text rendering, cursor handling, selections, history, scrolling, file management and editing behaviour are handled by NCE's own architecture.
+**Current version** · `0.0.1-beta.7`
 
-NCE also includes a deeply integrated AI coding agent designed to work directly with the editor, workspace, files and project tooling.
+## Beta 7 highlights
 
-**Current version**: **0.0.1-beta.6**
-
-## Beta 6 highlights
-
-- Full remote workflow in Source Control: fetch, pull, push and header sync actions with network progress, cancellation, a pinned status strip, remote management and an Add remote action for branches without upstream
-- Repository clone with folder picker, progress, safe cleanup and direct project opening
-- Paginated commit history with commit inspection, per-file versions and commit comparison
-- Validated discard with confirmation, merge/rebase abort banner and an accordion layout with animated pinned section headers
-- Transactional package installer that installs a verified Git (dugite-native) from Source Control, with configurable `git.path`, uninstall and real cancellation
-- Multi-server language intelligence: completions, on-demand hover, go to definition, live diagnostics and a Problems panel with bottom-bar counts
-- Centralized notifications with toasts, a notification center and Git, Files and Agent integrations
-- Redesigned Search sidebar with filter toggle and collapsible file groups
-- Native context menus for Settings and Source Control actions, Open Folder and Clone Repository in the explorer, and a Settings tab pinned to the leftmost slot
-- Configurable terminal shell arguments, unified terminal rendering and background workers moved to utility processes
+- **Editor** — Fold nested blocks and follow the active scope with indentation guides. Local folding works in supported languages even without a language server.
+- **Language intelligence** — Get suggestions as you type, hover for documentation and jump to definitions. Compatible servers also provide inlay hints, symbol highlighting and signature help. Filter diagnostics by severity in the Problems panel.
+- **Version Manager** — Install or repair Python with Pyright, or the TypeScript SDK and language server for JavaScript and TypeScript. Check the active file’s runtime and server status from the status bar.
+- **Execution** — Run Python or JavaScript in the Run panel or integrated terminal. Pass quoted arguments, inspect output and restart a file without interrupting other runs.
+- **File explorer** — Select multiple items, drag to move or copy them, and choose how to handle name conflicts. Drop external files onto the editor to open them or into the explorer to import them.
+- **AI agent** — Search sessions by title, browse recent conversations by date and rename or reopen a session from the sidebar.
 
 ## Getting Started
 
-### Requirements
+Download a build from [GitHub Releases](https://github.com/developper259/NCE/releases). Beta builds are marked as pre-releases.
 
-- Node.js 20+
-- npm
-- Git
+| Platform | Packages |
+| --- | --- |
+| macOS | DMG and ZIP for Intel and Apple Silicon |
+| Windows | NSIS installer (`.exe`) for x64 |
+| Linux | AppImage and Debian package (`.deb`) for x64 |
 
-### Installation
+Open a folder, then choose **Version Manager** in the sidebar to set up language tools or Git. To try **Run**, open a saved `.py`, `.js`, `.mjs` or `.cjs` file and use the play button beside the tabs. For TypeScript, compile to JavaScript first or use your project’s command in the terminal.
+
+## Development
+
+Use Node.js 22.12 or later, npm, Git and the native build tools for your platform. The development and packaging scripts download the bundled Node.js runtime and rebuild `node-pty` for Electron.
 
 ```bash
 git clone https://github.com/developper259/NCE.git
 cd NCE
 npm ci
-```
-
-### Run
-
-```bash
 npm start
 ```
 
-## Development
+| Command | Purpose |
+| --- | --- |
+| `npm run typecheck` | Check TypeScript without emitting files |
+| `npm test` | Build the main process and renderer, then run unit and integration tests |
+| `npm run test:electron` | Run Electron smoke and UI tests in a graphical session |
 
-Language server architecture, configuration and tests are documented in [docs/lsp.md](docs/lsp.md).
-
-The package installer (used to install Git when it is missing) is documented in [docs/installer.md](docs/installer.md).
-
-Run the test suite:
-
-```bash
-npm test
-```
-
-Run type checking:
-
-```bash
-npm run typecheck
-```
+See the guides to [language servers](docs/lsp.md), [runtimes and execution](docs/runtime.md) and the [package installer](docs/installer.md).
 
 ## Build
 
-Create a production build:
+| Command | Output |
+| --- | --- |
+| `npm run build` | Packages for the host platform and architecture |
+| `npm run build:mac` | Intel and Apple Silicon packages on macOS |
+| `npm run dist` | Unpacked application for the host platform |
 
-```bash
-npm run build
-```
-
-Build both macOS architectures (Intel and Apple Silicon):
-
-```bash
-npm run build:mac
-```
-
-Create an unpacked build:
-
-```bash
-npm run dist
-```
-
-Build artifacts are generated in `release/`.
-
-## Status
-
-NCE is currently in beta and under active development.
-
-Current version: **0.0.1-beta.6**
+Builds go to `release/`. Run `npm run test:packaged` after packaging to check the application resources, bundled runtime and terminal integration.
 
 ## License
 
-NCE is licensed under the **ISC License**.
+NCE is licensed under the [ISC License](LICENSE).
