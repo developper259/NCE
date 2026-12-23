@@ -111,16 +111,19 @@ test("killProcessTree terminates a real Windows process tree", {
     stdio: "ignore",
     windowsHide: true,
   });
+  let timeout;
   try {
     const closed = new Promise((resolve) => child.once("close", resolve));
     await new Promise((resolve) => setTimeout(resolve, 300));
     killProcessTree(child, "SIGKILL", process.platform);
     await Promise.race([
       closed,
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("the Git process survived taskkill")), 10_000)),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("the Git process survived taskkill")), 10_000);
+      }),
     ]);
   } finally {
+    clearTimeout(timeout);
     try { child.kill("SIGKILL"); } catch {}
   }
 });

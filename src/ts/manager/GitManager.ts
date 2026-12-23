@@ -1494,7 +1494,8 @@ export class GitManager {
 
   private async removePartialClone(target: string): Promise<void> {
     try {
-      await fs.rm(target, { recursive: true, force: true });
+      // Git for Windows can briefly hold the destination open after cancellation.
+      await fs.rm(target, { recursive: true, force: true, maxRetries: this.platform === "win32" ? 5 : 0 });
     } catch {}
   }
 

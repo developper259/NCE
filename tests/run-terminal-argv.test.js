@@ -30,14 +30,18 @@ test("node-pty delivers Run arguments verbatim without executing shell syntax", 
     "line one\nline two\tend\u0001",
   ];
 
+  let child;
+  let exited = false;
   try {
     // ConPTY can add terminal control sequences even when the child prints nothing.
+    // Write once so node-pty can run deferred cleanup after its first data event.
     fs.writeFileSync(script,
-      `require("node:fs").writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify(process.argv.slice(2)));\n`,
+      `require("node:fs").writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify(process.argv.slice(2)));\n` +
+      'process.stdout.write("done\\n");\n',
       "utf8",
     );
     const processArgs = [script, ...args];
-    const child = pty.spawn(
+    child = pty.spawn(
       process.execPath,
       process.platform === "win32" ? serializeWindowsNativeArguments(processArgs) : processArgs,
       {
@@ -51,11 +55,11 @@ test("node-pty delivers Run arguments verbatim without executing shell syntax", 
     await new Promise((resolve, reject) => {
       let diagnostics = "";
       const timer = setTimeout(() => {
-        try { child.kill(); } catch {}
         reject(new Error("The direct PTY child did not exit."));
       }, 10_000);
       child.onData((data) => { diagnostics += data; });
       child.onExit(({ exitCode, signal }) => {
+        exited = true;
         clearTimeout(timer);
         if (exitCode !== 0 || signal)
           return reject(new Error(`Direct PTY child exited with ${exitCode} (signal ${signal}): ${diagnostics}`));
@@ -66,6 +70,11 @@ test("node-pty delivers Run arguments verbatim without executing shell syntax", 
     assert.deepEqual(JSON.parse(fs.readFileSync(resultFile, "utf8")), args);
     assert.equal(fs.existsSync(marker), false, "shell-looking arguments must not run a secondary command");
   } finally {
-    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
+    try {
+      // On Windows, onExit closes the output socket but kill() also disposes the ConPTY worker.
+      if (child && (!exited || process.platform === "win32")) child.kill();
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
+    }
   }
 });

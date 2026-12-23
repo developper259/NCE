@@ -78,7 +78,7 @@ async function createSourceBare({ files = 1, name = "source.git" } = {}) {
 
 async function removeAll(...directories) {
   for (const directory of directories)
-    await fs.rm(directory, { recursive: true, force: true });
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5 });
 }
 
 function createRegistrar() {
