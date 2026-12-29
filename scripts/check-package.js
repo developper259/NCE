@@ -13,30 +13,7 @@ function find(directory) {
     return entry.isDirectory() ? find(file) : entry.name === 'app.asar' ? [file] : [];
   });
 }
-function findMacAppBundles(directory, bundles = []) {
-  if (!fs.existsSync(directory)) return bundles;
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const file = path.join(directory, entry.name);
-    if (entry.name === `${packageJson.productName}.app`) bundles.push(file);
-    else findMacAppBundles(file, bundles);
-  }
-  return bundles;
-}
-function lipoArchitectures(file) {
-  return execFileSync('lipo', ['-archs', file], { encoding: 'utf8' })
-    .trim()
-    .split(/\s+/)
-    .sort();
-}
-const releaseRoot = path.resolve(__dirname, '..', process.argv[2] || 'release');
-const requiredMacArchs = String(process.env.NCE_REQUIRE_MAC_ARCHS || '')
-  .split(',')
-  .map((value) => value.trim())
-  .filter(Boolean);
-const archives = find(releaseRoot);
-assert.ok(archives.length, 'No packaged app.asar found; run npm run dist first');
-for (const archive of archives) {
+function checkArchive(archive) {
   const files = new Set(asar.listPackage(archive).map(normalizeArchivePath));
   assert.equal(
     [...files].some(file => file.startsWith('node_modules/node-pty/prebuilds/')),
@@ -187,49 +164,6 @@ for (const archive of archives) {
       0,
       `${archive}: node-pty spawn-helper is not executable`,
     );
-    const appBundles = findMacAppBundles(releaseRoot);
-    assert.ok(appBundles.length, 'No NCE.app found to inspect its generated Info.plist');
-    const foundMacArchs = new Set();
-    for (const bundle of appBundles) {
-      const appExecutable = path.join(bundle, 'Contents', 'MacOS', packageJson.productName);
-      const nativeRelease = path.join(
-        bundle,
-        'Contents',
-        'Resources',
-        'app.asar.unpacked',
-        'node_modules',
-        'node-pty',
-        'build',
-        'Release',
-      );
-      const appArchitectures = lipoArchitectures(appExecutable);
-      for (const arch of appArchitectures) foundMacArchs.add(arch);
-      for (const nativeFile of ['pty.node', 'spawn-helper']) {
-        assert.deepEqual(
-          lipoArchitectures(path.join(nativeRelease, nativeFile)),
-          appArchitectures,
-          `${bundle}: node-pty ${nativeFile} architecture must match ${packageJson.productName}`,
-        );
-      }
-      const infoPlistPath = path.join(bundle, 'Contents', 'Info.plist');
-      const infoPlist = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', infoPlistPath], {
-        encoding: 'utf8',
-      }));
-      const documentTypes = infoPlist.CFBundleDocumentTypes || [];
-      const advertises = (role, contentType) => documentTypes.some(type =>
-        type.CFBundleTypeRole === role &&
-        type.LSHandlerRank === 'Alternate' &&
-        type.LSItemContentTypes?.includes(contentType));
-      assert.ok(advertises('Editor', 'public.data'),
-        `${bundle}: generated Info.plist does not advertise NCE as an alternate file handler`);
-      assert.ok(advertises('Viewer', 'public.folder'),
-        `${bundle}: generated Info.plist does not advertise NCE as an alternate folder handler`);
-    }
-    for (const arch of requiredMacArchs) {
-      const expected = arch === 'x64' ? 'x86_64' : arch;
-      assert.equal(foundMacArchs.has(expected), true,
-        `release: expected a macOS ${arch} bundle`);
-    }
   }
   if (process.platform === 'win32') {
     assert.ok([...unpackedFiles].some(file =>
@@ -248,3 +182,47 @@ for (const archive of archives) {
   ], `${archive}: expected only the used Flaticon families`);
   console.log(`Packaged runtime verified: ${path.relative(process.cwd(), archive)} (${cssPaths.length} CSS bundle(s), ${fontReferences} font reference(s), node-pty unpacked)`);
 }
+
+async function checkPackages(releaseRoot) {
+  const archives = find(releaseRoot);
+  assert.ok(archives.length, 'No packaged app.asar found; run npm run dist first');
+  const foundMacArchs = new Set();
+  for (const archive of archives) {
+    checkArchive(archive);
+    if (process.platform === 'darwin') {
+      const bundle = path.resolve(archive, '../../..');
+      assert.equal(path.basename(bundle), `${packageJson.productName}.app`);
+      const { verifyMacBundle } = require('./mac-bundle.cjs');
+      for (const arch of await verifyMacBundle(bundle)) foundMacArchs.add(arch);
+      checkMacDocumentTypes(bundle);
+    }
+  }
+  for (const arch of (process.env.NCE_REQUIRE_MAC_ARCHS || '').split(',').map(value => value.trim()).filter(Boolean)) {
+    assert.ok(foundMacArchs.has(arch === 'x64' ? 'x86_64' : arch), `release: expected a macOS ${arch} bundle`);
+  }
+}
+
+function checkMacDocumentTypes(bundle) {
+  const infoPlist = JSON.parse(execFileSync('plutil', [
+    '-convert', 'json', '-o', '-', path.join(bundle, 'Contents', 'Info.plist'),
+  ], { encoding: 'utf8' }));
+  const documentTypes = infoPlist.CFBundleDocumentTypes || [];
+  const advertises = (role, contentType) => documentTypes.some(type =>
+    type.CFBundleTypeRole === role &&
+    type.LSHandlerRank === 'Alternate' &&
+    type.LSItemContentTypes?.includes(contentType));
+  assert.ok(advertises('Editor', 'public.data'),
+    `${bundle}: generated Info.plist does not advertise NCE as an alternate file handler`);
+  assert.ok(advertises('Viewer', 'public.folder'),
+    `${bundle}: generated Info.plist does not advertise NCE as an alternate folder handler`);
+}
+
+if (require.main === module) {
+  const releaseRoot = path.resolve(__dirname, '..', process.argv[2] || 'release');
+  checkPackages(releaseRoot).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { checkArchive, checkMacDocumentTypes };

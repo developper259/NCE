@@ -243,6 +243,9 @@ export class App {
         createEmptyWindow: !this.externalOpenCoordinator.hasPendingSystemRequests(),
       });
       this.externalOpenCoordinator.start();
+      if (app.isPackaged && process.platform === "darwin" && process.env.NCE_PACKAGED_SMOKE === "1") {
+        this.observePackagedStartup();
+      }
     });
 
     app.on("before-quit", (event) => {
@@ -286,6 +289,24 @@ export class App {
       this.ipcRouter.dispose();
       this.windowManager.dispose();
     });
+  }
+
+  private observePackagedStartup(): void {
+    let visibleSince: number | undefined;
+    const timer = setInterval(() => {
+      const active = this.window;
+      const window = active?.window;
+      if (!active?.rendererReady || !window || window.isDestroyed() || !window.isVisible()) {
+        visibleSince = undefined;
+        return;
+      }
+      visibleSince ??= Date.now();
+      if (Date.now() - visibleSince < 2000) return;
+      clearInterval(timer);
+      console.log("[NCE packaged smoke] renderer ready and window visible");
+      app.quit();
+    }, 100);
+    app.once("before-quit", () => clearInterval(timer));
   }
 
   async openFolderInNewWindow(): Promise<boolean> {

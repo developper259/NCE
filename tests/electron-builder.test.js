@@ -4,71 +4,38 @@ const path = require("node:path");
 const packageJson = require("../package.json");
 const test = require("node:test");
 
-test("native modules are rebuilt for each macOS architecture before packaging", () => {
+test("NCE packaging entry points use the target-aware builder and keep development rebuilds", () => {
   assert.equal(packageJson.build.npmRebuild, false);
   assert.equal(packageJson.build.beforeBuild, undefined);
-
-  for (const scriptName of ["dist", "build", "test:electron"]) {
-    const script = packageJson.scripts[scriptName];
-    assert.match(script, /npm run rebuild:native/);
-    assert.match(script, /electron-builder|tests\/electron\/smoke\.cjs/);
+  for (const script of ["build", "dist", "build:mac", "package:mac:x64", "package:mac:arm64"]) {
+    assert.match(packageJson.scripts[script], /build-package\.cjs/);
   }
+  for (const script of ["start", "test:electron"]) {
+    assert.match(packageJson.scripts[script], /npm run rebuild:native/);
+  }
+  assert.match(packageJson.scripts["build:mac"], /--mac --x64 --arm64/);
   assert.match(packageJson.scripts["rebuild:native"], /scripts\/rebuild-native\.js/);
-  const macBuild = packageJson.scripts["build:mac"];
-  assert.match(macBuild, /npm run package:mac:x64/);
-  assert.match(macBuild, /npm run package:mac:arm64/);
-  for (const arch of ["x64", "arm64"]) {
-    assert.match(
-      packageJson.scripts[`package:mac:${arch}`],
-      new RegExp(`rebuild-native\\.js --arch=${arch} && electron-builder --mac --${arch}`),
-    );
-  }
-
-  const rebuildScript = fs.readFileSync(
-    path.join(__dirname, "../scripts/rebuild-native.js"),
-    "utf8",
-  );
-  assert.match(rebuildScript, /npm_config_arch/);
-  assert.match(rebuildScript, /--arch/);
-  assert.match(rebuildScript, /post-install\.js/);
-
-  const releaseWorkflow = fs.readFileSync(
-    path.join(__dirname, "../.github/workflows/release-build.yml"),
-    "utf8",
-  );
-  assert.match(releaseWorkflow, /npm run build:mac/);
-  assert.doesNotMatch(releaseWorkflow, /--mac --x64 --arm64/);
+  const rebuild = fs.readFileSync(path.join(__dirname, "../scripts/rebuild-native.js"), "utf8");
+  assert.match(rebuild, /npm_config_arch/);
+  assert.match(rebuild, /--arch/);
+  assert.match(rebuild, /post-install\.js/);
 });
 
-test("release builds enable fuses, package checks and pinned actions", () => {
+test("release validates ARM64 DMG and ZIP before uploading the release assets", () => {
   assert.equal(packageJson.build.afterPack, "scripts/after-pack.js");
+  assert.equal(packageJson.build.afterSign, "scripts/after-sign.cjs");
   assert.ok(packageJson.build.files.includes("!node_modules/node-pty/bin/**/*"));
-  const afterPack = fs.readFileSync(
-    path.join(__dirname, "../scripts/after-pack.js"),
-    "utf8",
-  );
-  assert.match(afterPack, /flipFuses/);
-  assert.match(afterPack, /RunAsNode\]: false/);
-  assert.match(afterPack, /OnlyLoadAppFromAsar\]: true/);
+  assert.match(packageJson.scripts["test:packaged"], /check-package\.js.*smoke-packaged\.js/);
+  assert.match(packageJson.scripts["test:mac-artifacts"], /check-mac-artifacts\.cjs/);
 
-  assert.match(packageJson.scripts["test:packaged"], /check-package\.js/);
-  assert.match(packageJson.scripts["test:packaged"], /smoke-packaged\.js/);
-  const checkPackage = fs.readFileSync(
-    path.join(__dirname, "../scripts/check-package.js"),
-    "utf8",
-  );
-  assert.match(checkPackage, /NCE_REQUIRE_MAC_ARCHS/);
-  assert.match(checkPackage, /node-pty\/bin/);
-
-  const releaseWorkflow = fs.readFileSync(
-    path.join(__dirname, "../.github/workflows/release-build.yml"),
-    "utf8",
-  );
-  assert.match(releaseWorkflow, /Verify tag matches package version/);
-  assert.match(releaseWorkflow, /NCE_REQUIRE_MAC_ARCHS/);
+  const release = fs.readFileSync(path.join(__dirname, "../.github/workflows/release-build.yml"), "utf8");
+  assert.match(release, /Verify tag matches package version/);
+  assert.match(release, /NCE_REQUIRE_MAC_ARCHS/);
+  assert.match(release, /npm run build:mac[\s\S]*npm run test:mac-artifacts[\s\S]*uses: actions\/upload-artifact/);
+  assert.match(release, /needs: build/);
   for (const workflow of [
     fs.readFileSync(path.join(__dirname, "../.github/workflows/ci.yml"), "utf8"),
-    releaseWorkflow,
+    release,
   ]) {
     for (const line of workflow.split("\n").filter((value) => value.includes("uses:"))) {
       assert.match(line, /@[0-9a-f]{40}(?:\s|$)/, line);
@@ -154,12 +121,7 @@ test("macOS declares an alternate document handler without claiming default owne
     LSItemContentTypes: ["public.folder"],
   });
   assert.equal(packageJson.build.mac.fileAssociations, undefined);
-  const checkPackage = fs.readFileSync(
-    path.join(__dirname, "../scripts/check-package.js"),
-    "utf8",
-  );
-  assert.match(checkPackage, /lipo/);
-  assert.match(checkPackage, /architecture must match/);
+
 });
 
 test("Linux AppImage and DEB desktop entries advertise Open with handlers without selecting defaults", () => {

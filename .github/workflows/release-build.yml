@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -37,6 +37,9 @@ jobs:
       - run: npm run test:packaged
         env:
           NCE_REQUIRE_MAC_ARCHS: ${{ runner.os == 'macOS' && 'x64,arm64' || '' }}
+      - if: runner.os == 'macOS'
+        name: Validate and launch the ARM64 release artifacts
+        run: npm run test:mac-artifacts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: NCE-${{ runner.os }}

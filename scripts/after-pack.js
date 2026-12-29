@@ -15,16 +15,20 @@ function resolveExecutable(context) {
   return path.join(context.appOutDir, context.packager.executableName);
 }
 
+const fuseSettings = Object.freeze({
+  version: FuseVersion.V1,
+  [FuseV1Options.RunAsNode]: false,
+  [FuseV1Options.EnableCookieEncryption]: true,
+  [FuseV1Options.EnableNodeCliInspectArguments]: false,
+  [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+  [FuseV1Options.OnlyLoadAppFromAsar]: true,
+});
+
 async function afterPack(context) {
-  await flipFuses(resolveExecutable(context), {
-    version: FuseVersion.V1,
-    [FuseV1Options.RunAsNode]: false,
-    [FuseV1Options.EnableCookieEncryption]: true,
-    [FuseV1Options.EnableNodeCliInspectArguments]: false,
-    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
-    [FuseV1Options.OnlyLoadAppFromAsar]: true,
-  });
+  // The macOS ARM64 bundle is signed by electron-builder after this hook.
+  await flipFuses(resolveExecutable(context), fuseSettings);
 }
 
 module.exports = afterPack;
 module.exports.resolveExecutable = resolveExecutable;
+module.exports.fuseSettings = fuseSettings;

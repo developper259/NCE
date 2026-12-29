@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -26,14 +26,26 @@ jobs:
         run: npm run build -- --win nsis
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - if: runner.os != 'Windows'
+      - if: runner.os == 'Linux' || matrix.os == 'macos-15-intel'
         run: npm run dist
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - if: matrix.os == 'macos-15'
+        name: Build ARM64 DMG and ZIP
+        run: npm run build
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # electron-builder skips signing PRs by default. This job uses ad hoc.
+          CSC_FOR_PULL_REQUEST: 'true'
       - if: runner.os == 'Windows'
         name: Install, upgrade and uninstall NSIS package
         run: npm run test:nsis-install
       - run: npm run test:packaged
+        env:
+          NCE_REQUIRE_MAC_ARCHS: ${{ matrix.os == 'macos-15' && 'arm64' || matrix.os == 'macos-15-intel' && 'x64' || '' }}
+      - if: matrix.os == 'macos-15'
+        name: Validate and launch the ARM64 release artifacts
+        run: npm run test:mac-artifacts
       - if: runner.os == 'Linux'
         name: Configure Electron Chromium sandbox
         shell: bash
