@@ -43,14 +43,17 @@ function boundedText(value: unknown, length: number): value is string {
   return typeof value === "string" && !value.includes("\0") && Buffer.byteLength(value) <= length;
 }
 
-function checkVariables(value: string) {
+function substitutionVariables(value: string): string[] {
+  const variables: string[] = [];
   const clean = value.replace(/\$\{([^{}]*)\}/g, (_match, variable) => {
     if (!VARIABLES.has(variable))
       throw new TaskError("INVALID_VARIABLE", "The configuration uses an unsupported substitution.");
+    variables.push(variable);
     return "";
   });
   if (clean.includes("${"))
     throw new TaskError("INVALID_VARIABLE", "The configuration contains an incomplete substitution.");
+  return variables;
 }
 
 export function readConfiguration(input: unknown): RunConfiguration {
@@ -80,9 +83,9 @@ export function readConfiguration(input: unknown): RunConfiguration {
       throw new TaskError("INVALID_ENVIRONMENT", "The configuration contains an invalid environment entry.");
     keys.add(normalized);
     environment[key] = value;
-    checkVariables(value);
+    substitutionVariables(value);
   }
-  for (const value of [input.executable, input.cwd, input.artifact || "", ...input.args]) checkVariables(value);
+  for (const value of [input.executable, input.cwd, input.artifact || "", ...input.args]) substitutionVariables(value);
   return {
     id: input.id, name: input.name.trim(), executable: input.executable, args: [...input.args],
     ...(typeof input.projectTask === "string" ? { projectTask: input.projectTask } : {}),
@@ -94,7 +97,7 @@ export function readConfiguration(input: unknown): RunConfiguration {
 }
 
 export function substitute(value: string, context: { workspaceRoot: string; file?: string }): string {
-  checkVariables(value);
+  substitutionVariables(value);
   return value.replace(/\$\{([^{}]*)\}/g, (_match, variable) => {
     if (variable === "workspaceRoot") return context.workspaceRoot;
     if (!context.file) throw new TaskError("FILE_REQUIRED", "Open a file in this workspace to use file substitutions.");
@@ -102,6 +105,12 @@ export function substitute(value: string, context: { workspaceRoot: string; file
     if (variable === "fileDirname") return path.dirname(context.file);
     return path.basename(context.file);
   });
+}
+
+export function requiresWorkspaceFile(config: RunConfiguration): boolean {
+  return [config.projectTask ? "" : config.executable, config.cwd, config.artifact || "",
+    ...config.args, ...Object.values(config.environment)]
+    .some((value) => substitutionVariables(value).some((variable) => variable !== "workspaceRoot"));
 }
 
 function validateDependencies(configurations: RunConfiguration[]) {

@@ -16,7 +16,7 @@ import {
   RuntimeResolver,
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
-import { record, substitute, type RunConfiguration } from "./RunConfigurations";
+import { record, requiresWorkspaceFile, substitute, type RunConfiguration } from "./RunConfigurations";
 import { fileBuildStrategies, fileBuildStrategy, type FileBuildContext } from "./FileBuildStrategies";
 import { dependencyOrder, freshArtifact, type TaskStep } from "./BuildPipeline";
 import { ProjectTaskDiscovery, npmTaskArguments, type ProjectTask } from "./ProjectTasks";
@@ -369,8 +369,6 @@ export class RunProcessSupervisor {
         const mode = terminal ? "terminal" : input.mode === "panel" ? "panel" : config.mode;
         if (!terminal && mode === "terminal")
           throw new TaskError("TERMINAL_REQUIRED", "Start this task from the terminal.");
-        const file = typeof input.file === "string" && path.isAbsolute(input.file)
-          ? await this.workspacePath(workspace, input.file, "file") : undefined;
         const action = input.action ?? "run";
         if (!["run", "build", "build-and-run"].includes(String(action)))
           throw new TaskError("INVALID_REQUEST", "Unknown task action.");
@@ -382,6 +380,8 @@ export class RunProcessSupervisor {
         if (action === "build" && !config.build) chain.pop();
         if (terminal && (action !== "run" || config.build))
           throw new TaskError("OUTPUT_REQUIRED", "Use Output for a build without a program to run.");
+        const file = chain.some(requiresWorkspaceFile) && typeof input.file === "string" && path.isAbsolute(input.file)
+          ? await this.workspacePath(workspace, input.file, "file") : undefined;
         const steps: TaskStep[] = [];
         for (const item of chain) {
           const isBuild = item.id !== config.id || action === "build" || Boolean(item.build);

@@ -108,3 +108,24 @@ test("configured execution validates workspace paths, preserves argv and redacts
   assert.match(output, /\[redacted\]/);
   assert.doesNotMatch(output, /private-token/);
 });
+
+test("a configuration independent of the current file runs while an external file is active", { timeout: 5000 }, async (t) => {
+  const { workspace, other, store } = await fixture(t);
+  const file = path.join(other, "external.js");
+  await fs.writeFile(file, "");
+  await store.update(workspace, { action: "save", configuration: configuration({ args: ["-e", 'console.log("project ran")'] }) });
+  const supervisor = new RunProcessSupervisor({ app: { runConfigurations: store },
+    watcher: { getWatchedPath: () => workspace } }, { handle() {} });
+  t.after(() => supervisor.dispose());
+  let output = "";
+  const exited = new Promise((resolve) => {
+    supervisor.emit = (event) => {
+      if (event.type === "output") output += event.text;
+      if (event.type === "exit") resolve(event);
+    };
+  });
+  const result = await supervisor.startTask({ workspaceRoot: workspace, id: "local", file });
+  assert.equal(result.ok && result.value.ok, true, JSON.stringify(result));
+  assert.equal((await exited).exitCode, 0);
+  assert.match(output, /project ran/);
+});
