@@ -1,3 +1,4 @@
+import { terminalLimits, type TerminalCreateResult } from "../terminal/TerminalTypes";
 import { spawn, ChildProcess } from "child_process";
 import { promises as fs } from "fs";
 import path from "path";
@@ -18,7 +19,7 @@ import { fileBuildStrategies, fileBuildStrategy, type FileBuildContext } from ".
 import { dependencyOrder, freshArtifact, type TaskStep } from "./BuildPipeline";
 import { ProjectTaskDiscovery, npmTaskArguments, type ProjectTask } from "./ProjectTasks";
 import { TaskOutputRedactor } from "./TaskOutput";
-import { TaskError, type TaskPlan, type TaskState } from "./TaskExecution";
+import { TaskError, type TaskCommand, type TaskPlan, type TaskState } from "./TaskExecution";
 import { buildTerminalInvocation } from "./ShellCommand";
 import {
   MAX_ARGUMENTS,
@@ -50,9 +51,10 @@ export interface RunStartResult {
 
 /** Events pushed to the renderer, all tagged with the run they belong to. */
 export type RunEvent =
-  | { type: "state"; runId: string; state: RunState; detail?: string }
+  | { type: "state"; runId: string; state: RunState; detail?: string; sessionId?: string }
   | { type: "runtime"; runId: string; executable: string; version: string | null; source: string }
   | { type: "system"; runId: string; text: string }
+  | { type: "task"; runId: string; name: string; targetPath: string; requestId: string }
   | { type: "phase"; runId: string; phase: "building" | "running"; name: string; cwd: string }
   | { type: "output"; runId: string; stream: "stdout" | "stderr"; text: string }
   | {
@@ -61,6 +63,7 @@ export type RunEvent =
       exitCode: number | null;
       signal: string | null;
       durationMs: number;
+      sessionId?: string;
       cancelled: boolean;
       timedOut: boolean;
       truncated: boolean;
@@ -79,6 +82,12 @@ interface ActiveRun {
   taskId: string;
   redactors: Record<"stdout" | "stderr", TaskOutputRedactor>;
   child: ChildProcess | null;
+  terminal?: {
+    open(command: TaskCommand): Promise<TerminalCreateResult>;
+    ready(result: TerminalCreateResult): void;
+    sessionId?: string;
+    opening?: boolean;
+  };
   cleanup?: (success: boolean) => Promise<void>;
   state: RunState;
   startedAt: number;
@@ -350,8 +359,8 @@ export class RunProcessSupervisor {
           throw new TaskError("BUILD_UNAVAILABLE", "Choose a run configuration with a build prerequisite.");
         const chain = dependencyOrder(config, data.configurations);
         if (action === "build" && !config.build) chain.pop();
-        if (terminal && (chain.length > 1 || action !== "run" || config.build))
-          throw new TaskError("OUTPUT_REQUIRED", "Build pipelines run in the Output panel.");
+        if (terminal && (action !== "run" || config.build))
+          throw new TaskError("OUTPUT_REQUIRED", "Use Output for a build without a program to run.");
         const steps: TaskStep[] = [];
         for (const item of chain) {
           const isBuild = item.id !== config.id || action === "build" || Boolean(item.build);
@@ -395,24 +404,43 @@ export class RunProcessSupervisor {
   }
 
   private async startTaskTerminal(request: unknown, size: unknown, key: unknown) {
-    const result = await this.taskResponse(() => this.withConfiguredPlan(request, true, async (plan) => {
-      const terminal = this.window.terminalManager;
-      if (!terminal) throw new TaskError("TERMINAL_UNAVAILABLE", "The terminal process manager is unavailable.");
-      const { runtime, cwd, args, env, sensitiveValues } = plan.command;
-      const generation = this.workspaceGeneration;
-      const started = await terminal.startProgramSession({ executable: runtime.executablePath, cwd, args }, size, key,
-        { env, sensitiveValues });
-      if (started.success) {
-        this.taskTerminals.set(started.sessionId, plan.id);
-        void terminal.programExit(started.sessionId).then(() => this.taskTerminals.delete(started.sessionId));
-        if (generation !== this.workspaceGeneration || this.disposed) {
-          await terminal.stopProgramSession(started.sessionId);
-          throw new TaskError("WORKSPACE_CHANGED", "The active workspace changed.");
-        }
-      }
-      return started;
-    }));
+    const result = await this.taskResponse(() => this.withConfiguredPlan(request, true,
+      (plan) => this.launchTaskTerminal(plan, size, key, record(request) ? request.requestId : undefined)));
     return result.ok ? result.value : { success: false as const, error: result.error };
+  }
+
+  private async launchTaskTerminal(
+    plan: TaskPlan, size: unknown, workspaceKey: unknown, requestId: unknown,
+  ): Promise<TerminalCreateResult> {
+    if (plan.kind === "build") {
+      await plan.cleanup?.().catch(() => {});
+      throw new TaskError("OUTPUT_REQUIRED", "Use Output for a build without a program to run.");
+    }
+    const terminal = this.window.terminalManager;
+    if (!terminal) {
+      await plan.cleanup?.().catch(() => {});
+      throw new TaskError("TERMINAL_UNAVAILABLE", "The terminal process manager is unavailable.");
+    }
+    const generation = this.workspaceGeneration;
+    const validSize = (input: unknown) => Number.isInteger(input) && Number(input) > 0 && Number(input) <= terminalLimits.maxDimension;
+    const scope = await terminal.getWorkspaceScope();
+    if (!record(size) || !validSize(size.cols) || !validSize(size.rows) ||
+        scope.workspaceKey !== workspaceKey || scope.cwd !== plan.workspace ||
+        generation !== this.workspaceGeneration || this.disposed) {
+      await plan.cleanup?.().catch(() => {});
+      throw new TaskError("TERMINAL_SCOPE", "The terminal size or workspace is invalid.");
+    }
+    return new Promise((ready) => {
+      const result = this.spawnRun(`run-${Date.now()}-${++this.runCounter}`, plan, {
+        ready,
+        open: ({ runtime, cwd, args, env, sensitiveValues }) =>
+          terminal.startProgramSession({ executable: runtime.executablePath, cwd, args }, size, workspaceKey,
+            { env, sensitiveValues }),
+      }, typeof requestId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(requestId) ? requestId : undefined);
+      if (!result.ok)
+        ready({ success: false, error: { code: result.error?.code || "TASK_FAILED",
+          message: result.error?.message.split("\0").at(-1) || "The terminal task could not start." } });
+    });
   }
 
   /**
@@ -431,6 +459,12 @@ export class RunProcessSupervisor {
             message: "Run in Terminal launches the resolved program directly and does not accept a shell.",
           },
         };
+      if (record(request) && request.strategy === "compiled-file") {
+        const input = this.readRequest(request);
+        if (!input) throw new TaskError("INVALID_REQUEST", "The build request is invalid.");
+        return await this.withCompiledFile(request, input, "terminal",
+          (plan) => this.launchTaskTerminal(plan, size, workspaceKey, request.requestId));
+      }
       return await this.withFilePlan(request, "terminal", async (plan) => {
         const { runtime, args, cwd } = plan.command;
         const built = buildTerminalInvocation({ executable: runtime.executablePath, args, cwd });
@@ -473,8 +507,7 @@ export class RunProcessSupervisor {
   }
 
   private hasActiveTask(key: string): boolean {
-    return [...this.active.values()].some((run) => run.taskId === key || this.taskKey(run.targetPath) === key) ||
-      [...this.taskTerminals.values()].includes(key);
+    return [...this.active.values()].some((run) => run.taskId === key || this.taskKey(run.targetPath) === key);
   }
 
   private taskKey(target: string): string {
@@ -483,6 +516,7 @@ export class RunProcessSupervisor {
 
   /** The single live run for this window, if any. */
   getActiveRunId(): string | null {
+    if (this.disposed) return null;
     for (const run of this.active.values()) return run.id;
     return null;
   }
@@ -728,13 +762,15 @@ export class RunProcessSupervisor {
     };
   }
 
-  private async prepareCompiledFile(request: Record<string, unknown>, input: NonNullable<ReturnType<RunProcessSupervisor["readRequest"]>>)
-    : Promise<RunStartResult> {
+  private async withCompiledFile<T>(
+    request: Record<string, unknown>, input: NonNullable<ReturnType<RunProcessSupervisor["readRequest"]>>,
+    mode: TaskPlan["mode"], launch: (plan: TaskPlan) => T | Promise<T>,
+  ): Promise<T> {
     const { workspace, assertCurrent } = await this.taskWorkspace(request);
     const strategy = fileBuildStrategy(input.target);
     if (!strategy) throw new TaskError("NOT_RUNNABLE", "This file type has no build strategy.");
-    if (input.mode === "terminal")
-      throw new TaskError("OUTPUT_REQUIRED", "Build this file in Output before using the terminal.");
+    if (mode === "terminal" && request.action === "build")
+      throw new TaskError("OUTPUT_REQUIRED", "Use Output for a build without a program to run.");
     if (request.action !== undefined && request.action !== "run" &&
         request.action !== "build" && request.action !== "build-and-run")
       throw new TaskError("INVALID_REQUEST", "Unknown build action.");
@@ -770,11 +806,11 @@ export class RunProcessSupervisor {
       const plan: TaskPlan = {
         ...prepared, id: realKey, kind: run ? "build-and-run" : "build", origin: "file",
         language: strategy.language, name: path.basename(source), workspace,
-        targetPath: path.resolve(input.target), mode: "panel", programArgs: input.args,
+        targetPath: path.resolve(input.target), mode, programArgs: input.args,
       };
-      const result = this.spawnRun(`run-${Date.now()}-${++this.runCounter}`, plan);
+      const result = launch(plan);
       prepared = undefined;
-      return result;
+      return await result;
     } catch (error) {
       if (!(error instanceof TaskError))
         throw new TaskError("BUILD_PREPARATION_FAILED", "The source file or toolchain could not be prepared.");
@@ -791,7 +827,8 @@ export class RunProcessSupervisor {
       if (record(request) && request.strategy === "compiled-file") {
         const input = this.readRequest(request);
         if (!input) throw new TaskError("INVALID_REQUEST", "The build request is invalid.");
-        return await this.prepareCompiledFile(request, input);
+        return await this.withCompiledFile(request, input, "panel", (plan) =>
+          this.spawnRun(`run-${Date.now()}-${++this.runCounter}`, plan));
       }
       return await this.withFilePlan(request, null, (plan, runId) => this.spawnRun(runId, plan));
     } catch (error) {
@@ -800,7 +837,7 @@ export class RunProcessSupervisor {
     }
   }
 
-  private spawnRun(runId: string, plan: TaskPlan): RunStartResult {
+  private spawnRun(runId: string, plan: TaskPlan, terminal?: ActiveRun["terminal"], requestId?: string): RunStartResult {
     const sharesBuildOutputs = (plan.sharedBuild || plan.origin !== "file") &&
       (plan.kind === "build" || plan.steps?.some((step) => step.phase === "building"));
     if (sharesBuildOutputs) {
@@ -811,7 +848,7 @@ export class RunProcessSupervisor {
       this.buildWorkspaces.add(plan.workspace);
     }
     const run: ActiveRun = {
-      id: runId, taskId: plan.id, child: null,
+      id: runId, taskId: plan.id, child: null, terminal,
       cleanup: async (success) => {
         if (sharesBuildOutputs) this.buildWorkspaces.delete(plan.workspace);
         if (!plan.cleanup) return;
@@ -828,6 +865,7 @@ export class RunProcessSupervisor {
       targetPath: plan.targetPath, programArgs: plan.programArgs, mode: plan.mode,
     };
     this.active.set(runId, run);
+    if (requestId) this.emit({ type: "task", runId, targetPath: plan.targetPath, requestId, name: plan.name });
     const steps = plan.steps ?? [{
       name: plan.name, phase: plan.kind === "build" ? "building" : "running", command: plan.command,
       persistent: plan.persistent,
@@ -844,6 +882,10 @@ export class RunProcessSupervisor {
       message: error instanceof TaskError ? error.message : "The executable could not be started.",
       title: "Task failed",
     });
+    run.terminal?.ready({ success: false, error: {
+      code: error instanceof TaskError ? error.code : "SPAWN_FAILED",
+      message: error instanceof TaskError ? error.message : "The executable could not be started.",
+    } });
     this.settle(run, { exitCode: null, signal: null });
   }
 
@@ -859,6 +901,28 @@ export class RunProcessSupervisor {
       this.emit({ type: "system", runId: run.id, text: `Building ${step.name}` });
     else if (index > 0) this.emit({ type: "system", runId: run.id, text: `Running ${step.name}` });
     this.emit({ type: "runtime", runId: run.id, executable: runtime.executablePath, version: runtime.version, source: runtime.source });
+    if (run.terminal && step.phase === "running") {
+      const terminal = run.terminal;
+      terminal.opening = true;
+      const started = await terminal.open(command);
+      terminal.opening = false;
+      if (!started.success) throw new TaskError(started.error.code, started.error.message);
+      terminal.sessionId = started.sessionId;
+      this.taskTerminals.set(started.sessionId, run.id);
+      if (run.settled || run.cancelled || this.disposed) {
+        await this.window.terminalManager?.stopProgramSession(started.sessionId);
+        this.taskTerminals.delete(started.sessionId);
+        this.settle(run, { exitCode: null, signal: null });
+        return;
+      }
+      run.state = "running";
+      this.emit({ type: "state", runId: run.id, state: run.state });
+      terminal.ready(started);
+      const outcome = await this.window.terminalManager?.programResult(started.sessionId);
+      this.taskTerminals.delete(started.sessionId);
+      this.settle(run, outcome ?? { exitCode: null, signal: null });
+      return;
+    }
     const child = spawn(runtime.executablePath, args, {
       cwd, env, shell: false, windowsHide: true, detached: process.platform !== "win32",
     });
@@ -968,6 +1032,10 @@ export class RunProcessSupervisor {
     if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
     this.flush(run);
     this.active.delete(run.id);
+    run.terminal?.ready({ success: false, error: {
+      code: run.cancelled ? "CANCELLED" : "BUILD_FAILED",
+      message: run.cancelled ? "The task was cancelled." : "The build did not complete successfully. See Output.",
+    } });
     void run.cleanup?.(outcome.exitCode === 0 && !run.cancelled && !run.timedOut).catch(() => {});
 
     const durationMs = Date.now() - run.startedAt;
@@ -979,6 +1047,7 @@ export class RunProcessSupervisor {
       exitCode: outcome.exitCode,
       signal: outcome.signal,
       durationMs,
+      ...(run.terminal?.sessionId ? { sessionId: run.terminal.sessionId } : {}),
       cancelled,
       timedOut: run.timedOut,
       truncated: run.truncated,
@@ -990,7 +1059,8 @@ export class RunProcessSupervisor {
       : outcome.exitCode === 0 && !run.timedOut
         ? "success"
         : "error";
-    this.emit({ type: "state", runId: run.id, state });
+    this.emit({ type: "state", runId: run.id, state,
+      ...(run.terminal?.sessionId ? { sessionId: run.terminal.sessionId } : {}) });
   }
 
   /**
@@ -1001,16 +1071,16 @@ export class RunProcessSupervisor {
    */
   async stop(runId: unknown): Promise<boolean> {
     if (typeof runId !== "string") return false;
-    if (this.taskTerminals.has(runId))
-      return Boolean(await this.window.terminalManager?.stopProgramSession(runId));
-    const run = this.active.get(runId);
+    const run = this.active.get(this.taskTerminals.get(runId) ?? runId);
     if (!run || run.settled) return false;
     if (run.state === "stopping") return true;
     run.cancelled = true;
     run.state = "stopping";
-    this.emit({ type: "state", runId, state: "stopping" });
+    this.emit({ type: "state", runId: run.id, state: "stopping" });
+    if (run.terminal?.sessionId)
+      return Boolean(await this.window.terminalManager?.stopProgramSession(run.terminal.sessionId));
     if (run.child) this.killTree(run.child);
-    else this.settle(run, { exitCode: null, signal: null });
+    else if (!run.terminal?.opening) this.settle(run, { exitCode: null, signal: null });
     return true;
   }
 
@@ -1067,15 +1137,6 @@ export class RunProcessSupervisor {
   /** Kill everything this window started. Called when the window closes. */
   dispose(): void {
     this.disposed = true;
-    this.releaseBuilds();
-    for (const id of this.taskTerminals.keys()) void this.stop(id);
-    for (const run of [...this.active.values()]) {
-      run.cancelled = true;
-      if (run.child) this.killTree(run.child);
-      else this.settle(run, { exitCode: null, signal: null });
-      if (run.flushTimer) clearTimeout(run.flushTimer);
-      if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
-    }
-    this.active.clear();
+    this.workspaceChanged();
   }
 }

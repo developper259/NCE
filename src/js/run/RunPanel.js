@@ -113,6 +113,7 @@ class RunPanel {
 
     /** One controller per file path, so two files can run at once. */
     this.controllers = new Map();
+    this.terminalPreparations = new Map();
     /** The last file the panel was asked to run, kept so it can stay visible. */
     this.lastPath = "";
     /** Entry id to its rendered text node, per controller, so growth is an append. */
@@ -393,7 +394,29 @@ class RunPanel {
     this.unsubscribe = null;
   }
 
+  prepareTerminalTask(key, target) {
+    const requestId = crypto.randomUUID();
+    this.terminalPreparations.set(requestId, { key, target });
+    return requestId;
+  }
+
+  forgetTerminalTask(requestId) {
+    this.terminalPreparations.delete(requestId);
+  }
+
   handleEvent(event) {
+    if (event?.type === "task") {
+      const expected = this.terminalPreparations.get(event.requestId);
+      if (!expected || expected.key !== event.targetPath) return;
+      this.terminalPreparations.delete(event.requestId);
+      this.controllerFor(expected.key).begin(expected.target, event.runId);
+      this.lastPath = expected.key;
+      const record = this.executionManager?.records?.get(expected.key);
+      if (record) {
+        this.executionManager.adoptRunId(expected.key, event.runId);
+        record.terminalPreparing = true;
+      }
+    }
     // Route by run id: the event belongs to whichever file started that run,
     // which is not necessarily the file on screen.
     const runId = typeof event?.runId === "string" ? event.runId : null;
@@ -505,6 +528,7 @@ class RunPanel {
       }
     }
     this.controllers.clear();
+    this.terminalPreparations.clear();
     this.lastPath = "";
     this.following = true;
     this.cleared = false;
@@ -596,14 +620,14 @@ class RunPanel {
     const spec = RunPanel.RUNNABLE[String(target.language || "").toLowerCase()];
     this.infoLanguage.textContent = spec ? spec.label : "";
 
-    if (runtime && runtime.version) {
+    if (runtime && (runtime.version || target.task || this.controller.phase?.state === "building")) {
       // The version alone. The runtime's name is already the language label
       // beside it, and the directory it lives in is a detail of how NCE
       // resolved it: a managed runtime resolves to an absolute path inside the
       // app's own tools directory, which filled the header with noise. The
       // full path and the name stay available in the tooltip.
       this.infoRuntime.hidden = false;
-      this.infoRuntime.textContent = runtime.version;
+      this.infoRuntime.textContent = runtime.version || NCEPath.basename(runtime.executable);
       this.infoRuntime.title = `${NCEPath.basename(runtime.executable) || runtime.executable} ${runtime.version}`;
     } else {
       // Nothing to say, and an empty flex item still costs a gap, so the span
@@ -628,7 +652,8 @@ class RunPanel {
       this.infoResult.textContent = parts.join(" · ");
       this.infoResult.dataset.state = this.controller.state;
     } else {
-      this.infoResult.textContent = "";
+      const phase = this.controller.phase?.state;
+      this.infoResult.textContent = phase === "building" ? "Building" : target.task && phase === "running" ? "Running" : "";
       delete this.infoResult.dataset.state;
     }
   }
@@ -667,7 +692,7 @@ class RunPanel {
 
   /** The remedy for an error code, when one exists. */
   errorAction(code) {
-    if (code === "RUNTIME_UNAVAILABLE")
+    if (code === "RUNTIME_UNAVAILABLE" || code === "COMPILER_UNAVAILABLE")
       return {
         label: "Open Version Manager",
         run: () => this.editor.openVersionManager?.(),

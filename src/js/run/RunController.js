@@ -66,6 +66,7 @@ class RunController {
     this.onEntry = typeof options.onEntry === "function" ? options.onEntry : null;
 
     this.state = RUN_STATES.IDLE;
+    this.phase = null;
     this.runId = null;
     this.target = null;
     this.runtime = null;
@@ -105,6 +106,7 @@ class RunController {
 
   begin(target, runId) {
     this.state = RUN_STATES.RESOLVING;
+    this.phase = null;
     this.runId = runId || null;
     this.target = target || null;
     this.runtime = null;
@@ -124,6 +126,7 @@ class RunController {
   /** Reset to idle, discarding the previous run's log. */
   reset() {
     this.state = RUN_STATES.IDLE;
+    this.phase = null;
     this.runId = null;
     this.target = null;
     this.runtime = null;
@@ -153,6 +156,11 @@ class RunController {
     switch (event.type) {
       case "state": {
         this.applyState(event.state);
+        return true;
+      }
+      case "phase": {
+        this.phase = { name: event.name, state: event.phase };
+        this.notify();
         return true;
       }
       case "runtime": {

@@ -217,11 +217,11 @@ class ExecutionManager {
    * when it names a target we can match.
    */
   handleEvent(event) {
-    if (!event || typeof event !== "object") return false;
+    if (!event || typeof event !== "object" || event.type === "task") return false;
     const runId = typeof event.runId === "string" ? event.runId : null;
     if (!runId) return false;
 
-    const record = this.findByRunId(runId) || this.adopt(event);
+    const record = this.findByRunId(runId) || this.findByRunId(event.sessionId) || this.adopt(event);
     if (!record) return false;
 
     switch (event.type) {
@@ -308,6 +308,7 @@ class ExecutionManager {
     record.mode = mode === EXECUTION_MODES.TERMINAL ? EXECUTION_MODES.TERMINAL : EXECUTION_MODES.PANEL;
     record.args = Array.isArray(args) ? [...args] : [];
     if (record.args.length) this.lastArguments.set(path, [...record.args]);
+    record.terminalPreparing = false;
     this.notify();
     return record;
   }

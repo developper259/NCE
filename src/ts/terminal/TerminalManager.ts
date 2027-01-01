@@ -808,8 +808,8 @@ export class TerminalManager {
   }
 
   /** Wait for the process behind a tracked program session, including teardown. */
-  programExit(id: string): Promise<void> {
-    return this.sessions.get(id)?.whenProcessExited() ?? Promise.resolve();
+  programResult(id: string) {
+    return this.sessions.get(id)?.processResult() ?? Promise.resolve({ exitCode: null, signal: null });
   }
 
   async stopProgramSession(id: string): Promise<boolean> {

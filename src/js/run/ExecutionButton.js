@@ -148,7 +148,7 @@ class ExecutionButton {
     switch (action) {
       case "run":
       case "run-in-terminal":
-        return canStart && !target.builds;
+        return canStart;
       case "run-with-arguments":
       case "run_with_arguments":
         return canStart;
@@ -157,7 +157,7 @@ class ExecutionButton {
         // transitions so a collision cannot fall through to Reload Window.
         return live || canReserveRunShortcut;
       case "run_in_terminal":
-        return canStart && !target.builds;
+        return canStart;
       case "build":
       case "build-and-run":
         return canStart && Boolean(target.builds);
@@ -212,7 +212,9 @@ class ExecutionButton {
     if (answer?.available === false)
       return {
         mode: "hidden",
-        reason: answer.reason || `The ${target.label} runtime is not installed.`,
+        reason: answer.reason || (target.builds
+          ? `${target.label} needs a build step. Check the compiler and workspace.`
+          : `The ${target.label} runtime is not installed.`),
       };
     if (answer?.available !== true)
       return { mode: "checking", target };
@@ -329,7 +331,8 @@ class ExecutionButton {
    */
   buildMenuItems(mode) {
     const live =
-      mode === "stop" || mode === "stopping" || mode === "starting";
+      mode === "stop" || mode === "stopping" || mode === "starting" ||
+      (mode === "terminal" && Boolean(this.editor.runTasks?.selected));
     const busy = mode === "stopping" || mode === "starting";
     const items = [];
 
@@ -536,6 +539,8 @@ class ExecutionButton {
         this.refresh();
         return false;
       }
+      const current = manager.records.get(file.path);
+      if (current) current.terminalPreparing = false;
       manager.adoptRunId(file.path, result.sessionId);
       manager.markRunning(file.path);
       this.refresh();
@@ -571,6 +576,7 @@ class ExecutionButton {
     // A terminal run is stopped by closing its session, not by the supervisor.
     if (record.mode === ExecutionManager.MODES.TERMINAL) {
       this.manager.markStopping(record.path);
+      if (record.terminalPreparing) return this.editor.api.stopRun(record.runId);
       const terminal = this.editor.terminalPanel;
       const closed = await terminal?.closeSession?.(record.runId);
       if (closed === false) {

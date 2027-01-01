@@ -418,3 +418,8 @@
     display: none;
   }
 }
+
+.run-panel-log > .run-panel-line {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.4em;
+}

@@ -86,3 +86,37 @@ test("a missing explicit compiler and output-overriding compiler flags are rejec
   });
   assert.equal((await start(unavailable, "build")).error?.code, "COMPILER_UNAVAILABLE");
 });
+
+test("a compiled terminal task hands the new executable to a dedicated PTY only after success", async (t) => {
+  const fixture = await scenario(t, "c", "int main() { return 0; }");
+  let spawned;
+  let finish;
+  const exited = new Promise((resolve) => { finish = resolve; });
+  const key = "workspace-pty";
+  fixture.supervisor.window.terminalManager = {
+    getWorkspaceScope: async () => ({ cwd: fixture.workspace, workspaceKey: key }),
+    startProgramSession: async (invocation) => {
+      assert.ok((await fs.stat(invocation.executable)).isFile());
+      spawned = invocation;
+      return { success: true, sessionId: "compiled-pty", shell: "Run", cwd: fixture.workspace, workspaceKey: key };
+    },
+    programResult: () => exited,
+    stopProgramSession: async () => { finish({ exitCode: 0, signal: null }); return true; },
+  };
+  const request = { workspaceRoot: fixture.workspace, projectRoot: fixture.workspace,
+    target: fixture.file, strategy: "compiled-file", args: ["space here", "literal & |"],
+    requestId: "terminal-fixture" };
+  const events = [];
+  fixture.supervisor.emit = (event) => events.push(event);
+  const started = await fixture.supervisor.startTerminalRun(request, { cols: 80, rows: 24 }, key);
+  assert.equal(started.success, true, JSON.stringify(started));
+  assert.deepEqual(spawned.args, request.args);
+  assert.ok(events.some((event) => event.phase === "building"));
+  assert.equal(await fixture.supervisor.stop(started.sessionId), true);
+  spawned = null;
+  await fs.writeFile(fixture.file, 'int main() { missing; }');
+  const rejected = await fixture.supervisor.startTerminalRun(request, { cols: 80, rows: 24 }, key);
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.error.code, "BUILD_FAILED");
+  assert.equal(spawned, null);
+});

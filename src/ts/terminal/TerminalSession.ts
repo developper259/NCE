@@ -32,6 +32,7 @@ export class TerminalSession {
   private exited = false;
   private disposed = false;
   private processExited = false;
+  private result: { exitCode: number | null; signal: string | null } = { exitCode: null, signal: null };
   private processExitPromise: Promise<void>;
   private resolveProcessExit!: () => void;
   private disposalWait: Promise<boolean> | null = null;
@@ -61,6 +62,7 @@ export class TerminalSession {
     this.dataSubscription = process.onData((data) => this.enqueue(redactor.write(data)));
     this.exitSubscription = process.onExit(({ exitCode, signal }) => {
       this.enqueue(redactor.write("", true));
+      this.result = { exitCode, signal: signal ? String(signal) : null };
       this.processExited = true;
       this.exited = true;
       this.process = null;
@@ -140,6 +142,11 @@ export class TerminalSession {
       });
     }
     return this.disposalWait;
+  }
+
+  async processResult() {
+    await this.processExitPromise;
+    return this.result;
   }
 
   whenProcessExited(): Promise<void> {

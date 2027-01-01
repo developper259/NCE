@@ -227,7 +227,7 @@ class RunTasksUI {
     dialog.showModal();
   }
 
-  async launch(task = this.selected, { mode = task?.before || task?.build ? "panel" : task?.mode || "panel", args = [], action = "run" } = {}) {
+  async launch(task = this.selected, { mode = task?.build ? "panel" : task?.mode || "panel", args = [], action = "run" } = {}) {
     const root = this.root;
     const key = this.key(task);
     const manager = this.editor.executionManager;
@@ -240,11 +240,18 @@ class RunTasksUI {
     let result;
     try {
       if (mode === "terminal") {
-        result = await this.editor.runTerminalLauncher.launchProgram(
-          { workspaceRoot: root, id: task.id, file, args, action }, task.name,
-          this.editor.api.startConfiguredTaskTerminal,
-        );
+        await this.editor.bottomPanelManager.openPanel("run", { focus: false });
+        if (generation !== this.generation) return false;
+        const output = this.editor.runPanel;
+        const requestId = output.prepareTerminalTask(key, { name: task.name, task: true, language: task.language });
+        try {
+          result = await this.editor.runTerminalLauncher.launchProgram(
+            { workspaceRoot: root, id: task.id, file, args, action, requestId }, task.name,
+            this.editor.api.startConfiguredTaskTerminal,
+          );
+        } finally { output.forgetTerminalTask(requestId); }
         if (result?.success && this.generation === generation) {
+          owner.terminalPreparing = false;
           manager.adoptRunId(key, result.sessionId);
           manager.markRunning(key);
         }
@@ -275,6 +282,7 @@ class RunTasksUI {
       manager.markStopping(key);
       const runId = record.runId;
       const closed = await this.editor.api.stopRun(runId);
+      if (record.terminalPreparing) return closed;
       if (manager.records.get(key)?.runId !== runId) return false;
       if (closed) {
         manager.finishTerminalExit(record, { sessionId: runId });

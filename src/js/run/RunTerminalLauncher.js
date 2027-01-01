@@ -37,6 +37,20 @@ class RunTerminalLauncher {
       name: target.name,
       args,
     };
+    if (described.builds) {
+      await this.editor.bottomPanelManager.openPanel("run", { focus: false });
+      const output = this.editor.runPanel;
+      if ((await output.resolveUnsavedChanges(target)) === "cancel")
+        return { success: false, code: "CANCELLED", reason: "The build was cancelled." };
+      if (root !== this.editor.fileExplorer?.rootPath)
+        return { success: false, code: "WORKSPACE_CHANGED" };
+      request.requestId = output.prepareTerminalTask(target.path, {
+        name: target.name, path: target.path, language: described.language, task: true,
+      });
+      try {
+        return await this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun);
+      } finally { output.forgetTerminalTask(request.requestId); }
+    }
     return this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun);
   }
 
