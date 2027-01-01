@@ -36,6 +36,7 @@ async function smokeMacBundle(bundle) {
     };
     let output = "";
     let ready = false;
+    let runVerified = false;
     let startupError = false;
     let timedOut = false;
     const capture = (stream, target, isStdout) => {
@@ -45,6 +46,7 @@ async function smokeMacBundle(bundle) {
         target.write(chunk);
         const text = endOfPreviousChunk + chunk;
         ready ||= isStdout && text.includes("[NCE packaged smoke] renderer ready and window visible");
+        runVerified ||= isStdout && text.includes("[NCE packaged smoke] Run verified with embedded Node");
         startupError ||= startupFailure.test(text);
         endOfPreviousChunk = text.slice(-256);
         output = (output + chunk).slice(-16_384);
@@ -63,8 +65,8 @@ async function smokeMacBundle(bundle) {
         child.once("exit", () => killGroup());
         child.once("close", (code, signal) => resolve({ code, signal }));
       });
-      assert.ok(!timedOut && code === 0 && !signal && ready && !startupError,
-        `${bundle}: packaged smoke failed (timeout=${timedOut}, exit=${code}, signal=${signal}, ready=${ready}, startupError=${startupError})\n${output}`);
+      assert.ok(!timedOut && code === 0 && !signal && ready && runVerified && !startupError,
+        `${bundle}: packaged smoke failed (timeout=${timedOut}, exit=${code}, signal=${signal}, ready=${ready}, runVerified=${runVerified}, startupError=${startupError})\n${output}`);
       console.log(`Packaged NCE launch and clean exit verified: ${bundle}`);
     } finally {
       clearTimeout(timeout);

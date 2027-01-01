@@ -18,6 +18,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - if: runner.os == 'Windows'
+        name: Verify the runner's native compilers
+        shell: pwsh
+        run: |
+          $pair = @('gcc.exe', 'g++.exe')
+          if (@(Get-Command $pair -CommandType Application -ErrorAction SilentlyContinue).Count -lt 2) {
+            $pair = @('clang.exe', 'clang++.exe')
+          }
+          foreach ($compiler in $pair) {
+            $tool = Get-Command $compiler -CommandType Application -ErrorAction Stop
+            & $tool.Source --version
+            if ($LASTEXITCODE -ne 0) { throw "$compiler is not usable" }
+          }
       - run: npm ci
       - run: npm run typecheck
       - run: node scripts/run-tests-ci.cjs test

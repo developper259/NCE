@@ -4630,6 +4630,44 @@ app.whenReady().then(() => {
           `Run layout audit failures:\n${layout.failed.join("\n")}`,
         );
         traceStep(`Run layout audit: ${layout.findings.length} checks passed`);
+        const native = path.join(realRunWorkspace, "program with spaces.c");
+        const broken = path.join(realRunWorkspace, "broken program.c");
+        const persistentMarker = path.join(realRunWorkspace, "project-runs.log");
+        fs.writeFileSync(native, [
+          "#include <stdio.h>",
+          "int main(int argc, char **argv) {",
+          '  if (argc > 1) { char value[80]; puts("input-ready"); fflush(stdout);',
+          '    if (!fgets(value, sizeof value, stdin)) return 3; printf("received: %s", value); }',
+          '  puts("native program ran"); return 0;',
+          "}",
+        ].join("\n"));
+        fs.writeFileSync(broken, 'int main(void) {\n  return missing_symbol;\n}\n');
+        fs.writeFileSync(tsFile, 'const label: string = "compiled TypeScript ran"; console.log(label);');
+        const compilerPackage = path.dirname(require.resolve("typescript/package.json"));
+        fs.cpSync(compilerPackage, path.join(realRunWorkspace, "node_modules", "typescript"), { recursive: true });
+        fs.writeFileSync(path.join(realRunWorkspace, "package.json"),
+          JSON.stringify({ scripts: { "serve smoke": "node smoke-task.cjs" } }));
+        fs.writeFileSync(path.join(realRunWorkspace, "smoke-task.cjs"),
+          'require("node:fs").appendFileSync("project-runs.log", process.pid + "\\n"); console.log("project-task-ready"); setInterval(() => {}, 1000);');
+        const build = await run(`(${require("./run-build.cjs").toString()})(${JSON.stringify({
+          native, broken, typed: await fs.promises.realpath(tsFile), persistentMarker,
+        })})`);
+        const pids = fs.readFileSync(persistentMarker, "utf8").trim().split(/\r?\n/).map(Number);
+        assert.equal(new Set(pids).size, 2, "npm task restarts in a new child process");
+        await waitForCondition(() => pids.every((pid) => {
+          try { process.kill(pid, 0); return false; }
+          catch (error) { return error.code === "ESRCH"; }
+        }), { timeout: 10000, description: "npm task children to exit after Restart and Stop" });
+        const otherWorkspace = path.join(directory, "other-run-workspace");
+        fs.mkdirSync(otherWorkspace);
+        await selectWorkspace(otherWorkspace);
+        await waitForCondition(() => run("editor.runTasks.selected === null"), {
+          timeout: 15000, description: "the other workspace to have no selected configuration",
+        });
+        await selectWorkspace(runWorkspace);
+        await waitForCondition(() => run(`editor.runTasks.selected?.id === ${JSON.stringify(build.selected)}`), {
+          timeout: 15000, description: "restoring the selected npm configuration after a workspace switch",
+        });
         traceStep("Run UI checks passed");
       } else if (phase === "typing") {
         traceStep("AltGr typing checks started");

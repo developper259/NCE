@@ -200,10 +200,10 @@ test('real Electron: Run button, streaming output and Stop', { timeout: 180000 }
   // output read out of the real panel. Skipped where python is unavailable,
   // because the point is a real interpreter and not a stub.
   if (process.env.NCE_ELECTRON_SMOKE_EXTERNAL_ONLY === '1') return;
-  const python = spawnSync('python3', ['--version'], { encoding: 'utf8' });
-  const pythonOk = !python.error && python.status === 0;
-  if (!pythonOk) {
-    console.log('python3 not available; skipping the Run UI journey');
+  const python = require("../helpers/python").findPython();
+  if (!python) {
+    if (process.env.CI) throw new Error("Python is required for the Run & Build journey on CI.");
+    console.log("Python is unavailable for the Electron Run journey.");
     return;
   }
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nce-electron-run-'));

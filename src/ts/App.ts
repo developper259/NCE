@@ -1,3 +1,4 @@
+import { verifyPackagedRun } from "./run/PackagedRunSmoke";
 import { RunConfigurationStore } from "./run/RunConfigurations";
 import { app, BrowserWindow, dialog } from "electron";
 import fs from "node:fs";
@@ -307,7 +308,10 @@ export class App {
       if (Date.now() - visibleSince < 2000) return;
       clearInterval(timer);
       console.log("[NCE packaged smoke] renderer ready and window visible");
-      app.quit();
+      void verifyPackagedRun(active).catch((error) => {
+        console.error("[NCE packaged smoke] Run failed:", error);
+        process.exitCode = 1;
+      }).finally(() => app.quit());
     }, 100);
     app.once("before-quit", () => clearInterval(timer));
   }
