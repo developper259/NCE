@@ -1,3 +1,4 @@
+import { TaskOutputRedactor } from "../run/TaskOutput";
 import type { WebContents } from "electron";
 import type { IDisposable, IPty } from "node-pty";
 import { terminalLimits, type TerminalOutputMessage } from "./TerminalTypes";
@@ -48,6 +49,7 @@ export class TerminalSession {
     owner: WebContents,
     process: IPty,
     logger: Pick<Console, "error">,
+    sensitiveValues: string[] = [],
   ) {
     this.id = id;
     this.workspaceKey = workspaceKey;
@@ -55,8 +57,10 @@ export class TerminalSession {
     this.process = process;
     this.logger = logger;
     this.processExitPromise = new Promise((resolve) => { this.resolveProcessExit = resolve; });
-    this.dataSubscription = process.onData((data) => this.enqueue(data));
+    const redactor = new TaskOutputRedactor(sensitiveValues);
+    this.dataSubscription = process.onData((data) => this.enqueue(redactor.write(data)));
     this.exitSubscription = process.onExit(({ exitCode, signal }) => {
+      this.enqueue(redactor.write("", true));
       this.processExited = true;
       this.exited = true;
       this.process = null;

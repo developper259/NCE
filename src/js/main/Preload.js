@@ -302,6 +302,11 @@ contextBridge.exposeInMainWorld("api", {
 
   // Run: execute one file. The renderer sends a path and a strategy, never a
   // command line; the main process derives and validates everything else.
+  listRunConfigurations: (request) => ipcRenderer.invoke("Tasks:list", request),
+  updateRunConfigurations: (request) => ipcRenderer.invoke("Tasks:update", request),
+  startConfiguredTask: (request) => ipcRenderer.invoke("Tasks:start", request),
+  startConfiguredTaskTerminal: (request, size, key) =>
+    ipcRenderer.invoke("Tasks:startTerminal", request, size, key),
   startRun: (request) => ipcRenderer.invoke("Run:start", request),
   parseRunArguments: (text) => ipcRenderer.invoke("Run:parseArguments", text),
   stopRun: (runId) => ipcRenderer.invoke("Run:stop", runId),

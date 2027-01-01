@@ -20,6 +20,7 @@ export interface TaskCommand {
   cwd: string;
   args: string[];
   env?: NodeJS.ProcessEnv;
+  sensitiveValues?: string[];
 }
 
 export interface TaskPlan extends TaskIdentity {

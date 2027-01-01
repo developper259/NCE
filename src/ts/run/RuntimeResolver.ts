@@ -265,6 +265,19 @@ export class RuntimeResolver {
   }
 
   /** The path NCE would have used, for an error message. */
+  async resolveExecutable(requested: string): Promise<ResolvedRuntime | null> {
+    const pathApi = this.platform === "win32" ? path.win32 : path.posix;
+    if (!pathApi.isAbsolute(requested) && !/^[a-zA-Z0-9_.+-]+$/.test(requested)) return null;
+    const executable = pathApi.isAbsolute(requested) ? requested : await this.findOnPath(requested);
+    if (!executable || !pathApi.isAbsolute(executable) ||
+        (this.platform === "win32" && !/\.(?:exe|com)$/i.test(executable)) ||
+        !(await this.isExecutable(executable))) return null;
+    return {
+      id: requested, name: pathApi.basename(executable), executablePath: executable,
+      version: null, prefix: [], source: pathApi.isAbsolute(requested) ? "configured" : "system",
+    };
+  }
+
   private expectedPath(runtime: RunRuntime): string | undefined {
     if (runtime === "node")
       return path.join(

@@ -1,3 +1,4 @@
+import { RunConfigurationStore } from "./run/RunConfigurations";
 import { app, BrowserWindow, dialog } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -122,6 +123,7 @@ export class App {
   recentFolders!: RecentFoldersManager;
   agentConversations!: AgentConversationStore;
   agentSecrets!: AgentSecretStore;
+  runConfigurations!: RunConfigurationStore;
   installer!: InstallerManager;
   versionManager!: VersionManager;
   externalOpenCoordinator!: ExternalOpenCoordinator;
@@ -152,6 +154,7 @@ export class App {
     this.recentFolders = new RecentFoldersManager(userData);
     this.agentConversations = new AgentConversationStore(userData);
     this.agentSecrets = new AgentSecretStore(userData);
+    this.runConfigurations = new RunConfigurationStore(userData);
     this.installer = new InstallerManager({ userDataPath: userData }, () => {
       // Installations started from the Git sidebar or Settings bypass
       // VersionManager. Reconcile the inventory so those changes are visible

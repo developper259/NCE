@@ -13,6 +13,8 @@ import {
   RuntimeResolver,
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
+import { record, substitute, type RunConfiguration } from "./RunConfigurations";
+import { TaskOutputRedactor } from "./TaskOutput";
 import { TaskError, type TaskPlan, type TaskState } from "./TaskExecution";
 import { buildTerminalInvocation } from "./ShellCommand";
 import {
@@ -71,6 +73,7 @@ const FLUSH_INTERVAL_MS = 16;
 interface ActiveRun {
   id: string;
   taskId: string;
+  redactors: Record<"stdout" | "stderr", TaskOutputRedactor>;
   child: ChildProcess;
   state: RunState;
   startedAt: number;
@@ -152,6 +155,154 @@ export class RunProcessSupervisor {
     this.ipc.handle("Run:startTerminal", async (_event, request: unknown, size: unknown, workspaceKey: unknown) =>
       this.startTerminalRun(request, size, workspaceKey),
     );
+    this.ipc.handle("Tasks:list", (_event, request) => this.taskResponse(async () => {
+      const { workspace } = await this.taskWorkspace(request);
+      return this.configurationStore().load(workspace);
+    }));
+    this.ipc.handle("Tasks:update", (_event, request) => this.taskResponse(async () => {
+      const { input, workspace } = await this.taskWorkspace(request);
+      return this.configurationStore().update(workspace, input.update);
+    }));
+    this.ipc.handle("Tasks:start", (_event, request) => this.startTask(request));
+    this.ipc.handle("Tasks:startTerminal", (_event, request, size, key) =>
+      this.startTaskTerminal(request, size, key));
+
+  }
+
+  private configurationStore() {
+    const store = this.window.app?.runConfigurations;
+    if (!store) throw new TaskError("CONFIGURATIONS_UNAVAILABLE", "Workspace configurations are unavailable.");
+    return store;
+  }
+
+  private async taskResponse<T>(operation: () => Promise<T>) {
+    try {
+      return { ok: true as const, value: await operation() };
+    } catch (error) {
+      return {
+        ok: false as const,
+        error: error instanceof TaskError
+          ? { code: error.code, message: error.message }
+          : { code: "TASK_FAILED", message: "The workspace task could not be prepared." },
+      };
+    }
+  }
+
+  private async taskWorkspace(request: unknown) {
+    const active = this.activeWorkspace();
+    if (this.disposed || !active || !record(request) ||
+        typeof request.workspaceRoot !== "string" || !path.isAbsolute(request.workspaceRoot) ||
+        this.taskKey(path.resolve(request.workspaceRoot)) !== this.taskKey(active))
+      throw new TaskError("WORKSPACE_CHANGED", "Open the workspace that owns this task.");
+    const generation = this.workspaceGeneration;
+    const workspace = await fs.realpath(active);
+    if (this.window.pathAccess && !await this.window.pathAccess.isAuthorized(workspace, { requireDirectory: true }))
+      throw new TaskError("OUTSIDE_WORKSPACE", "This workspace is not authorized.");
+    const assertCurrent = () => {
+      if (this.disposed || generation !== this.workspaceGeneration || this.activeWorkspace() !== active)
+        throw new TaskError("WORKSPACE_CHANGED", "The active workspace changed.");
+    };
+    assertCurrent();
+    return { input: request, workspace, assertCurrent };
+  }
+
+  private async workspacePath(workspace: string, value: string, type: "directory" | "file") {
+    const real = await fs.realpath(path.resolve(workspace, value)).catch(() => null);
+    const relative = real && path.relative(workspace, real);
+    if (real === null || relative === null || path.isAbsolute(relative) ||
+        relative === ".." || relative.startsWith(`..${path.sep}`))
+      throw new TaskError("INVALID_TASK_PATH", "The task path must exist inside the active workspace.");
+    const status = await fs.stat(real);
+    if (!(type === "directory" ? status.isDirectory() : status.isFile()) ||
+        (this.window.pathAccess && !await this.window.pathAccess.isAuthorized(real,
+          type === "directory" ? { requireDirectory: true } : { requireFile: true })))
+      throw new TaskError("INVALID_TASK_PATH", "The task path is unavailable or has the wrong type.");
+    return real;
+  }
+
+  private async customPlan(
+    config: RunConfiguration,
+    workspace: string,
+    file: string | undefined,
+    mode: TaskPlan["mode"],
+  ): Promise<TaskPlan> {
+    const expand = (value: string) => substitute(value, { workspaceRoot: workspace, file });
+    const cwd = await this.workspacePath(workspace, expand(config.cwd), "directory");
+    const executable = expand(config.executable);
+    const runtime = await this.runtimes.resolveExecutable(executable);
+    if (!runtime) throw new TaskError("EXECUTABLE_UNAVAILABLE", "Select an available native executable.");
+    if (path.isAbsolute(executable) && this.window.pathAccess &&
+        !await this.window.pathAccess.isAuthorized(executable, { requireFile: true })) {
+      const system = await this.runtimes.resolveExecutable(path.basename(executable));
+      if (!system || await fs.realpath(system.executablePath) !== await fs.realpath(executable))
+        throw new TaskError("UNAUTHORIZED_EXECUTABLE", "Choose an authorized file or a tool from the system PATH.");
+    }
+    const args = config.args.map(expand);
+    const invocation = buildTerminalInvocation({ executable: runtime.executablePath, args, cwd });
+    if (!invocation.ok) throw new TaskError(invocation.error.code, invocation.error.message);
+    const values = Object.entries(config.environment).map(([key, value]) => [key, expand(value)] as const);
+    const configuredNames = new Set(values.map(([key]) => process.platform === "win32" ? key.toUpperCase() : key));
+    const env = Object.fromEntries([
+      ...Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "ELECTRON_RUN_AS_NODE" &&
+        !configuredNames.has(process.platform === "win32" ? key.toUpperCase() : key)),
+      ...values,
+    ]);
+    return {
+      id: `task:${workspace}:${config.id}`, name: config.name, kind: "custom", origin: "workspace",
+      workspace, targetPath: `task:${config.id}`, mode, programArgs: args,
+      command: { runtime, cwd, args, env, sensitiveValues: values.map(([, value]) => value) },
+    };
+  }
+
+  private async withConfiguredPlan<T>(
+    request: unknown,
+    terminal: boolean,
+    launch: (plan: TaskPlan) => T | Promise<T>,
+  ): Promise<T> {
+    const { workspace, input, assertCurrent } = await this.taskWorkspace(request);
+    if (typeof input.id !== "string" || input.id.length > 256)
+      throw new TaskError("INVALID_REQUEST", "Select a valid configuration.");
+    const key = `task:${workspace}:${input.id}`;
+    if (this.preparing.has(key) || this.hasActiveTask(key))
+      throw new TaskError("ALREADY_RUNNING", "This task is already running.");
+    this.preparing.add(key);
+    try {
+      const data = await this.configurationStore().load(workspace);
+      const config = data.configurations.find((item) => item.id === input.id);
+      if (!config) throw new TaskError("TASK_NOT_FOUND", "This configuration no longer exists.");
+      if (config.before) throw new TaskError("INVALID_REQUEST", "Prerequisite tasks are not available.");
+      const mode = terminal ? "terminal" : input.mode === "panel" ? "panel" : config.mode;
+      if (!terminal && mode === "terminal")
+        throw new TaskError("TERMINAL_REQUIRED", "Start this task from the terminal.");
+      const file = typeof input.file === "string" && path.isAbsolute(input.file)
+        ? await this.workspacePath(workspace, input.file, "file") : undefined;
+      const plan = await this.customPlan(config, workspace, file, mode);
+      assertCurrent();
+      return await launch(plan);
+    } finally {
+      this.preparing.delete(key);
+    }
+  }
+
+  async startTask(request: unknown) {
+    return this.taskResponse(() => this.withConfiguredPlan(request, false, (plan) => {
+      const runId = `run-${Date.now()}-${++this.runCounter}`;
+      const { runtime } = plan.command;
+      this.emit({ type: "state", runId, state: "starting" });
+      this.emit({ type: "runtime", runId, executable: runtime.executablePath, version: runtime.version, source: runtime.source });
+      return this.spawnRun(runId, plan);
+    }));
+  }
+
+  private async startTaskTerminal(request: unknown, size: unknown, key: unknown) {
+    const result = await this.taskResponse(() => this.withConfiguredPlan(request, true, (plan) => {
+      const terminal = this.window.terminalManager;
+      if (!terminal) throw new TaskError("TERMINAL_UNAVAILABLE", "The terminal process manager is unavailable.");
+      const { runtime, cwd, args, env, sensitiveValues } = plan.command;
+      return terminal.startProgramSession({ executable: runtime.executablePath, cwd, args }, size, key,
+        { env, sensitiveValues });
+    }));
+    return result.ok ? result.value : { success: false as const, error: result.error };
   }
 
   /**
@@ -462,7 +613,8 @@ export class RunProcessSupervisor {
         detached: process.platform !== "win32",
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = plan.origin === "file" && error instanceof Error
+        ? error.message : "The executable could not be started.";
       this.emit({
         type: "error",
         runId,
@@ -476,6 +628,8 @@ export class RunProcessSupervisor {
     const run: ActiveRun = {
       id: runId,
       taskId: plan.id,
+      redactors: { stdout: new TaskOutputRedactor(plan.command.sensitiveValues ?? []),
+        stderr: new TaskOutputRedactor(plan.command.sensitiveValues ?? []) },
       child,
       state: "starting",
       startedAt: Date.now(),
@@ -493,8 +647,8 @@ export class RunProcessSupervisor {
     };
     this.active.set(runId, run);
 
-    child.stdout?.on("data", (chunk) => this.queue(run, "stdout", chunk));
-    child.stderr?.on("data", (chunk) => this.queue(run, "stderr", chunk));
+    child.stdout?.setEncoding("utf8").on("data", (chunk) => this.queue(run, "stdout", chunk));
+    child.stderr?.setEncoding("utf8").on("data", (chunk) => this.queue(run, "stderr", chunk));
 
     child.on("spawn", () => {
       // Only now is the process really running. Until this fires the UI shows
@@ -510,7 +664,7 @@ export class RunProcessSupervisor {
         type: "error",
         runId,
         code: error.code || "PROCESS_ERROR",
-        message: error.message,
+        message: plan.origin === "file" ? error.message : "The executable could not be started.",
         title: "Cannot start the program",
       });
       this.settle(run, { exitCode: null, signal: null });
@@ -548,9 +702,9 @@ export class RunProcessSupervisor {
   }
 
   /** Coalesce chunks so a fast writer cannot flood IPC. */
-  private queue(run: ActiveRun, stream: "stdout" | "stderr", chunk: Buffer | string): void {
+  private queue(run: ActiveRun, stream: "stdout" | "stderr", chunk: string, last = false): void {
     if (run.settled) return;
-    const text = String(chunk);
+    const text = run.redactors[stream].write(chunk, last);
     if (!text) return;
 
     if (run.streamedCharacters + text.length > MAX_STREAMED_CHARACTERS) {
@@ -592,6 +746,8 @@ export class RunProcessSupervisor {
     outcome: { exitCode: number | null; signal: string | null },
   ): void {
     if (run.settled) return;
+    this.queue(run, "stdout", "", true);
+    this.queue(run, "stderr", "", true);
     run.settled = true;
     if (run.flushTimer) clearTimeout(run.flushTimer);
     if (run.timeoutTimer) clearTimeout(run.timeoutTimer);

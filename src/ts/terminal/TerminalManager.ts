@@ -592,6 +592,7 @@ export class TerminalManager {
     input: unknown,
     size: unknown,
     workspaceKey: unknown,
+    options: { env?: NodeJS.ProcessEnv; sensitiveValues?: string[] } = {},
   ): Promise<TerminalCreateResult> {
     const owner = this.owner;
     if (!owner || !this.isOwner(owner)) return this.failure("UNAUTHORIZED", "Terminal access is unavailable.");
@@ -644,12 +645,13 @@ export class TerminalManager {
         return this.failure("WORKSPACE_CHANGED", "The active workspace changed. Reopen the terminal and try again.");
 
       const childEnv: Record<string, string> = Object.fromEntries(
-        Object.entries(this.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+        Object.entries(options.env ?? this.env).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
       );
       childEnv.TERM = "xterm-256color";
       childEnv.COLORTERM = "truecolor";
       childEnv.PWD = realCwd;
-      delete childEnv.ELECTRON_RUN_AS_NODE;
+      for (const key of Object.keys(childEnv))
+        if (key.toUpperCase() === "ELECTRON_RUN_AS_NODE") delete childEnv[key];
 
       const spawnPty = this.spawnPty || require("node-pty").spawn as TerminalSpawn;
       const helper = this.platform === "darwin" && !this.spawnPty
@@ -675,7 +677,7 @@ export class TerminalManager {
         ...(this.platform === "win32" ? { useConpty: true } : {}),
       });
       const id = randomUUID();
-      const session = new TerminalSession(id, scope.workspaceKey, owner, child, this.logger);
+      const session = new TerminalSession(id, scope.workspaceKey, owner, child, this.logger, options.sensitiveValues);
       this.sessions.set(id, session);
       return { success: true, sessionId: id, shell: "Run", cwd: realCwd, workspaceKey: scope.workspaceKey };
     } catch (error) {
@@ -686,7 +688,8 @@ export class TerminalManager {
       if (!app?.isPackaged)
         this.logger.error("[Terminal] Failed to start a direct program session", {
           code,
-          message: error instanceof Error ? error.message.slice(0, 512) : String(error).slice(0, 512),
+          message: options.sensitiveValues?.length ? "The program could not be started." :
+            error instanceof Error ? error.message.slice(0, 512) : String(error).slice(0, 512),
           platform: this.platform,
           cwd,
         });
