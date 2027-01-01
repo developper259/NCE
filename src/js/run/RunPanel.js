@@ -243,6 +243,8 @@ class RunPanel {
 
   /** The path the panel is showing: the active file, or the last file run. */
   get visiblePath() {
+    const task = this.editor.runTasks?.key();
+    if (task) return task;
     const active = this.editor.tabManager?.activeFile?.path;
     if (typeof active === "string" && active) return active;
     return this.lastPath || "";
@@ -438,7 +440,7 @@ class RunPanel {
    * Called once a controller knows its id. Anything still unclaimed belongs to
    * another file's run and stays held for it.
    */
-  claimUnclaimedEvents(controller) {
+  claimUnclaimedEvents(controller, updateExecution = false) {
     if (!this.unclaimedEvents.length || !controller?.runId) return;
     const mine = [];
     const rest = [];
@@ -446,7 +448,10 @@ class RunPanel {
       (event.runId === controller.runId ? mine : rest).push(event);
     this.unclaimedEvents = rest;
     this.heldCounts?.delete(controller.runId);
-    for (const event of mine) this.deliver(controller, event);
+    for (const event of mine) {
+      this.deliver(controller, event);
+      if (updateExecution) this.executionManager?.handleEvent(event);
+    }
   }
 
   /** The controller that owns a run id, or null when no file claims it. */
@@ -836,6 +841,33 @@ class RunPanel {
       this.failExecution(target, { code: result?.code });
     }
     return result;
+  }
+
+  async startTask({ task, key, request }) {
+    const generation = this.workspaceGeneration;
+    const controller = this.controllerFor(key);
+    controller.begin({ name: task.name, path: "", language: task.language, task: true }, null);
+    this.lastPath = key;
+    this.following = true;
+    this.cleared = false;
+    this.clearLogNodes();
+    this.render();
+    const response = await this.editor.api.startConfiguredTask(request);
+    const result = response?.ok ? response.value : response;
+    if (generation !== this.workspaceGeneration) {
+      if (result?.runId) void this.editor.api.stopRun(result.runId);
+      return { success: false, code: "WORKSPACE_CHANGED" };
+    }
+    if (!result?.ok || !result.runId) {
+      const error = result?.error || {};
+      controller.apply({ type: "error", runId: null, code: error.code,
+        title: "Cannot start the task", message: error.message || "The task could not be started." });
+      return { success: false, code: error.code, reason: error.message };
+    }
+    controller.adoptRunId(result.runId);
+    this.adoptExecution(key, result.runId);
+    this.claimUnclaimedEvents(controller, true);
+    return { success: true, runId: result.runId };
   }
 
   async startRun({ args = [], path = null } = {}) {

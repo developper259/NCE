@@ -28,6 +28,19 @@ class RunTerminalLauncher {
     if (typeof api?.startTerminalRun !== "function")
       return { success: false, code: "UNAVAILABLE", reason: "Running in the terminal is unavailable in this build." };
 
+    const request = {
+      strategy: described.strategy,
+      projectRoot: root,
+      workspaceRoot: root,
+      target: target.path,
+      language: described.language,
+      name: target.name,
+      args,
+    };
+    return this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun);
+  }
+
+  async launchProgram(request, label, start) {
     const panelManager = this.editor.bottomPanelManager;
     if (typeof panelManager?.openPanel !== "function")
       return { success: false, code: "TERMINAL_UNAVAILABLE", reason: "The terminal panel is unavailable." };
@@ -52,24 +65,15 @@ class RunTerminalLauncher {
     if (!terminal || typeof terminal.createTerminal !== "function")
       return { success: false, code: "NO_TERMINAL", reason: "The terminal is unavailable." };
 
-    const request = {
-      strategy: described.strategy,
-      projectRoot: root,
-      workspaceRoot: root,
-      target: target.path,
-      language: described.language,
-      name: target.name,
-      args,
-    };
     const record = await terminal.createTerminal({
-      customLabel: `Run ${target.name || "program"}`,
+      customLabel: label,
       focus: false,
       activate: true,
       reportError: false,
       returnRecord: true,
       createSession: async ({ cols, rows, workspaceKey }) => {
         try {
-          return await api.startTerminalRun(request, { cols, rows }, workspaceKey);
+          return await start(request, { cols, rows }, workspaceKey);
         } catch (error) {
           return {
             success: false,

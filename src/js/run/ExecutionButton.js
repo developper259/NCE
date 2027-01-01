@@ -63,6 +63,9 @@ class ExecutionButton {
     chevron.setAttribute("aria-hidden", "true");
     this.toggleButton.appendChild(chevron);
 
+    this.configurationLabel = document.createElement("span");
+    this.configurationLabel.className = "execution-configuration-label";
+    this.configurationLabel.hidden = true;
     this.element.append(this.mainButton, this.toggleButton);
 
     this.menu = new ExecutionMenu({ onClose: () => this.onMenuClosed() });
@@ -111,6 +114,20 @@ class ExecutionButton {
    * existing cached RunAction probe rather than an extra request from menus.
    */
   isActionAvailable(action, file = this.file) {
+    const tasks = this.editor.runTasks;
+    if (action === "select_configuration" || action === "manage_configurations") return Boolean(tasks?.root);
+    if (tasks?.selected) {
+      const record = this.manager.activeRecord();
+      const live = this.manager.isActiveLive();
+      switch (action) {
+        case "run_file": return true;
+        case "run": case "run-in-terminal": case "run_in_terminal":
+        case "run-with-arguments": case "run_with_arguments": return !live;
+        case "stop": case "stop_run": case "restart": case "restart_in_terminal":
+          return record?.state === ExecutionManager.STATES.RUNNING;
+        default: return false;
+      }
+    }
     if (!file?.path) return false;
     const manager = this.manager;
     if (!manager) return false;
@@ -159,7 +176,8 @@ class ExecutionButton {
    */
   resolveMode() {
     const file = this.file;
-    if (!file) return { mode: "hidden", reason: "Open a file to run it." };
+    const selected = this.editor.runTasks?.selected;
+    if (!file && !selected) return { mode: "hidden", reason: "Open a file to run it." };
 
     const manager = this.manager;
     const record = manager?.activeRecord?.();
@@ -180,6 +198,7 @@ class ExecutionButton {
       return { mode: "starting", record };
     if (record && manager.isActiveLive()) return { mode: "stop", record };
 
+    if (selected) return { mode: "run" };
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
     if (!target.runnable) return { mode: "hidden", reason: target.reason };
 
@@ -201,14 +220,21 @@ class ExecutionButton {
     this.editor.runAction?.render?.();
 
     const { mode, reason } = this.resolveMode();
-    const hidden = mode === "hidden";
+    const selected = this.editor.runTasks?.selected;
+    const canPick = Boolean(this.editor.runTasks?.entries().length);
+    const hidden = mode === "hidden" && !canPick;
+    this.configurationLabel.textContent = selected?.name || "";
+    this.configurationLabel.title = selected?.name || "";
+    this.configurationLabel.hidden = !selected;
+    if (selected && !this.configurationLabel.parentElement) this.mainButton.append(this.configurationLabel);
+    if (!selected && this.configurationLabel.parentElement) this.configurationLabel.remove();
 
     this.element.hidden = hidden;
     this.element.dataset.mode = mode;
 
     // Starting and Stopping are transient: the click is already in flight, so a
     // second one would either be refused or start a second process.
-    const busy = mode === "checking" || mode === "starting" || mode === "stopping";
+    const busy = mode === "checking" || mode === "starting" || mode === "stopping" || mode === "hidden";
     this.mainButton.disabled = busy;
     this.mainButton.setAttribute("aria-disabled", String(busy));
 
@@ -240,7 +266,7 @@ class ExecutionButton {
     }
 
     this.icon.className = "fi fi-rr-play execution-button-icon";
-    this.mainButton.title = mode === "terminal" ? "Running in Terminal" : "Run";
+    this.mainButton.title = mode === "terminal" ? "Running in Terminal" : selected ? `Run ${selected.name}` : "Run";
     this.mainButton.setAttribute(
       "aria-label",
       mode === "terminal"
@@ -264,7 +290,7 @@ class ExecutionButton {
 
   openMenu() {
     const { mode } = this.resolveMode();
-    if (mode === "hidden") return false;
+    if (mode === "hidden" && !this.editor.runTasks?.entries().length) return false;
 
     this.menu.setItems(this.buildMenuItems(mode));
     this.menu.anchor = this.toggleButton;
@@ -372,11 +398,37 @@ class ExecutionButton {
       });
     }
 
+    if (this.editor.runTasks?.root) items.push(
+      { id: "select_configuration", label: "Select Configuration…", icon: "fi-rr-list", separatorBefore: true },
+      { id: "manage_configurations", label: "Manage Configurations…", icon: "fi-rr-settings" },
+    );
     return items;
   }
 
   /** Dispatch a menu choice. */
   async runAction(id) {
+    const tasks = this.editor.runTasks;
+    if (id === "select_configuration") return tasks?.selectConfiguration();
+    if (id === "manage_configurations") return tasks?.manageConfigurations();
+    if (tasks?.selected) {
+      const task = tasks.selected;
+      switch (id) {
+        case "run": return tasks.launch(task);
+        case "run-in-terminal": return tasks.launch(task, { mode: "terminal" });
+        case "stop": return tasks.stop(task);
+        case "restart": return tasks.restart(task);
+        case "restart-in-terminal": return tasks.restart(task, "terminal");
+        case "run-with-arguments": {
+          const text = await this.editor.runArgumentsDialog.open({ file: { path: tasks.key(task) } });
+          if (typeof text !== "string") return false;
+          const parsed = await this.editor.api.parseRunArguments(text);
+          if (!parsed?.ok) return tasks.report(parsed?.message || "Invalid program arguments.");
+          if (tasks.selected?.id !== task.id) return false;
+          return tasks.launch(task, { args: parsed.args });
+        }
+        default: return false;
+      }
+    }
     const file = this.file;
     if (!file?.path) return false;
 

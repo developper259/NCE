@@ -107,5 +107,6 @@
   "js/run/ExecutionButton.js",
   "js/run/RunArgumentsDialog.js",
   "js/run/RunTerminalLauncher.js",
+  "js/run/RunTasksUI.js",
   "js/main/Editor.js"
 ]

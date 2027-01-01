@@ -807,6 +807,18 @@ export class TerminalManager {
     return { success: true };
   }
 
+  /** Wait for the process behind a tracked program session, including teardown. */
+  programExit(id: string): Promise<void> {
+    return this.sessions.get(id)?.whenProcessExited() ?? Promise.resolve();
+  }
+
+  async stopProgramSession(id: string): Promise<boolean> {
+    const session = this.sessions.get(id);
+    if (!session) return false;
+    this.removeSession(session);
+    return session.disposeAndWait();
+  }
+
   closeForOwner(
     owner: WebContents,
     { deferProcessDisposal = false }: { deferProcessDisposal?: boolean } = {},

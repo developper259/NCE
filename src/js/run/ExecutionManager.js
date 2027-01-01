@@ -183,7 +183,7 @@ class ExecutionManager {
 
   /** The record for the active file, or null when nothing is open. */
   activeRecord() {
-    const path = this.editor.tabManager?.activeFile?.path;
+    const path = this.editor.runTasks?.key() || this.editor.tabManager?.activeFile?.path;
     if (typeof path !== "string" || !path) return null;
     return this.records.get(path) || null;
   }

@@ -99,6 +99,7 @@ export class RunProcessSupervisor {
   private readonly probe = new RuntimeProbe();
   private readonly discovery = new ProjectTaskDiscovery();
   private readonly preparing = new Set<string>();
+  private readonly taskTerminals = new Map<string, string>();
   private workspaceGeneration = 0;
   private disposed = false;
   private readonly ipc: IpcHandlerRegistrar;
@@ -351,12 +352,22 @@ export class RunProcessSupervisor {
   }
 
   private async startTaskTerminal(request: unknown, size: unknown, key: unknown) {
-    const result = await this.taskResponse(() => this.withConfiguredPlan(request, true, (plan) => {
+    const result = await this.taskResponse(() => this.withConfiguredPlan(request, true, async (plan) => {
       const terminal = this.window.terminalManager;
       if (!terminal) throw new TaskError("TERMINAL_UNAVAILABLE", "The terminal process manager is unavailable.");
       const { runtime, cwd, args, env, sensitiveValues } = plan.command;
-      return terminal.startProgramSession({ executable: runtime.executablePath, cwd, args }, size, key,
+      const generation = this.workspaceGeneration;
+      const started = await terminal.startProgramSession({ executable: runtime.executablePath, cwd, args }, size, key,
         { env, sensitiveValues });
+      if (started.success) {
+        this.taskTerminals.set(started.sessionId, plan.id);
+        void terminal.programExit(started.sessionId).then(() => this.taskTerminals.delete(started.sessionId));
+        if (generation !== this.workspaceGeneration || this.disposed) {
+          await terminal.stopProgramSession(started.sessionId);
+          throw new TaskError("WORKSPACE_CHANGED", "The active workspace changed.");
+        }
+      }
+      return started;
     }));
     return result.ok ? result.value : { success: false as const, error: result.error };
   }
@@ -419,7 +430,8 @@ export class RunProcessSupervisor {
   }
 
   private hasActiveTask(key: string): boolean {
-    return [...this.active.values()].some((run) => run.taskId === key || this.taskKey(run.targetPath) === key);
+    return [...this.active.values()].some((run) => run.taskId === key || this.taskKey(run.targetPath) === key) ||
+      [...this.taskTerminals.values()].includes(key);
   }
 
   private taskKey(target: string): string {
@@ -841,6 +853,8 @@ export class RunProcessSupervisor {
    */
   async stop(runId: unknown): Promise<boolean> {
     if (typeof runId !== "string") return false;
+    if (this.taskTerminals.has(runId))
+      return Boolean(await this.window.terminalManager?.stopProgramSession(runId));
     const run = this.active.get(runId);
     if (!run || run.settled) return false;
     if (run.state === "stopping") return true;
@@ -892,11 +906,13 @@ export class RunProcessSupervisor {
     this.workspaceGeneration += 1;
     this.discovery.invalidate();
     for (const run of this.active.values()) void this.stop(run.id);
+    for (const id of this.taskTerminals.keys()) void this.stop(id);
   }
 
   /** Kill everything this window started. Called when the window closes. */
   dispose(): void {
     this.disposed = true;
+    for (const id of this.taskTerminals.keys()) void this.stop(id);
     for (const run of [...this.active.values()]) {
       run.cancelled = true;
       this.killTree(run.child);

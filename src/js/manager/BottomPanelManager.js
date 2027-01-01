@@ -500,6 +500,7 @@ class BottomPanelManager {
       // The run subsystem is editor-level, not a panel view: its records and
       // runtime answers are keyed by file path, so they name the old folder.
       this.editor.executionManager?.resetWorkspace?.();
+      this.editor.runTasks?.activateWorkspace?.(this.workspaceRoot);
       this.editor.runAction?.invalidateRuntimeAnswers?.();
     }
     if (this.visible) {

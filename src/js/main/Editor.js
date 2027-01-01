@@ -104,6 +104,7 @@ class Editor {
     // running, so the control can reflect the active file while other files
     // keep running.
     this.executionManager = new ExecutionManager(this);
+    this.runTasks = new RunTasksUI(this);
     this.runAction = new RunAction(this);
     this.runTerminalLauncher = new RunTerminalLauncher(this);
     this.runArgumentsDialog = new RunArgumentsDialog(this);
@@ -536,6 +537,7 @@ class Editor {
     this.runAction?.destroy?.();
     this.bottomBar?.destroy?.();
     this.executionButton?.destroy?.();
+    this.runTasks?.destroy();
     this.executionManager?.destroy?.();
     this.lspController?.destroy?.();
     this.foldingController?.destroy?.();

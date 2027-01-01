@@ -4582,6 +4582,7 @@ app.whenReady().then(() => {
             terminalArgs,
           })})`,
         );
+        await run(`(${require("./task-configurations.cjs").toString()})(${JSON.stringify(await fs.promises.realpath(argvFile))})`);
         assert.equal(runResult.actionPresent, true);
         assert.equal(runResult.actionAligned, true, "the Run control sits in the tab strip");
         // The lifecycle really passed through these, in this order. The

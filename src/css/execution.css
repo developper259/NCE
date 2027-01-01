@@ -300,3 +300,32 @@
   color: var(--bg-primary);
   filter: brightness(1.08);
 }
+
+.execution-configuration-label {
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  padding-inline: 5px;
+}
+
+.execution-config-dialog {
+  max-height: 85vh;
+  overflow: auto;
+}
+
+.execution-config-dialog form,
+.execution-config-dialog label {
+  display: grid;
+  gap: 5px;
+}
+
+.execution-config-dialog form {
+  gap: 10px;
+}
+
+.execution-config-dialog textarea {
+  min-height: 3em;
+  resize: vertical;
+}
