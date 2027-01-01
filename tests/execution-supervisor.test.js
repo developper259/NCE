@@ -474,7 +474,8 @@ test("Run in Terminal passes validated executable and argv directly to TerminalM
   const exited = new Promise((resolve) => { finish = resolve; });
   const terminalManager = {
     async getWorkspaceScope() {
-      return { workspaceKey: "workspace-key", cwd: fs.realpathSync(dir) };
+      const cwd = await fs.promises.realpath(dir);
+      return { workspaceKey: "workspace-key", cwd: process.platform === "win32" ? cwd.toUpperCase() : cwd + path.sep };
     },
     programResult: () => exited,
     async stopProgramSession(id) {
@@ -499,7 +500,7 @@ test("Run in Terminal passes validated executable and argv directly to TerminalM
     args,
   }, { cols: 90, rows: 28 }, "workspace-key");
 
-  assert.equal(started.success, true);
+  assert.equal(started.success, true, JSON.stringify(started));
   assert.equal(captured.invocation.executable, process.execPath);
   assert.deepEqual(captured.invocation.args, [path.relative(dir, file), ...args]);
   assert.equal(captured.invocation.cwd, path.resolve(dir));

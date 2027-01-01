@@ -445,7 +445,7 @@ export class RunProcessSupervisor {
     const validSize = (input: unknown) => Number.isInteger(input) && Number(input) > 0 && Number(input) <= terminalLimits.maxDimension;
     const scope = await terminal.getWorkspaceScope();
     if (!record(size) || !validSize(size.cols) || !validSize(size.rows) ||
-        scope.workspaceKey !== workspaceKey || scope.cwd !== await fs.realpath(plan.workspace) ||
+        scope.workspaceKey !== workspaceKey || path.relative(await fs.realpath(plan.workspace), scope.cwd) !== "" ||
         generation !== this.workspaceGeneration || this.disposed) {
       await plan.cleanup?.().catch(() => {});
       throw new TaskError("TERMINAL_SCOPE", "The terminal size or workspace is invalid.");
