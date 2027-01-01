@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const fsSync = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 const { GitManager } = require("../dist/ts/manager/GitManager.js");
 const { PathAccess } = require("../dist/ts/manager/PathAccess.js");
@@ -17,21 +18,31 @@ try {
 }
 const gitSkip = !gitAvailable && "Git CLI is required for Git clone tests";
 
-const emptyConfig = path.join(os.tmpdir(), `nce-git-clone-empty-${process.pid}.gitconfig`);
+const configRoot = fsSync.mkdtempSync(path.join(os.tmpdir(), "nce-git-clone-config-"));
+test.after(() => removeAll(configRoot));
+const emptyConfig = path.join(configRoot, "config");
 fsSync.writeFileSync(emptyConfig, "");
-process.on("exit", () => {
-  try { fsSync.unlinkSync(emptyConfig); } catch {}
-});
 const isolatedEnv = {
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: emptyConfig,
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "maintenance.auto",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_KEY_1: "gc.auto",
+  GIT_CONFIG_VALUE_1: "0",
+};
+const fixtureEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+  ...isolatedEnv,
+  GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z",
+  GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z",
 };
 
 function git(cwd, args) {
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, ...isolatedEnv },
+    env: fixtureEnv,
   });
 }
 
@@ -57,22 +68,26 @@ function configureIdentity(root) {
 
 /** A bare repository with real history, like a remote another developer pushed to. */
 async function createSourceBare({ files = 1, name = "source.git" } = {}) {
-  const work = await makeTemp("nce-git-clone-work-");
   const parent = await makeTemp("nce-git-clone-bare-");
+  const work = path.join(parent, "work");
   const bare = path.join(parent, name);
   try {
-    git(work, ["init", "-q"]);
-    git(work, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    await fs.mkdir(work);
+    git(work, ["init", "-q", "--template=", "--initial-branch=main"]);
     configureIdentity(work);
     for (let index = 0; index < files; index += 1)
       await fs.writeFile(path.join(work, `file-${index}.txt`), `content ${index}\n`.repeat(20));
     git(work, ["add", "."]);
     git(work, ["commit", "-q", "-m", "initial"]);
-    git(work, ["clone", "-q", "--bare", work, bare]);
-    git(bare, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    // A local push transfers the committed objects without copying loose object files.
+    git(parent, ["init", "-q", "--bare", "--template=", "--initial-branch=main", bare]);
+    git(work, ["push", "-q", "--", bare, "refs/heads/main"]);
+    await removeAll(work);
     return { bare, parent };
-  } finally {
-    await fs.rm(work, { recursive: true, force: true });
+  } catch (error) {
+    // Preserve the setup error if cleanup also fails.
+    await removeAll(parent).catch(() => {});
+    throw error;
   }
 }
 
@@ -245,12 +260,20 @@ test("clone reports progress for a repository with many objects", { skip: gitSki
   const destination = await makeTemp("nce-git-clone-dest-");
   const manager = managerFor(destination);
   try {
+    assert.equal(git(bare, ["rev-parse", "--is-bare-repository"]).trim(), "true");
+    git(bare, ["fsck", "--full", "--strict"]);
+    assert.equal(git(bare, ["ls-tree", "-r", "--name-only", "HEAD"]).trim().split("\n").length, 200);
     const progress = [];
     const result = await manager.clone(
-      { url: `file://${bare}`, destination },
+      { url: pathToFileURL(bare).href, destination },
       { onProgress: (event) => progress.push(event) },
     );
     assert.equal(result.success, true);
+    assert.equal(
+      git(result.path, ["rev-parse", "HEAD"]).trim(),
+      git(bare, ["rev-parse", "refs/heads/main"]).trim(),
+      "the cloned history matches the source branch",
+    );
     assert.ok(progress.length > 0, "clone emits progress events");
     assert.ok(progress.every((event) => event.operation === "clone"));
     assert.ok(progress.some((event) => event.percent === 100), "progress reaches completion");
@@ -312,7 +335,7 @@ test("clone IPC is registered and routes progress to the requesting window", { s
     const sender = createSender();
     const result = await ipc.handlers.get("Git:clone")(
       { sender },
-      { url: `file://${bare}`, destination },
+      { url: pathToFileURL(bare).href, destination },
     );
     assert.equal(result.success, true);
     assert.equal(result.folderName, "ipc-source");
