@@ -14,6 +14,7 @@ import {
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
 import { record, substitute, type RunConfiguration } from "./RunConfigurations";
+import { fileBuildStrategies, fileBuildStrategy, type FileBuildContext } from "./FileBuildStrategies";
 import { dependencyOrder, freshArtifact, type TaskStep } from "./BuildPipeline";
 import { ProjectTaskDiscovery, npmTaskArguments, type ProjectTask } from "./ProjectTasks";
 import { TaskOutputRedactor } from "./TaskOutput";
@@ -162,6 +163,8 @@ export class RunProcessSupervisor {
     this.ipc.handle("Run:startTerminal", async (_event, request: unknown, size: unknown, workspaceKey: unknown) =>
       this.startTerminalRun(request, size, workspaceKey),
     );
+    this.ipc.handle("Tasks:capabilities", () => fileBuildStrategies.map(({ language, label, extensions }) =>
+      ({ language, label, extensions })));
     this.ipc.handle("Tasks:list", (_event, request) => this.taskResponse(async () => {
       const { workspace } = await this.taskWorkspace(request);
       const [data, projectTasks] = await Promise.all([
@@ -509,6 +512,19 @@ export class RunProcessSupervisor {
     const workspace = this.activeWorkspace();
     if (!workspace) return { available: false, code: "NO_ACTIVE_WORKSPACE" as const };
 
+    if (input.strategy === "compiled-file") {
+      const strategy = fileBuildStrategy(input.target);
+      if (!strategy) return { available: false, code: "NOT_RUNNABLE" as const };
+      try {
+        const source = await this.validateFile(workspace, input.projectRoot, input.target);
+        const context = await this.buildContext(input, workspace, source);
+        const { reason } = await strategy.probe(context);
+        return { available: !reason, reason, language: strategy.language, label: strategy.label };
+      } catch {
+        return { available: false, code: "INVALID_TARGET" as const };
+      }
+    }
+
     const description = describeRunTarget({
       language: input.language,
       name: input.name,
@@ -562,7 +578,7 @@ export class RunProcessSupervisor {
     const input = request as Record<string, unknown>;
     if (
       typeof input.strategy !== "string" ||
-      !isRunStrategy(input.strategy) ||
+      (!isRunStrategy(input.strategy) && input.strategy !== "compiled-file") ||
       typeof input.projectRoot !== "string" ||
       typeof input.workspaceRoot !== "string" ||
       typeof input.target !== "string" ||
@@ -698,8 +714,79 @@ export class RunProcessSupervisor {
     }
   }
 
+  private async buildContext(
+    input: { projectRoot: string; args: string[] },
+    workspace: string,
+    source: string,
+    options: { run?: boolean; compileArgs?: string[] } = {},
+  ): Promise<FileBuildContext> {
+    return {
+      workspace: await fs.realpath(workspace), source, cwd: await fs.realpath(input.projectRoot),
+      resolver: this.runtimes, args: input.args, run: options.run ?? true, compileArgs: options.compileArgs ?? [],
+    };
+  }
+
+  private async prepareCompiledFile(request: Record<string, unknown>, input: NonNullable<ReturnType<RunProcessSupervisor["readRequest"]>>)
+    : Promise<RunStartResult> {
+    const { workspace, assertCurrent } = await this.taskWorkspace(request);
+    const strategy = fileBuildStrategy(input.target);
+    if (!strategy) throw new TaskError("NOT_RUNNABLE", "This file type has no build strategy.");
+    if (input.mode === "terminal")
+      throw new TaskError("OUTPUT_REQUIRED", "Build this file in Output before using the terminal.");
+    if (request.action !== undefined && request.action !== "run" &&
+        request.action !== "build" && request.action !== "build-and-run")
+      throw new TaskError("INVALID_REQUEST", "Unknown build action.");
+    const key = this.taskKey(path.resolve(input.target));
+    if (this.preparing.has(key) || this.hasActiveTask(key))
+      throw new TaskError("ALREADY_RUNNING", "This file is already being built or run.");
+    this.preparing.add(key);
+    let canonicalKey: string | undefined;
+    let prepared: Awaited<ReturnType<typeof strategy.prepare>> | undefined;
+    try {
+      const source = await this.validateFile(workspace, input.projectRoot, input.target);
+      const realKey = this.taskKey(source);
+      if (realKey !== key) {
+        if (this.preparing.has(realKey) || this.hasActiveTask(realKey))
+          throw new TaskError("ALREADY_RUNNING", "This file is already being built or run.");
+        canonicalKey = realKey;
+        this.preparing.add(realKey);
+      }
+      const run = request.action !== "build";
+      const compileArgs = request.compileArgs ?? [];
+      if (!Array.isArray(compileArgs) || compileArgs.length > MAX_ARGUMENTS || compileArgs.some((arg) =>
+        typeof arg !== "string" || arg.includes("\0") || Buffer.byteLength(arg) > MAX_ARGUMENT_BYTES))
+        throw new TaskError("INVALID_BUILD_ARGUMENTS", "Use a bounded list of compiler arguments.");
+      const context = await this.buildContext(input, workspace, source, { run, compileArgs });
+      prepared = await strategy.prepare(context);
+      if (await this.validateFile(workspace, input.projectRoot, input.target) !== source)
+        throw new TaskError("WORKSPACE_CHANGED", "The source file changed during preparation.");
+      assertCurrent();
+      const plan: TaskPlan = {
+        ...prepared, id: realKey, kind: run ? "build-and-run" : "build", origin: "file",
+        language: strategy.language, name: path.basename(source), workspace,
+        targetPath: path.resolve(input.target), mode: "panel", programArgs: input.args,
+      };
+      const result = this.spawnRun(`run-${Date.now()}-${++this.runCounter}`, plan);
+      prepared = undefined;
+      return result;
+    } catch (error) {
+      if (!(error instanceof TaskError))
+        throw new TaskError("BUILD_PREPARATION_FAILED", "The source file or toolchain could not be prepared.");
+      throw error;
+    } finally {
+      await prepared?.cleanup?.().catch(() => {});
+      this.preparing.delete(key);
+      if (canonicalKey) this.preparing.delete(canonicalKey);
+    }
+  }
+
   async start(request: unknown): Promise<RunStartResult> {
     try {
+      if (record(request) && request.strategy === "compiled-file") {
+        const input = this.readRequest(request);
+        if (!input) throw new TaskError("INVALID_REQUEST", "The build request is invalid.");
+        return await this.prepareCompiledFile(request, input);
+      }
       return await this.withFilePlan(request, null, (plan, runId) => this.spawnRun(runId, plan));
     } catch (error) {
       if (error instanceof TaskError) return this.fail(error.code, error.message, error.title);

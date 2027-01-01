@@ -307,6 +307,7 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.on("Tasks:changed", listener);
     return () => ipcRenderer.removeListener("Tasks:changed", listener);
   },
+  listFileBuildStrategies: () => ipcRenderer.invoke("Tasks:capabilities"),
   listRunConfigurations: (request) => ipcRenderer.invoke("Tasks:list", request),
   updateRunConfigurations: (request) => ipcRenderer.invoke("Tasks:update", request),
   startConfiguredTask: (request) => ipcRenderer.invoke("Tasks:start", request),

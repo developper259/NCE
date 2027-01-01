@@ -143,11 +143,12 @@ class ExecutionButton {
         : null);
     const canStart = target.runnable && answer?.available === true && !live;
     const canReserveRunShortcut = target.runnable && answer?.available !== false;
-    const running = state === ExecutionManager.STATES.RUNNING;
+    const running = [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(state);
 
     switch (action) {
       case "run":
       case "run-in-terminal":
+        return canStart && !target.builds;
       case "run-with-arguments":
       case "run_with_arguments":
         return canStart;
@@ -156,7 +157,10 @@ class ExecutionButton {
         // transitions so a collision cannot fall through to Reload Window.
         return live || canReserveRunShortcut;
       case "run_in_terminal":
-        return canStart;
+        return canStart && !target.builds;
+      case "build":
+      case "build-and-run":
+        return canStart && Boolean(target.builds);
       case "stop":
         return running;
       case "stop_run":
@@ -447,6 +451,10 @@ class ExecutionButton {
     switch (id) {
       case "run":
         return this.startRun({ file, mode: ExecutionManager.MODES.PANEL });
+      case "build":
+      case "build-and-run":
+        if (!this.isActionAvailable(id, file)) return false;
+        return this.startRun({ file, mode: ExecutionManager.MODES.PANEL, action: id });
       case "run-in-terminal":
         return this.startRun({ file, mode: ExecutionManager.MODES.TERMINAL });
       case "stop":
@@ -479,18 +487,18 @@ class ExecutionButton {
   }
 
   /** Start one captured file in the panel or terminal. */
-  async startRun({ mode, args = [], file = this.file }) {
+  async startRun({ mode, args = [], file = this.file, action = "run" }) {
     if (!file?.path) return false;
     const manager = this.manager;
     if (!manager) return false;
-    const action = mode === ExecutionManager.MODES.TERMINAL
-      ? "run-in-terminal"
-      : "run";
-    if (!this.isActionAvailable(action, file)) return false;
+    const availability = mode === ExecutionManager.MODES.TERMINAL ? "run-in-terminal" : action;
+    if (!this.isActionAvailable(availability, file)) return false;
 
     // Claim the file before the first await, so a second click cannot start a
     // second process while this one is still being prepared.
     manager.claim(file.path, { mode, args });
+    const record = manager.records.get(file.path);
+    if (record) record.fileAction = action;
 
     if (mode === ExecutionManager.MODES.TERMINAL) {
       let result;
@@ -538,7 +546,7 @@ class ExecutionButton {
     // calls the main process. The button does not duplicate any of that.
     await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
     this.refresh();
-    const result = await this.panel?.run?.({ args, path: file.path });
+    const result = await this.panel?.run?.({ args, path: file.path, ...(action === "run" ? {} : { action }) });
     if (result?.success === false) {
       manager.fail(file.path, {
         code: result.code || "RUN_FAILED",
@@ -558,7 +566,7 @@ class ExecutionButton {
   async stopRun(file = this.file) {
     if (!file?.path) return false;
     const record = this.manager?.records?.get(file.path);
-    if (!record || record.state !== ExecutionManager.STATES.RUNNING) return false;
+    if (!record || ![ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record.state)) return false;
 
     // A terminal run is stopped by closing its session, not by the supervisor.
     if (record.mode === ExecutionManager.MODES.TERMINAL) {
@@ -597,13 +605,13 @@ class ExecutionButton {
     const previousArgs = [...(record.args || [])];
 
     if (manager.isPathLive(record.path)) {
-      if (record.state !== ExecutionManager.STATES.RUNNING) return false;
+      if (![ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record.state)) return false;
       await this.stopRun(file);
       const exited = await this.waitForExit(record.path, timeoutMs);
       if (!exited) return false;
     }
 
-    return this.startRun({ file, mode: previousMode, args: previousArgs });
+    return this.startRun({ file, mode: previousMode, args: previousArgs, action: record.fileAction || "run" });
   }
 
   /** Wait until a file's run is no longer live. Resolves false on timeout. */

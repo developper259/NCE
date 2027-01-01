@@ -70,6 +70,9 @@ class RunPanel {
       return { runnable: false, reason: "Save the file before running it." };
 
     const language = String(file.language || "").toLowerCase();
+    const fileName = String(file.name || file.path || "").toLowerCase();
+    const compiled = RunPanel.buildStrategies?.find((item) => item.extensions.some((ext) => fileName.endsWith(ext)));
+    if (compiled) return { runnable: true, strategy: "compiled-file", language: compiled.language, label: compiled.label, builds: true };
     const spec = RUNNABLE[language];
     if (!spec)
       return {
@@ -807,7 +810,7 @@ class RunPanel {
    * Unsaved changes are never silently ignored: they are resolved with the
    * save prompt first, and a cancel means the file is not run at all.
    */
-  async run({ args = [], path = null } = {}) {
+  async run({ args = [], path = null, action = "run" } = {}) {
     const target = path || this.editor.tabManager?.activeFile?.path;
     const controller = this.controllerFor(target);
     if (controller.isLive) return { success: false, code: "ALREADY_RUNNING" };
@@ -822,7 +825,7 @@ class RunPanel {
     this.claimExecution(target, { args });
     let result;
     try {
-      result = await this.startRun({ args, path: target });
+      result = await this.startRun({ args, path: target, action });
     } catch (error) {
       controller.reset();
       this.failExecution(target, error);
@@ -870,7 +873,7 @@ class RunPanel {
     return { success: true, runId: result.runId };
   }
 
-  async startRun({ args = [], path = null } = {}) {
+  async startRun({ args = [], path = null, action = "run" } = {}) {
     const generation = this.workspaceGeneration;
     const file = path
       ? this.editor.tabManager?.tabs?.find((tab) => tab.path === path)
@@ -951,6 +954,7 @@ class RunPanel {
         language: target.language,
         name: file.name,
         args: Array.isArray(args) ? args : [],
+        ...(target.builds ? { action } : {}),
         mode: "panel",
       });
     } catch (error) {

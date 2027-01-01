@@ -5,6 +5,10 @@ class RunTasksUI {
     this.data = null;
     this.generation = 0;
     this.request = 0;
+    void editor.api.listFileBuildStrategies?.().then((items) => {
+      if (Array.isArray(items)) RunPanel.buildStrategies = items;
+      this.repaint();
+    }).catch(() => {});
     this.unsubscribe = editor.api.onProjectTasksChanged?.((root) => {
       if (this.root && NCEPath.equals(root, this.root)) void this.refresh();
     });

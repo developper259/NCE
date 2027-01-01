@@ -77,3 +77,14 @@ export function dependencyOrder<T extends { id: string; before: string | null }>
   }
   return chain.reverse();
 }
+
+export function* workspaceAncestors(workspace: string, file: string) {
+  let directory = path.dirname(file);
+  while (true) {
+    const relative = path.relative(workspace, directory);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return;
+    yield directory;
+    if (!relative) return;
+    directory = path.dirname(directory);
+  }
+}

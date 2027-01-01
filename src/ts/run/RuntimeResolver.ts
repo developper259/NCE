@@ -1,3 +1,4 @@
+import { workspaceAncestors } from "./BuildPipeline";
 import path from "path";
 import { promises as fs, constants as fsConstants } from "fs";
 import type { ManagedToolResolver } from "../packages/ManagedToolResolver";
@@ -265,6 +266,24 @@ export class RuntimeResolver {
   }
 
   /** The path NCE would have used, for an error message. */
+  async resolveTypeScript(workspace: string, source: string): Promise<{
+    executable: string; version: string | null; source: RuntimeSource;
+  } | null> {
+    for (const directory of workspaceAncestors(workspace, source)) {
+      const library = path.join(directory, "node_modules", "typescript", "lib", "typescript.js");
+      const real = await fs.realpath(library).catch(() => null);
+      if (!real) continue;
+      const relative = path.relative(workspace, real);
+      if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ||
+          !(await fs.stat(real).catch(() => null))?.isFile()) continue;
+      return { executable: real, version: null, source: "project" };
+    }
+    const sdk = await this.managedTools?.resolve("typescript", "lib/typescript.js");
+    return sdk?.available && sdk.executable
+      ? { executable: sdk.executable, version: sdk.version ?? null, source: "version-manager" }
+      : null;
+  }
+
   async resolveNpm(): Promise<ResolvedRuntime | null> {
     if (this.platform !== "win32") return this.resolveExecutable("npm");
 
