@@ -108,5 +108,6 @@
   "js/run/RunArgumentsDialog.js",
   "js/run/RunTerminalLauncher.js",
   "js/run/RunTasksUI.js",
+  "js/run/BuildDiagnostics.js",
   "js/main/Editor.js"
 ]

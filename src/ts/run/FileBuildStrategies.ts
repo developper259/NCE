@@ -99,7 +99,7 @@ const typescript: FileBuildStrategy = {
       return {
         command, cleanup, sharedBuild: Boolean(config),
         steps: [
-          { name: "TypeScript", phase: "building", command },
+          { name: "TypeScript", phase: "building", command, diagnostics: "typescript" },
           ...(context.run ? [{
             name: path.basename(context.source), phase: "running" as const,
             command: async () => {
@@ -166,7 +166,8 @@ function nativeCompiler(language: "c" | "cpp", label: string, extensions: string
         return {
           command, cleanup,
           steps: [
-            { name: path.basename(context.source), phase: "building", command, artifact },
+            { name: path.basename(context.source), phase: "building", command, artifact,
+              diagnostics: /clang/i.test(compiler.name) ? "clang" : "gcc" },
             ...(context.run ? [{
               name: path.basename(context.source), phase: "running" as const,
               command: async () => {

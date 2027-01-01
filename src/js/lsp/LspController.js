@@ -170,7 +170,7 @@ class LspController {
       createView: (container, editor) => {
         this.problemsPanel = new ProblemsPanel(editor, this);
         container?.replaceChildren?.(this.problemsPanel.element);
-        this.problemsPanel.render(this.diagnosticsDocuments);
+        this.problemsPanel.render(this.problemDocuments());
         this.updateProblemsStatus();
         return this.problemsPanel;
       },
@@ -746,14 +746,18 @@ class LspController {
     this.problemsPanel.setServerStatus(parts.join(" · "));
   }
 
+  problemDocuments() {
+    return [...this.diagnosticsDocuments, ...(this.editor.buildDiagnostics?.documents() || [])];
+  }
+
   getProblemCounts() {
-    return ProblemsPanel.countDiagnostics(this.diagnosticsDocuments);
+    return ProblemsPanel.countDiagnostics(this.problemDocuments());
   }
 
   refreshProblems() {
     const counts = this.getProblemCounts();
     if (this.problemsPanel)
-      this.problemsPanel.render(this.diagnosticsDocuments, counts);
+      this.problemsPanel.render(this.problemDocuments(), counts);
     this.updateProblemsStatus();
     this.editor.bottomBar?.refreshProblemCounts?.(counts);
   }

@@ -235,6 +235,7 @@ class ProblemsPanel {
     // every row: it identifies the tool, not the problem, and repeated the same
     // word down a whole file. The diagnostic code stays: it is actionable.
     const parts = [`${start.line + 1}:${start.character + 1}`];
+    if (diagnostic.origin === "build") parts.push(diagnostic.source);
     if (diagnostic.code !== undefined && diagnostic.code !== null) parts.push(String(diagnostic.code));
     meta.textContent = parts.join(" \u00B7 ");
     meta.title = `${relative}:${start.line + 1}:${start.character + 1}`;

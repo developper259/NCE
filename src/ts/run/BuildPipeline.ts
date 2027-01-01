@@ -1,3 +1,4 @@
+import type { CompilerFormat } from "./CompilerDiagnostics";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { TaskError, type TaskCommand } from "./TaskExecution";
@@ -13,6 +14,7 @@ export interface TaskStep {
   artifact?: ArtifactCheck;
   persistent?: boolean;
   timeoutMs?: number;
+  diagnostics?: CompilerFormat;
 }
 
 function within(root: string, value: string): boolean {

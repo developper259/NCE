@@ -105,6 +105,7 @@ class Editor {
     // keep running.
     this.executionManager = new ExecutionManager(this);
     this.runTasks = new RunTasksUI(this);
+    this.buildDiagnostics = new BuildDiagnostics(this);
     this.runAction = new RunAction(this);
     this.runTerminalLauncher = new RunTerminalLauncher(this);
     this.runArgumentsDialog = new RunArgumentsDialog(this);
@@ -539,6 +540,7 @@ class Editor {
     this.bottomBar?.destroy?.();
     this.executionButton?.destroy?.();
     this.runTasks?.destroy();
+    this.buildDiagnostics?.destroy();
     this.executionManager?.destroy?.();
     this.lspController?.destroy?.();
     this.foldingController?.destroy?.();

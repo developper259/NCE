@@ -1,3 +1,5 @@
+import { pathToFileURL } from "node:url";
+import { CompilerOutput, type CompilerDiagnostic } from "./CompilerDiagnostics";
 import { terminalLimits, type TerminalCreateResult } from "../terminal/TerminalTypes";
 import { spawn, ChildProcess } from "child_process";
 import { promises as fs } from "fs";
@@ -50,7 +52,21 @@ export interface RunStartResult {
 }
 
 /** Events pushed to the renderer, all tagged with the run they belong to. */
+interface BuildDiagnosticDocument {
+  path: string;
+  uri: string;
+  diagnostics: {
+    severity: number;
+    message: string;
+    source: string;
+    code?: string;
+    origin: "build";
+    range: { start: { line: number; character: number }; end: { line: number; character: number } };
+  }[];
+}
+
 export type RunEvent =
+  | { type: "diagnostics"; runId: string; workspace: string; targetPath: string; begin: boolean; documents: BuildDiagnosticDocument[] }
   | { type: "state"; runId: string; state: RunState; detail?: string; sessionId?: string }
   | { type: "runtime"; runId: string; executable: string; version: string | null; source: string }
   | { type: "system"; runId: string; text: string }
@@ -80,6 +96,10 @@ const FLUSH_INTERVAL_MS = 16;
 interface ActiveRun {
   id: string;
   taskId: string;
+  workspace: string;
+  generation: number;
+  compiler?: Record<"stdout" | "stderr", CompilerOutput>;
+  diagnosticDocuments: Map<string, BuildDiagnosticDocument>;
   redactors: Record<"stdout" | "stderr", TaskOutputRedactor>;
   child: ChildProcess | null;
   terminal?: {
@@ -848,7 +868,8 @@ export class RunProcessSupervisor {
       this.buildWorkspaces.add(plan.workspace);
     }
     const run: ActiveRun = {
-      id: runId, taskId: plan.id, child: null, terminal,
+      id: runId, taskId: plan.id, child: null, terminal, workspace: plan.workspace,
+      generation: this.workspaceGeneration, diagnosticDocuments: new Map(),
       cleanup: async (success) => {
         if (sharesBuildOutputs) this.buildWorkspaces.delete(plan.workspace);
         if (!plan.cleanup) return;
@@ -870,6 +891,7 @@ export class RunProcessSupervisor {
       name: plan.name, phase: plan.kind === "build" ? "building" : "running", command: plan.command,
       persistent: plan.persistent,
     }];
+    if (steps.some((step) => step.phase === "building")) this.emitDiagnostics(run, true);
     void this.executeStep(run, steps, 0).catch((error) => this.failStep(run, error));
     return { ok: true, runId };
   }
@@ -889,11 +911,47 @@ export class RunProcessSupervisor {
     this.settle(run, { exitCode: null, signal: null });
   }
 
+  private emitDiagnostics(run: ActiveRun, begin: boolean) {
+    if (run.cancelled || run.settled || run.generation !== this.workspaceGeneration) return;
+    this.emit({
+      type: "diagnostics", runId: run.id, workspace: run.workspace, targetPath: run.targetPath, begin,
+      documents: [...run.diagnosticDocuments.values()],
+    });
+  }
+
+  private async addCompilerDiagnostics(run: ActiveRun, entries: CompilerDiagnostic[]) {
+    const usable = await Promise.all(entries.slice(0, 500).map(async (entry) => {
+      try {
+        return { ...entry, path: await this.workspacePath(run.workspace, entry.path, "file") };
+      } catch {
+        return null;
+      }
+    }));
+    if (run.settled || run.cancelled || run.generation !== this.workspaceGeneration) return;
+    for (const entry of usable) {
+      if (!entry) continue;
+      const position = { line: entry.line, character: entry.column };
+      let document = run.diagnosticDocuments.get(entry.path);
+      if (!document) {
+        document = { uri: pathToFileURL(entry.path).href, path: entry.path, diagnostics: [] };
+        run.diagnosticDocuments.set(entry.path, document);
+      }
+      document.diagnostics.push({
+        message: entry.message, severity: entry.severity, source: entry.source,
+        code: entry.code, origin: "build", range: { start: position, end: position },
+      });
+    }
+    this.emitDiagnostics(run, false);
+  }
+
   private async executeStep(run: ActiveRun, steps: TaskStep[], index: number): Promise<void> {
     const step = steps[index];
     const command = typeof step.command === "function" ? await step.command() : step.command;
     if (run.cancelled || run.settled || this.disposed) return;
     const { runtime, args, cwd, env, sensitiveValues } = command;
+    run.compiler = step.diagnostics ? {
+      stdout: new CompilerOutput(step.diagnostics, cwd), stderr: new CompilerOutput(step.diagnostics, cwd),
+    } : undefined;
     run.redactors = { stdout: new TaskOutputRedactor(sensitiveValues ?? []),
       stderr: new TaskOutputRedactor(sensitiveValues ?? []) };
     this.emit({ type: "phase", runId: run.id, phase: step.phase, name: step.name, cwd });
@@ -945,6 +1003,9 @@ export class RunProcessSupervisor {
       if (run.flushTimer) clearTimeout(run.flushTimer);
       this.flush(run);
       try {
+        if (run.compiler && !run.cancelled)
+          await this.addCompilerDiagnostics(run, [...run.compiler.stdout.finish(), ...run.compiler.stderr.finish()]);
+        if (run.settled) return;
         if (exitCode === 0 && !run.cancelled && !run.timedOut) {
           const artifact = await step.artifact?.validate();
           if (run.settled || run.cancelled) return;
@@ -985,6 +1046,7 @@ export class RunProcessSupervisor {
     if (run.settled) return;
     const text = run.redactors[stream].write(chunk, last);
     if (!text) return;
+    run.compiler?.[stream].write(text);
 
     if (run.streamedCharacters + text.length > MAX_STREAMED_CHARACTERS) {
       if (!run.truncated) {

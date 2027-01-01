@@ -501,6 +501,7 @@ class BottomPanelManager {
       // runtime answers are keyed by file path, so they name the old folder.
       this.editor.executionManager?.resetWorkspace?.();
       this.editor.runTasks?.activateWorkspace?.(this.workspaceRoot);
+      this.editor.buildDiagnostics?.clear();
       this.editor.runAction?.invalidateRuntimeAnswers?.();
     }
     if (this.visible) {
