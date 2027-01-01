@@ -22,14 +22,20 @@ jobs:
         name: Verify the runner's native compilers
         shell: pwsh
         run: |
-          $pair = @('gcc.exe', 'g++.exe')
-          if (@(Get-Command $pair -CommandType Application -ErrorAction SilentlyContinue).Count -lt 2) {
-            $pair = @('clang.exe', 'clang++.exe')
+          function Resolve-Compiler($name) {
+            Get-Command $name -CommandType Application -ErrorAction SilentlyContinue |
+              Select-Object -First 1
           }
-          foreach ($compiler in $pair) {
-            $tool = Get-Command $compiler -CommandType Application -ErrorAction Stop
-            & $tool.Source --version
-            if ($LASTEXITCODE -ne 0) { throw "$compiler is not usable" }
+          $c = Resolve-Compiler 'gcc.exe'
+          $cpp = Resolve-Compiler 'g++.exe'
+          if (-not $c -or -not $cpp) {
+            $c = Resolve-Compiler 'clang.exe'
+            $cpp = Resolve-Compiler 'clang++.exe'
+          }
+          if (-not $c -or -not $cpp) { throw 'Clang or GCC with C and C++ support is required' }
+          foreach ($compiler in @($c, $cpp)) {
+            & $compiler.Source --version
+            if ($LASTEXITCODE -ne 0) { throw "$($compiler.Source) is not usable" }
           }
       - run: npm ci
       - run: npm run typecheck
