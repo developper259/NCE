@@ -116,6 +116,7 @@ let RENDERER_SETTINGS = {
   appearance: { ...DEFAULT_RENDERER_SETTINGS.appearance },
   agent: { hiddenModels: [] },
   terminal: { ...DEFAULT_RENDERER_SETTINGS.terminal },
+  run: SETTINGS_NORMALIZE_RUN(),
   lsp: { enabled: true, servers: {} },
   keybindings: { ...DEFAULT_RENDERER_SETTINGS.keybindings },
 };
@@ -283,6 +284,7 @@ function SETTINGS_INITIALIZE(settings) {
         ))]
         : [],
     },
+    run: SETTINGS_NORMALIZE_RUN(settings?.run),
     terminal: {
       shell: typeof settings?.terminal?.shell === "string" &&
         settings.terminal.shell.length <= 512 &&
@@ -320,9 +322,23 @@ function SETTINGS_INITIALIZE(settings) {
   }
 }
 
+function SETTINGS_NORMALIZE_RUN(run) {
+  const clean = (value, limit) => typeof value === "string" && value.length <= limit && !value.includes("\0") ? value : "";
+  return Object.fromEntries(["node", "python", "c", "cpp"].map((runtime) => [
+    runtime, {
+      path: clean(run?.[runtime]?.path, 2048).trim(),
+      ...(runtime === "c" || runtime === "cpp" ? { args: clean(run?.[runtime]?.args, 4096) } : {}),
+    },
+  ]));
+}
+
 function SETTINGS_GET(key) {
-  const [section, property] = String(key).split(".");
-  return RENDERER_SETTINGS[section]?.[property];
+  let value = RENDERER_SETTINGS;
+  for (const segment of String(key).split(".")) {
+    if (!value || !Object.hasOwn(value, segment)) return undefined;
+    value = value[segment];
+  }
+  return value;
 }
 
 function SETTINGS_VALIDATE_KEYBINDING(action, shortcut) {
@@ -370,13 +386,19 @@ function SETTINGS_VALIDATE_KEYBINDING(action, shortcut) {
 const validateKeybindingAssignment = SETTINGS_VALIDATE_KEYBINDING;
 
 async function SETTINGS_SET(key, value) {
-  const [section, property] = String(key).split(".");
-  const previous = RENDERER_SETTINGS[section]?.[property];
-  if (
-    !(section in RENDERER_SETTINGS) ||
-    !(property in RENDERER_SETTINGS[section])
-  ) {
+  const parts = String(key).split(".");
+  const [section, property, field] = parts;
+  const container = field ? SETTINGS_GET(`${section}.${property}`) : SETTINGS_GET(section);
+  const target = field || property;
+  if (parts.length > 3 || (field && section !== "run") || !container || !Object.hasOwn(container, target)) {
     return section === "keybindings" ? { success: false } : false;
+  }
+
+  const previous = container[target];
+  if (section === "run") {
+    const limit = field === "path" ? 2048 : 4096;
+    if (typeof value !== "string" || value.length > limit || value.includes("\0")) return false;
+    if (field === "path") value = value.trim();
   }
 
   if (section === "keybindings") {
@@ -469,16 +491,16 @@ async function SETTINGS_SET(key, value) {
     ) return false;
     value = [...new Set(value)];
   }
-  RENDERER_SETTINGS[section][property] = value;
+  container[target] = value;
   let saved = false;
   try {
     saved = await window.api.setSetting(key, value);
   } catch (error) {
-    RENDERER_SETTINGS[section][property] = previous;
+    container[target] = previous;
     console.error(`[Settings] Failed to save ${key}`, error);
     return false;
   }
-  if (!saved) RENDERER_SETTINGS[section][property] = previous;
+  if (!saved) container[target] = previous;
   if (
     saved &&
     section === "keybindings" &&

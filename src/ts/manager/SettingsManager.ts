@@ -328,8 +328,9 @@ export class SettingsManager {
 
   get(key: string): unknown {
     if (!KNOWN_KEYS.has(key)) return undefined;
-    const [section, property] = key.split(".");
-    return (this.settings as any)[section][property];
+    const [section, property, field] = key.split(".");
+    const value = (this.settings as any)[section][property];
+    return field ? value?.[field] : value;
   }
 
   getAll(): Settings {
@@ -426,7 +427,7 @@ export class SettingsManager {
     this.writeQueue = this.writeQueue
       .catch(() => false)
       .then(async () => {
-        const [section, property] = key.split(".");
+        const [section, property, field] = key.split(".");
         if (section === "keybindings") {
           const validation = this.validateKeybindingAssignment(
             property,
@@ -436,10 +437,12 @@ export class SettingsManager {
         }
 
         const nextSettings = clone(this.settings);
-        (nextSettings as any)[section][property] =
+        const settingsSection = (nextSettings as any)[section];
+        const container = field ? settingsSection[property] : settingsSection;
+        container[field || property] =
           key === "agent.hiddenModels"
             ? [...new Set(value as string[])]
-            : key === "git.mainBranch"
+            : key === "git.mainBranch" || (section === "run" && field === "path")
               ? (value as string).trim()
               : value;
         const saved = await this.writeSnapshot(nextSettings);

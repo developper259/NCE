@@ -1083,3 +1083,38 @@ test("Git settings show an uninstall button while the installer Git is present",
   assert.equal(calls.refreshed, 1);
   assert.equal(calls.notifications.at(-1).type, "success");
 });
+
+test("nested run settings round-trip without replacing sibling compiler and runtime options", async () => {
+  const root = await temporaryUserData();
+  try {
+    const manager = new SettingsManager(root);
+    await manager.initialize();
+    assert.equal(manager.get("run.c.args"), "");
+    assert.equal(await manager.set("run.c.path", " /toolchain with spaces/clang "), true);
+    assert.equal(await manager.set("run.c.args", '-DNAME="with spaces"'), true);
+    assert.equal(await manager.set("run.node.path", "/runtime/node"), true);
+    assert.equal(await manager.set("run.cpp.args", ["-Wall"]), false);
+    const restored = new SettingsManager(root);
+    await restored.initialize();
+    assert.deepEqual(restored.getAll().run.c, {
+      path: "/toolchain with spaces/clang", args: '-DNAME="with spaces"',
+    });
+    assert.equal(restored.get("run.node.path"), "/runtime/node");
+    assert.equal(restored.get("run.cpp.args"), "");
+  } finally { await fs.rm(root, { force: true, recursive: true }); }
+});
+
+test("renderer settings use the same nested paths and restore rejected updates", async () => {
+  const keys = [];
+  const { loadGlobal } = require("./helpers/runtime");
+  const renderer = loadGlobal("src/config/Settings.js", "({ SETTINGS_INITIALIZE, SETTINGS_GET, SETTINGS_SET })", {
+    window: { api: { async setSetting(key, value) { keys.push([key, value]); return value !== "rejected"; } } },
+  });
+  renderer.SETTINGS_INITIALIZE({ run: { c: { path: "/compiler", args: "-Wall" } } });
+  assert.equal(renderer.SETTINGS_GET("run.c.path"), "/compiler");
+  assert.equal(renderer.SETTINGS_GET("run").c.args, "-Wall");
+  assert.equal(await renderer.SETTINGS_SET("run.c.args", "-O2"), true);
+  assert.equal(await renderer.SETTINGS_SET("run.c.args", "rejected"), false);
+  assert.equal(renderer.SETTINGS_GET("run.c.args"), "-O2");
+  assert.deepEqual(keys, [["run.c.args", "-O2"], ["run.c.args", "rejected"]]);
+});
