@@ -316,8 +316,10 @@ export class Window {
       );
       this.lspManager?.handleFileSystemEvent(event, filePath);
     };
-    this.watcher.onWatcherStop = (rootPath) =>
+    this.watcher.onWatcherStop = (rootPath) => {
+      this.runProcessSupervisor?.workspaceChanged();
       this.workspaceSearch?.releaseWorkspace(rootPath);
+    };
     this.workspaceSearch.workspaceIndex.onReconciled = (rootPath, changedDirectories) => {
       const window = this.window;
       if (

@@ -8,13 +8,12 @@ import {
   RuntimeProbe,
   describeRunTarget,
   isRunStrategy,
-  type RunTarget,
 } from "./RunTargets";
 import {
   RuntimeResolver,
-  type ResolvedRuntime,
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
+import { TaskError, type TaskPlan, type TaskState } from "./TaskExecution";
 import { buildTerminalInvocation } from "./ShellCommand";
 import {
   MAX_ARGUMENTS,
@@ -22,35 +21,8 @@ import {
   parseProgramArguments,
 } from "./RunArguments";
 
-/**
- * Run: execute one file and stream what it prints.
- *
- * This is the supervisor, not a UI. It owns exactly one live process per
- * window, reports the real lifecycle of that process, and never reports a
- * state it has not observed. The renderer draws what it is told; it does not
- * decide whether something is running.
- *
- * Boundaries that matter:
- *
- * - The renderer sends a file path and a strategy. It never sends a command
- *   line, an executable, or arguments. Everything executable is derived here.
- * - The path is validated against the active workspace before spawn and again
- *   immediately before spawn, so a workspace switch cannot redirect a run.
- * - Every event carries the run id, so a late chunk from a previous run can be
- *   recognised and dropped instead of corrupting the new run's output.
- * - Output is streamed as it arrives, coalesced into small batches so a chatty
- *   program cannot flood IPC one character at a time.
- */
-
-/** Lifecycle states, in the order a run passes through them. */
-export type RunState =
-  | "resolving"
-  | "starting"
-  | "running"
-  | "stopping"
-  | "success"
-  | "error"
-  | "cancelled";
+/** Legacy Run IPC and task execution share the same per-window supervisor. */
+export type RunState = TaskState;
 
 export interface RunStartRequest {
   strategy: string;
@@ -98,6 +70,7 @@ const FLUSH_INTERVAL_MS = 16;
 
 interface ActiveRun {
   id: string;
+  taskId: string;
   child: ChildProcess;
   state: RunState;
   startedAt: number;
@@ -113,10 +86,6 @@ interface ActiveRun {
   targetPath: string;
   /** The argv the program was started with, kept for Restart. */
   programArgs: string[];
-  /** The resolved runtime, kept so a restart does not resolve it again. */
-  runtime: ResolvedRuntime;
-  /** Working directory the program was started in. */
-  cwd: string;
   /** How the program was launched. */
   mode: "panel" | "terminal";
 }
@@ -124,6 +93,9 @@ interface ActiveRun {
 export class RunProcessSupervisor {
   private readonly active = new Map<string, ActiveRun>();
   private readonly probe = new RuntimeProbe();
+  private readonly preparing = new Set<string>();
+  private workspaceGeneration = 0;
+  private disposed = false;
   private readonly ipc: IpcHandlerRegistrar;
   private runCounter = 0;
   /**
@@ -198,26 +170,20 @@ export class RunProcessSupervisor {
             message: "Run in Terminal launches the resolved program directly and does not accept a shell.",
           },
         };
-      const described = await this.describeTerminalCommand(request);
-      if (!described.ok)
-        return { success: false as const, error: described.error || { code: "RUN_REFUSED", message: "The program could not be resolved." } };
-
-      const built = buildTerminalInvocation({
-        executable: described.executable,
-        args: described.args,
-        cwd: described.cwd,
-      });
-      if (!built.ok) return { success: false as const, error: built.error };
-
-      const terminalManager = this.window.terminalManager;
-      if (!terminalManager)
-        return { success: false as const, error: { code: "TERMINAL_UNAVAILABLE", message: "The terminal process manager is unavailable." } };
-      return await terminalManager.startProgramSession(built.invocation, size, workspaceKey);
+      return await this.withFilePlan(request, "terminal", async (plan) => {
+        const { runtime, args, cwd } = plan.command;
+        const built = buildTerminalInvocation({ executable: runtime.executablePath, args, cwd });
+        if (!built.ok) return { success: false as const, error: built.error };
+        const terminal = this.window.terminalManager;
+        if (!terminal)
+          throw new TaskError("TERMINAL_UNAVAILABLE", "The terminal process manager is unavailable.");
+        return terminal.startProgramSession(built.invocation, size, workspaceKey);
+      }, false);
     } catch (error) {
       return {
         success: false as const,
         error: {
-          code: "TERMINAL_START_FAILED",
+          code: error instanceof TaskError ? error.code : "TERMINAL_START_FAILED",
           message: error instanceof Error ? error.message : "The program could not be started in the terminal.",
         },
       };
@@ -245,11 +211,12 @@ export class RunProcessSupervisor {
     };
   }
 
-  /** The live run for a file, if one exists. */
-  private runForTarget(targetPath: string): ActiveRun | null {
-    for (const run of this.active.values())
-      if (run.targetPath === targetPath) return run;
-    return null;
+  private hasActiveTask(key: string): boolean {
+    return [...this.active.values()].some((run) => run.taskId === key || this.taskKey(run.targetPath) === key);
+  }
+
+  private taskKey(target: string): string {
+    return process.platform === "win32" ? target.toLowerCase() : target;
   }
 
   /** The single live run for this window, if any. */
@@ -298,6 +265,11 @@ export class RunProcessSupervisor {
         reason: description.reason,
       };
 
+    try {
+      await this.validateFile(workspace, input.projectRoot, input.target);
+    } catch {
+      return { available: false, code: "INVALID_TARGET" as const };
+    }
     const resolution = await this.runtimes.resolve(description.target.runtime, workspace);
     if (!resolution.available)
       return {
@@ -308,9 +280,7 @@ export class RunProcessSupervisor {
       };
 
     const runtime = resolution.runtime;
-    const version =
-      runtime.version ??
-      (await this.probe.version(runtime.executablePath, runtime.prefix));
+    const version = runtime.version;
     return {
       available: true,
       language: description.target.language,
@@ -338,7 +308,10 @@ export class RunProcessSupervisor {
       !isRunStrategy(input.strategy) ||
       typeof input.projectRoot !== "string" ||
       typeof input.workspaceRoot !== "string" ||
-      typeof input.target !== "string"
+      typeof input.target !== "string" ||
+      [input.target, input.projectRoot, input.workspaceRoot].some(
+        (value) => !path.isAbsolute(value) || value.includes("\0"),
+      )
     )
       return null;
 
@@ -377,201 +350,113 @@ export class RunProcessSupervisor {
     return typeof root === "string" && root.trim() ? path.resolve(root) : null;
   }
 
-  /** True when `candidate` resolves to `root` or something inside it. */
-  private async realInside(candidate: string, root: string): Promise<boolean> {
-    const resolvedRoot = await fs.realpath(root);
-    const resolvedCandidate = await fs.realpath(candidate);
-    return (
-      resolvedCandidate === resolvedRoot ||
-      resolvedCandidate.startsWith(`${resolvedRoot}${path.sep}`)
-    );
+  private async validateFile(workspace: string, projectRoot: string, targetPath: string): Promise<string> {
+    const [root, cwd, file] = await Promise.all([
+      fs.realpath(workspace), fs.realpath(projectRoot), fs.realpath(targetPath),
+    ]);
+    const inside = (candidate: string) => {
+      const relative = path.relative(root, candidate);
+      return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+    };
+    if (!inside(cwd) || !inside(file))
+      throw new TaskError("OUTSIDE_WORKSPACE", "This file is outside the open folder.", "Cannot run this file");
+    if (this.window.pathAccess && (
+      !(await this.window.pathAccess.isAuthorized(cwd, { requireDirectory: true })) ||
+      !(await this.window.pathAccess.isAuthorized(file, { requireFile: true }))
+    ))
+      throw new TaskError("OUTSIDE_WORKSPACE", "This file is outside the open folder.", "Cannot run this file");
+    if (!(await fs.stat(cwd)).isDirectory() || !(await fs.stat(file)).isFile())
+      throw new TaskError("INVALID_TARGET", "The file could not be found on disk.", "Cannot run this file");
+    return file;
   }
 
-  /**
-   * Start a run.
-   *
-   * Returns as soon as the process has been spawned and its state reported, so
-   * the renderer can show Starting immediately. Everything after that arrives
-   * as events.
-   */
-  async start(request: unknown): Promise<RunStartResult> {
+  private async withFilePlan<T>(
+    request: unknown,
+    mode: TaskPlan["mode"] | null,
+    use: (plan: TaskPlan, runId: string) => T | Promise<T>,
+    announce = true,
+  ): Promise<T> {
     const input = this.readRequest(request);
-    if (!input)
-      return this.fail("INVALID_REQUEST", "A run request is required.", "Cannot run this file");
-
-    // One run per file. A second click on the same file is refused rather than
-    // queued, so two programs can never write to one panel. A different file
-    // is allowed to run alongside: switching tabs must not stop anything.
-    const existing = this.runForTarget(path.resolve(input.target));
-    if (existing && !existing.settled)
-      return this.fail(
-        "ALREADY_RUNNING",
-        "This file is already running. Stop it before starting it again.",
-        "This file is already running",
-      );
-
+    if (!input) throw new TaskError("INVALID_REQUEST", "A run request is required.", "Cannot run this file");
     const workspace = this.activeWorkspace();
-    if (!workspace)
-      return this.fail(
-        "NO_ACTIVE_WORKSPACE",
-        "Open a folder before running a file.",
-        "No folder is open",
-      );
-
-    const description = describeRunTarget({
-      language: input.language,
-      name: input.name,
-      path: input.target,
-      isSaved: true,
-    });
-    if (!description.runnable || !description.target)
-      return this.fail(
-        "NOT_RUNNABLE",
-        description.reason || "This file cannot be run.",
-        "Cannot run this file",
-      );
-    const target: RunTarget = description.target;
-
-    // The declared strategy must match the language the file actually is.
-    if (target.strategy !== input.strategy)
-      return this.fail(
-        "STRATEGY_MISMATCH",
-        "The file type and the requested runner do not match.",
-        "Cannot run this file",
-      );
-
+    if (!workspace || this.disposed)
+      throw new TaskError("NO_ACTIVE_WORKSPACE", "Open a folder before running a file.", "No folder is open");
+    const generation = this.workspaceGeneration;
     const projectRoot = path.resolve(input.projectRoot);
     const targetPath = path.resolve(input.target);
-
-    // The target must be inside the workspace, before and after resolution.
+    const key = this.taskKey(targetPath);
+    if (this.preparing.has(key) || this.hasActiveTask(key))
+      throw new TaskError("ALREADY_RUNNING", "This file is already running.", "This file is already running");
+    this.preparing.add(key);
+    let canonicalKey: string | undefined;
     try {
-      if (
-        !(await this.realInside(projectRoot, workspace)) ||
-        !(await this.realInside(targetPath, workspace))
-      )
-        return this.fail(
-          "OUTSIDE_WORKSPACE",
-          "This file is outside the open folder.",
-          "Cannot run this file",
-        );
-      const stats = await fs.stat(targetPath);
-      if (!stats.isFile())
-        return this.fail(
-          "INVALID_TARGET",
-          "The file could not be found on disk.",
-          "Cannot run this file",
-        );
-    } catch {
-      return this.fail(
-        "INVALID_TARGET",
-        "The file could not be found on disk. It may have been moved or deleted.",
-        "Cannot run this file",
-      );
+      const description = describeRunTarget({
+        language: input.language, name: targetPath, path: targetPath, isSaved: true,
+      });
+      const target = description.target;
+      if (!target)
+        throw new TaskError("NOT_RUNNABLE", description.reason || "This file cannot be run.", "Cannot run this file");
+      if (target.strategy !== input.strategy)
+        throw new TaskError("STRATEGY_MISMATCH", "The file type and the requested runner do not match.", "Cannot run this file");
+
+      const canonical = await this.validateFile(workspace, projectRoot, targetPath);
+      const realKey = this.taskKey(canonical);
+      if (realKey !== key) {
+        if (this.preparing.has(realKey) || this.hasActiveTask(realKey))
+          throw new TaskError("ALREADY_RUNNING", "This file is already running.");
+        canonicalKey = realKey;
+        this.preparing.add(realKey);
+      }
+
+      const runId = `run-${Date.now()}-${++this.runCounter}`;
+      const resolution = await this.runtimes.resolve(target.runtime, projectRoot);
+      if (!resolution.available)
+        throw new TaskError(resolution.error.code, resolution.error.message, `Cannot run ${path.basename(targetPath)}`);
+      const runtime = resolution.runtime;
+      const version = runtime.version ?? await this.probe.version(runtime.executablePath, runtime.prefix);
+      if (await this.validateFile(workspace, projectRoot, targetPath) !== canonical ||
+          this.disposed || generation !== this.workspaceGeneration || this.activeWorkspace() !== workspace)
+        throw new TaskError("WORKSPACE_CHANGED", "The folder changed while the file was starting.", "Cannot run this file");
+
+      const relative = path.relative(projectRoot, targetPath);
+      const script = relative.startsWith("-") ? `.${path.sep}${relative}` : relative;
+      const plan: TaskPlan = {
+        id: realKey, name: path.basename(targetPath), kind: "run-file", origin: "file",
+        language: target.language, workspace, targetPath, mode: mode ?? input.mode,
+        programArgs: input.args,
+        command: { runtime: { ...runtime, version }, cwd: projectRoot, args: [...runtime.prefix, script, ...input.args] },
+      };
+      if (announce) {
+        this.emit({ type: "state", runId, state: "resolving" });
+        this.emit({ type: "runtime", runId, executable: runtime.executablePath, version, source: runtime.source });
+        this.emit({ type: "state", runId, state: "starting" });
+      }
+      return await use(plan, runId);
+    } catch (error) {
+      if (error instanceof TaskError) throw error;
+      throw new TaskError("INVALID_TARGET", "The file could not be found on disk or prepared for execution.", "Cannot run this file");
+    } finally {
+      this.preparing.delete(key);
+      if (canonicalKey) this.preparing.delete(canonicalKey);
     }
-
-    const runId = `run-${Date.now()}-${++this.runCounter}`;
-    this.emit({ type: "state", runId, state: "resolving" });
-
-    const resolution = await this.runtimes.resolve(target.runtime, projectRoot);
-    if (!resolution.available)
-      return this.fail(
-        resolution.error.code,
-        resolution.error.message,
-        `Cannot run ${path.basename(targetPath)}`,
-      );
-    const runtime = resolution.runtime;
-
-    const version =
-      runtime.version ??
-      (await this.probe.version(runtime.executablePath, runtime.prefix));
-    this.emit({
-      type: "runtime",
-      runId,
-      executable: runtime.executablePath,
-      version,
-      source: runtime.source,
-    });
-    this.logLaunch({
-      target,
-      runtime,
-      version,
-      cwd: projectRoot,
-      targetPath,
-      mode: input.mode,
-    });
-
-    this.emit({ type: "state", runId, state: "starting" });
-
-    // Re-validate immediately before spawn: the workspace may have changed
-    // while the runtime was being resolved.
-    try {
-      if (
-        !(await this.realInside(projectRoot, workspace)) ||
-        !(await this.realInside(targetPath, workspace))
-      )
-        return this.fail(
-          "WORKSPACE_CHANGED",
-          "The folder changed while the file was starting.",
-          "Cannot run this file",
-        );
-    } catch {
-      return this.fail(
-        "INVALID_TARGET",
-        "The file could not be found on disk.",
-        "Cannot run this file",
-      );
-    }
-
-    const args = [...runtime.prefix, path.relative(projectRoot, targetPath), ...input.args];
-    return this.spawnRun(runId, runtime, args, projectRoot, target, {
-      targetPath,
-      programArgs: [...input.args],
-      mode: input.mode,
-    });
   }
 
-  /**
-   * Write one diagnostic block per launch.
-   *
-   * The point is to answer "which runtime ran this, and why that one?" from a
-   * log alone, without guessing. Environment variables are never printed: they
-   * routinely carry tokens.
-   */
-  private logLaunch(details: {
-    target: RunTarget;
-    runtime: ResolvedRuntime;
-    version: string | null;
-    cwd: string;
-    targetPath: string;
-    mode: "panel" | "terminal";
-  }): void {
-    const { target, runtime, version, cwd, targetPath, mode } = details;
-    console.log(
-      [
-        `[Execution] Language: ${target.label}`,
-        `[Execution] Runtime: ${runtime.name}`,
-        `[Execution] Runtime version: ${version ?? "unknown"}`,
-        `[Execution] Runtime source: ${runtime.source}`,
-        `[Execution] Executable: ${runtime.executablePath}`,
-        `[Execution] Working directory: ${cwd}`,
-        `[Execution] Target file: ${targetPath}`,
-        `[Execution] Execution mode: ${mode}`,
-      ].join("\n"),
-    );
+  async start(request: unknown): Promise<RunStartResult> {
+    try {
+      return await this.withFilePlan(request, null, (plan, runId) => this.spawnRun(runId, plan));
+    } catch (error) {
+      if (error instanceof TaskError) return this.fail(error.code, error.message, error.title);
+      throw error;
+    }
   }
 
-  private spawnRun(
-    runId: string,
-    runtime: ResolvedRuntime,
-    args: string[],
-    cwd: string,
-    target: RunTarget,
-    meta: { targetPath: string; programArgs: string[]; mode: "panel" | "terminal" },
-  ): RunStartResult {
+  private spawnRun(runId: string, plan: TaskPlan): RunStartResult {
+    const { runtime, args, cwd, env } = plan.command;
     let child: ChildProcess;
     try {
       child = spawn(runtime.executablePath, args, {
         cwd,
+        env,
         shell: false,
         windowsHide: true,
         detached: process.platform !== "win32",
@@ -590,6 +475,7 @@ export class RunProcessSupervisor {
 
     const run: ActiveRun = {
       id: runId,
+      taskId: plan.id,
       child,
       state: "starting",
       startedAt: Date.now(),
@@ -601,11 +487,9 @@ export class RunProcessSupervisor {
       flushTimer: null,
       timeoutTimer: null,
       settled: false,
-      targetPath: meta.targetPath,
-      programArgs: meta.programArgs,
-      runtime,
-      cwd,
-      mode: meta.mode,
+      targetPath: plan.targetPath,
+      programArgs: plan.programArgs,
+      mode: plan.mode,
     };
     this.active.set(runId, run);
 
@@ -648,84 +532,19 @@ export class RunProcessSupervisor {
     }, DEFAULT_TIMEOUT_MS);
     run.timeoutTimer.unref?.();
 
-    void target;
     return { ok: true, runId };
   }
 
-  /**
-   * Resolve a terminal run from renderer-owned file and argument data. The
-   * executable and working directory are resolved here and stay in the main
-   * process; this description is only an internal stage before the direct PTY
-   * launch below, never an IPC response containing an executable.
-   */
-  async describeTerminalCommand(request: unknown): Promise<{
-    ok: boolean;
-    executable?: string;
-    args?: string[];
-    cwd?: string;
-    error?: { code: string; message: string };
-  }> {
-    const input = this.readRequest(request);
-    if (!input)
-      return { ok: false, error: { code: "INVALID_REQUEST", message: "A run request is required." } };
-
-    const workspace = this.activeWorkspace();
-    if (!workspace)
-      return { ok: false, error: { code: "NO_ACTIVE_WORKSPACE", message: "Open a folder before running a file." } };
-
-    const description = describeRunTarget({
-      language: input.language,
-      name: input.name,
-      path: input.target,
-      isSaved: true,
-    });
-    if (!description.runnable || !description.target)
-      return {
-        ok: false,
-        error: { code: "NOT_RUNNABLE", message: description.reason || "This file cannot be run." },
-      };
-
-    const projectRoot = path.resolve(input.projectRoot);
-    const targetPath = path.resolve(input.target);
+  /** Internal description for callers that only need the resolved argv. */
+  async describeTerminalCommand(request: unknown) {
     try {
-      if (
-        !(await this.realInside(projectRoot, workspace)) ||
-        !(await this.realInside(targetPath, workspace))
-      )
-        return { ok: false, error: { code: "OUTSIDE_WORKSPACE", message: "This file is outside the open folder." } };
-    } catch {
-      return { ok: false, error: { code: "INVALID_TARGET", message: "The file could not be found on disk." } };
+      return await this.withFilePlan(request, "terminal", ({ command }) => ({
+        ok: true as const, executable: command.runtime.executablePath, args: command.args, cwd: command.cwd,
+      }), false);
+    } catch (error) {
+      if (!(error instanceof TaskError)) throw error;
+      return { ok: false as const, error: { code: error.code, message: error.message } };
     }
-
-    const resolution = await this.runtimes.resolve(description.target.runtime, projectRoot);
-    if (!resolution.available)
-      return {
-        ok: false,
-        error: {
-          code: resolution.error.code,
-          message: resolution.error.message,
-        },
-      };
-    const runtime = resolution.runtime;
-
-    const version =
-      runtime.version ??
-      (await this.probe.version(runtime.executablePath, runtime.prefix));
-    this.logLaunch({
-      target: description.target,
-      runtime,
-      version,
-      cwd: projectRoot,
-      targetPath,
-      mode: "terminal",
-    });
-
-    return {
-      ok: true,
-      executable: runtime.executablePath,
-      args: [...runtime.prefix, path.relative(projectRoot, targetPath), ...input.args],
-      cwd: projectRoot,
-    };
   }
 
   /** Coalesce chunks so a fast writer cannot flood IPC. */
@@ -828,6 +647,7 @@ export class RunProcessSupervisor {
         shell: false,
         windowsHide: true,
       });
+      killer.once("error", () => { child.kill(); });
       killer.unref();
       return;
     }
@@ -856,8 +676,14 @@ export class RunProcessSupervisor {
     });
   }
 
+  workspaceChanged(): void {
+    this.workspaceGeneration += 1;
+    for (const run of this.active.values()) void this.stop(run.id);
+  }
+
   /** Kill everything this window started. Called when the window closes. */
   dispose(): void {
+    this.disposed = true;
     for (const run of [...this.active.values()]) {
       run.cancelled = true;
       this.killTree(run.child);

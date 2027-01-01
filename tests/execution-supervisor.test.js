@@ -535,3 +535,50 @@ test("Run in Terminal refuses unknown shell metadata instead of treating it as P
   supervisor.dispose();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("preparation rejects a concurrent launch and cannot survive a workspace change", async (t) => {
+  const dir = makeWorkspace();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = writeProgram(dir, "pending.js", "process.exit(0)");
+  let resolved;
+  const waiting = new Promise((resolve) => { resolved = resolve; });
+  let entered;
+  const preparing = new Promise((resolve) => { entered = resolve; });
+  const supervisor = new (loadSupervisor())(
+    { window: null, watcher: { getWatchedPath: () => dir } },
+    { handle() {} },
+    {
+      ...runtimeOptions(),
+      internalRuntime: async () => {
+        entered();
+        await waiting;
+        return { executable: process.execPath, version: process.version };
+      },
+    },
+  );
+  t.after(() => supervisor.dispose());
+  const request = {
+    strategy: "node-script", projectRoot: dir, workspaceRoot: dir, target: file, language: "javascript",
+  };
+  const pending = supervisor.start(request);
+  await preparing;
+  assert.equal((await supervisor.start(request)).error.code, "ALREADY_RUNNING");
+  supervisor.workspaceChanged();
+  resolved();
+  assert.equal((await pending).error.code, "WORKSPACE_CHANGED");
+  assert.equal(supervisor.getActiveRunId(), null);
+});
+
+test("a filename beginning with a dash is a script path, not a runtime option", async (t) => {
+  const dir = makeWorkspace();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = writeProgram(dir, "--version.js", "console.log('script-ran')");
+  const { supervisor, waitFor } = createHarness(dir);
+  t.after(() => supervisor.dispose());
+  const started = await supervisor.start({
+    strategy: "node-script", projectRoot: dir, workspaceRoot: dir, target: file, language: "javascript",
+  });
+  assert.equal(started.ok, true);
+  assert.match((await waitFor((event) => event.type === "output")).text, /script-ran/);
+  assert.equal((await waitFor((event) => event.type === "exit")).exitCode, 0);
+});
