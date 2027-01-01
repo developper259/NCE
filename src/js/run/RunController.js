@@ -20,6 +20,7 @@ const RUN_STATES = Object.freeze({
   IDLE: "idle",
   RESOLVING: "resolving",
   STARTING: "starting",
+  BUILDING: "building",
   RUNNING: "running",
   STOPPING: "stopping",
   SUCCESS: "success",
@@ -31,6 +32,7 @@ const RUN_STATES = Object.freeze({
 const LIVE_STATES = new Set([
   RUN_STATES.RESOLVING,
   RUN_STATES.STARTING,
+  RUN_STATES.BUILDING,
   RUN_STATES.RUNNING,
   RUN_STATES.STOPPING,
 ]);
@@ -90,6 +92,7 @@ class RunController {
   get canStop() {
     return (
       this.state === RUN_STATES.RUNNING ||
+      this.state === RUN_STATES.BUILDING ||
       this.state === RUN_STATES.STARTING ||
       this.state === RUN_STATES.RESOLVING
     );
@@ -277,6 +280,8 @@ class RunController {
         return `Finding a runtime for ${name}…`;
       case RUN_STATES.STARTING:
         return `Starting ${name}…`;
+      case RUN_STATES.BUILDING:
+        return `Building ${name}…`;
       case RUN_STATES.RUNNING:
         return `${name} is running.`;
       case RUN_STATES.STOPPING:

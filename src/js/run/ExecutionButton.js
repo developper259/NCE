@@ -120,11 +120,13 @@ class ExecutionButton {
       const record = this.manager.activeRecord();
       const live = this.manager.isActiveLive();
       switch (action) {
+        case "build": return !live && Boolean(tasks.selected.build || tasks.selected.before || tasks.selected.kind === "build");
+        case "build-and-run": return !live && Boolean(tasks.selected.before && !tasks.selected.build);
         case "run_file": return true;
         case "run": case "run-in-terminal": case "run_in_terminal":
         case "run-with-arguments": case "run_with_arguments": return !live;
         case "stop": case "stop_run": case "restart": case "restart_in_terminal":
-          return record?.state === ExecutionManager.STATES.RUNNING;
+          return [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record?.state);
         default: return false;
       }
     }
@@ -370,23 +372,31 @@ class ExecutionButton {
       );
     }
 
-    items.push({
-      id: "build",
-      label: ExecutionButton.DISABLED_ACTIONS.build.label,
-      icon: ExecutionButton.DISABLED_ACTIONS.build.icon,
-      badge: ExecutionButton.DISABLED_ACTIONS.build.badge,
-      hint: ExecutionButton.DISABLED_ACTIONS.build.hint,
-      disabled: true,
-      separatorBefore: true,
-    });
-    items.push({
-      id: "build-and-run",
-      label: ExecutionButton.DISABLED_ACTIONS.buildAndRun.label,
-      icon: ExecutionButton.DISABLED_ACTIONS.buildAndRun.icon,
-      badge: ExecutionButton.DISABLED_ACTIONS.buildAndRun.badge,
-      hint: ExecutionButton.DISABLED_ACTIONS.buildAndRun.hint,
-      disabled: true,
-    });
+    if (!this.editor.runTasks) {
+      items.push({
+        id: "build",
+        label: ExecutionButton.DISABLED_ACTIONS.build.label,
+        icon: ExecutionButton.DISABLED_ACTIONS.build.icon,
+        badge: ExecutionButton.DISABLED_ACTIONS.build.badge,
+        hint: ExecutionButton.DISABLED_ACTIONS.build.hint,
+        disabled: true,
+        separatorBefore: true,
+      });
+      items.push({
+        id: "build-and-run",
+        label: ExecutionButton.DISABLED_ACTIONS.buildAndRun.label,
+        icon: ExecutionButton.DISABLED_ACTIONS.buildAndRun.icon,
+        badge: ExecutionButton.DISABLED_ACTIONS.buildAndRun.badge,
+        hint: ExecutionButton.DISABLED_ACTIONS.buildAndRun.hint,
+        disabled: true,
+      });
+    } else {
+      for (const [id, label, icon] of [
+        ["build", "Build", "fi-rr-hammer"], ["build-and-run", "Build & Run", "fi-rr-rocket-lunch"],
+      ]) {
+        if (this.isActionAvailable(id)) items.push({ id, label, icon });
+      }
+    }
 
     if (!live) {
       items.push({
@@ -414,6 +424,8 @@ class ExecutionButton {
       const task = tasks.selected;
       switch (id) {
         case "run": return tasks.launch(task);
+        case "build": case "build-and-run":
+          return this.isActionAvailable(id) && tasks.launch(task, { action: id, mode: "panel" });
         case "run-in-terminal": return tasks.launch(task, { mode: "terminal" });
         case "stop": return tasks.stop(task);
         case "restart": return tasks.restart(task);

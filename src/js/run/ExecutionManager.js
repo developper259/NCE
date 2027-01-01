@@ -32,6 +32,7 @@ const EXECUTION_STATES = Object.freeze({
   IDLE: "idle",
   RESOLVING: "resolving",
   STARTING: "starting",
+  BUILDING: "building",
   RUNNING: "running",
   STOPPING: "stopping",
   SUCCESS: "success",
@@ -42,6 +43,7 @@ const EXECUTION_STATES = Object.freeze({
 const EXECUTION_LIVE_STATES = new Set([
   EXECUTION_STATES.RESOLVING,
   EXECUTION_STATES.STARTING,
+  EXECUTION_STATES.BUILDING,
   EXECUTION_STATES.RUNNING,
   EXECUTION_STATES.STOPPING,
 ]);

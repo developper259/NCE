@@ -1,0 +1,79 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { TaskError, type TaskCommand } from "./TaskExecution";
+
+export interface ArtifactCheck {
+  validate(): Promise<string>;
+}
+
+export interface TaskStep {
+  name: string;
+  phase: "building" | "running";
+  command: TaskCommand | (() => Promise<TaskCommand>);
+  artifact?: ArtifactCheck;
+  persistent?: boolean;
+  timeoutMs?: number;
+}
+
+function within(root: string, value: string): boolean {
+  const relative = path.relative(root, value);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+async function stamp(file: string): Promise<string | null> {
+  const info = await fs.lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!info) return null;
+  if (!info.isFile() || info.isSymbolicLink())
+    throw new TaskError("INVALID_ARTIFACT", "The expected artifact must be a regular file.");
+  return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+}
+
+/** Validate an output and compare its identity to the pre-build snapshot. */
+export async function freshArtifact(root: string, expected: string): Promise<ArtifactCheck> {
+  if (!within(root, expected)) throw new TaskError("INVALID_ARTIFACT", "The artifact must be inside the task output folder.");
+  let parent = path.dirname(expected);
+  for (;;) {
+    const real = await fs.realpath(parent).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (real) {
+      if (!within(root, real)) throw new TaskError("INVALID_ARTIFACT", "The artifact directory is outside the task output folder.");
+      break;
+    }
+    const ancestor = path.dirname(parent);
+    if (ancestor === parent) throw new TaskError("INVALID_ARTIFACT", "The artifact directory is unavailable.");
+    parent = ancestor;
+  }
+  const original = await stamp(expected);
+  return {
+    async validate() {
+      const current = await stamp(expected);
+      if (!current || current === original)
+        throw new TaskError("ARTIFACT_NOT_PRODUCED", "This build did not produce the expected artifact.");
+      const real = await fs.realpath(expected);
+      if (!within(root, real))
+        throw new TaskError("INVALID_ARTIFACT", "The produced artifact is outside the task output folder.");
+      return real;
+    },
+  };
+}
+
+export function dependencyOrder<T extends { id: string; before: string | null }>(target: T, items: readonly T[]): T[] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const chain = [target];
+  const visited = new Set([target.id]);
+  let next = target.before;
+  while (next) {
+    if (visited.has(next)) throw new TaskError("TASK_CYCLE", "Task dependencies contain a cycle.");
+    const dependency = byId.get(next);
+    if (!dependency) throw new TaskError("TASK_NOT_FOUND", "A prerequisite configuration is missing.");
+    visited.add(next);
+    chain.push(dependency);
+    next = dependency.before;
+  }
+  return chain.reverse();
+}

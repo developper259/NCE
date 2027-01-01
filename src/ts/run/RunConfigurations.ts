@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { MAX_ARGUMENTS, MAX_ARGUMENT_BYTES } from "./RunArguments";
+import { dependencyOrder } from "./BuildPipeline";
 import { TaskError, type TaskMode } from "./TaskExecution";
 
 type SecretStorage = Pick<typeof safeStorage, "isEncryptionAvailable" | "encryptString" | "decryptString"> & {
@@ -19,6 +20,9 @@ export interface RunConfiguration {
   environment: Record<string, string>;
   mode: TaskMode;
   before: string | null;
+  build?: boolean;
+  artifact?: string;
+  timeoutMs?: number;
 }
 
 interface ConfigurationSet {
@@ -60,6 +64,10 @@ export function readConfiguration(input: unknown): RunConfiguration {
       !input.args.every((value) => boundedText(value, MAX_ARGUMENT_BYTES)) ||
       !record(input.environment) || Object.keys(input.environment).length > 32 ||
       (input.mode !== "panel" && input.mode !== "terminal") ||
+      (input.build !== undefined && typeof input.build !== "boolean") ||
+      (input.artifact !== undefined && (!boundedText(input.artifact, 4096) || !input.artifact)) ||
+      (input.timeoutMs !== undefined && (typeof input.timeoutMs !== "number" ||
+        !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 10 || input.timeoutMs > 30 * 60 * 1000)) ||
       !(input.before === null || (typeof input.before === "string" && ID.test(input.before))))
     throw new TaskError("INVALID_CONFIGURATION", "Check the task name, executable, arguments, working directory and output mode.");
   const entries = Object.entries(input.environment);
@@ -74,11 +82,14 @@ export function readConfiguration(input: unknown): RunConfiguration {
     environment[key] = value;
     checkVariables(value);
   }
-  for (const value of [input.executable, input.cwd, ...input.args]) checkVariables(value);
+  for (const value of [input.executable, input.cwd, input.artifact || "", ...input.args]) checkVariables(value);
   return {
     id: input.id, name: input.name.trim(), executable: input.executable, args: [...input.args],
     ...(typeof input.projectTask === "string" ? { projectTask: input.projectTask } : {}),
     cwd: input.cwd, environment: { ...environment }, mode: input.mode, before: input.before,
+    ...(input.build === true ? { build: true } : {}),
+    ...(typeof input.artifact === "string" ? { artifact: input.artifact } : {}),
+    ...(typeof input.timeoutMs === "number" ? { timeoutMs: input.timeoutMs } : {}),
   };
 }
 
@@ -96,14 +107,7 @@ export function substitute(value: string, context: { workspaceRoot: string; file
 function validateDependencies(configurations: RunConfiguration[]) {
   const byId = new Map(configurations.map((item) => [item.id, item]));
   if (byId.size !== configurations.length) throw new TaskError("INVALID_CONFIGURATION", "Configuration identifiers must be unique.");
-  for (const item of configurations) {
-    const visited = new Set([item.id]);
-    for (let next = item.before; next; next = byId.get(next)?.before ?? null) {
-      if (visited.has(next)) throw new TaskError("TASK_CYCLE", "Task dependencies contain a cycle.");
-      if (!byId.has(next)) throw new TaskError("TASK_NOT_FOUND", "A prerequisite configuration is missing.");
-      visited.add(next);
-    }
-  }
+  for (const item of configurations) dependencyOrder(item, configurations);
 }
 
 /** App-local workspace configurations, shared by every window of this instance. */

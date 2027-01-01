@@ -1,10 +1,11 @@
+import type { TaskStep } from "./BuildPipeline";
 import type { ResolvedRuntime } from "./RuntimeResolver";
 
 export type TaskKind = "run-file" | "run-project" | "build" | "build-and-run" | "custom";
 export type TaskOrigin = "file" | "project" | "workspace";
 export type TaskMode = "panel" | "terminal";
 export type TaskState =
-  | "resolving" | "starting" | "running" | "stopping"
+  | "resolving" | "starting" | "building" | "running" | "stopping"
   | "success" | "error" | "cancelled";
 
 export interface TaskIdentity {
@@ -30,6 +31,9 @@ export interface TaskPlan extends TaskIdentity {
   programArgs: string[];
   command: TaskCommand;
   persistent?: boolean;
+  steps?: TaskStep[];
+  sharedBuild?: boolean;
+  cleanup?: () => Promise<void>;
 }
 
 export class TaskError extends Error {

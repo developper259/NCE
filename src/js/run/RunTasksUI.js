@@ -157,6 +157,16 @@ class RunTasksUI {
     option(mode, "panel", "Output");
     option(mode, "terminal", "Terminal");
     mode.value = task?.mode || "panel";
+    const before = field("Prerequisite", "before", null, "select");
+    option(before, "", "None");
+    for (const each of this.data?.configurations || []) {
+      if (each.id !== task?.id) option(before, each.id, each.name);
+    }
+    before.value = task?.before || "";
+    const artifact = field("Expected artifact (optional)", "artifact", task?.artifact || "");
+    const build = field("Build task", "build", "");
+    build.type = "checkbox";
+    build.checked = task?.build === true;
     const error = document.createElement("p");
     error.className = "execution-dialog-hint";
     error.setAttribute("role", "alert");
@@ -180,7 +190,8 @@ class RunTasksUI {
         const configuration = {
           id, name: name.value, executable: executable.value, args: JSON.parse(args.value),
           cwd: cwd.value, environment: JSON.parse(environment.value), mode: mode.value,
-          before: task?.before || null,
+          before: before.value || null, build: build.checked,
+          ...(artifact.value ? { artifact: artifact.value } : {}),
           ...(source.value ? { projectTask: source.value } : {}),
         };
         if (await this.update({ action: "save", configuration })) dialog.close();
@@ -212,7 +223,7 @@ class RunTasksUI {
     dialog.showModal();
   }
 
-  async launch(task = this.selected, { mode = task?.mode || "panel", args = [], action = "run" } = {}) {
+  async launch(task = this.selected, { mode = task?.before || task?.build ? "panel" : task?.mode || "panel", args = [], action = "run" } = {}) {
     const root = this.root;
     const key = this.key(task);
     const manager = this.editor.executionManager;

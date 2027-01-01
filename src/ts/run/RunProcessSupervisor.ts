@@ -14,6 +14,7 @@ import {
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
 import { record, substitute, type RunConfiguration } from "./RunConfigurations";
+import { dependencyOrder, freshArtifact, type TaskStep } from "./BuildPipeline";
 import { ProjectTaskDiscovery, npmTaskArguments, type ProjectTask } from "./ProjectTasks";
 import { TaskOutputRedactor } from "./TaskOutput";
 import { TaskError, type TaskPlan, type TaskState } from "./TaskExecution";
@@ -51,6 +52,7 @@ export type RunEvent =
   | { type: "state"; runId: string; state: RunState; detail?: string }
   | { type: "runtime"; runId: string; executable: string; version: string | null; source: string }
   | { type: "system"; runId: string; text: string }
+  | { type: "phase"; runId: string; phase: "building" | "running"; name: string; cwd: string }
   | { type: "output"; runId: string; stream: "stdout" | "stderr"; text: string }
   | {
       type: "exit";
@@ -75,7 +77,8 @@ interface ActiveRun {
   id: string;
   taskId: string;
   redactors: Record<"stdout" | "stderr", TaskOutputRedactor>;
-  child: ChildProcess;
+  child: ChildProcess | null;
+  cleanup?: () => Promise<void>;
   state: RunState;
   startedAt: number;
   cancelled: boolean;
@@ -100,6 +103,7 @@ export class RunProcessSupervisor {
   private readonly discovery = new ProjectTaskDiscovery();
   private readonly preparing = new Set<string>();
   private readonly taskTerminals = new Map<string, string>();
+  private readonly buildWorkspaces = new Set<string>();
   private workspaceGeneration = 0;
   private disposed = false;
   private readonly ipc: IpcHandlerRegistrar;
@@ -326,13 +330,47 @@ export class RunProcessSupervisor {
         const data = await this.configurationStore().load(workspace);
         const config = data.configurations.find((item) => item.id === id);
         if (!config) throw new TaskError("TASK_NOT_FOUND", "This configuration no longer exists.");
-        if (config.before) throw new TaskError("INVALID_REQUEST", "Prerequisite tasks are not available.");
+
         const mode = terminal ? "terminal" : input.mode === "panel" ? "panel" : config.mode;
         if (!terminal && mode === "terminal")
           throw new TaskError("TERMINAL_REQUIRED", "Start this task from the terminal.");
         const file = typeof input.file === "string" && path.isAbsolute(input.file)
           ? await this.workspacePath(workspace, input.file, "file") : undefined;
-        plan = await this.customPlan(config, workspace, file, mode, extraArgs, tasks);
+        const action = input.action ?? "run";
+        if (!["run", "build", "build-and-run"].includes(String(action)))
+          throw new TaskError("INVALID_REQUEST", "Unknown task action.");
+        if (action === "build" && !config.build && !config.before)
+          throw new TaskError("BUILD_UNAVAILABLE", "Configure a build task or prerequisite first.");
+        if (action === "build-and-run" && (!config.before || config.build))
+          throw new TaskError("BUILD_UNAVAILABLE", "Choose a run configuration with a build prerequisite.");
+        const chain = dependencyOrder(config, data.configurations);
+        if (action === "build" && !config.build) chain.pop();
+        if (terminal && (chain.length > 1 || action !== "run" || config.build))
+          throw new TaskError("OUTPUT_REQUIRED", "Build pipelines run in the Output panel.");
+        const steps: TaskStep[] = [];
+        for (const item of chain) {
+          const isBuild = item.id !== config.id || action === "build" || Boolean(item.build);
+          const resolveItem = () => this.customPlan(item, workspace, file, mode, item === config ? extraArgs : [], tasks);
+          if (!isBuild && steps.length) {
+            steps.push({ name: item.name, phase: "running",
+              command: async () => (await resolveItem()).command,
+              persistent: Boolean(item.projectTask), timeoutMs: item.timeoutMs });
+            continue;
+          }
+          const resolved = await resolveItem();
+          const artifact = isBuild && item.artifact ? await freshArtifact(workspace, path.resolve(workspace,
+            substitute(item.artifact, { workspaceRoot: workspace, file }))) : undefined;
+          steps.push({ name: item.name, phase: isBuild ? "building" : "running", command: resolved.command,
+            artifact, persistent: !isBuild && resolved.persistent, timeoutMs: item.timeoutMs });
+        }
+        const first = steps[0].command;
+        if (typeof first === "function") throw new TaskError("INVALID_CONFIGURATION", "The first task needs an executable.");
+        plan = {
+          id: key, name: config.name, kind: action === "build" || config.build ? "build" :
+            config.before ? "build-and-run" : "custom",
+          targetPath: `task:${config.id}`, origin: "workspace", workspace, mode, programArgs: extraArgs,
+          command: first, steps,
+        };
       }
       assertCurrent();
       return await launch(plan);
@@ -670,91 +708,101 @@ export class RunProcessSupervisor {
   }
 
   private spawnRun(runId: string, plan: TaskPlan): RunStartResult {
-    const { runtime, args, cwd, env } = plan.command;
-    let child: ChildProcess;
-    try {
-      child = spawn(runtime.executablePath, args, {
-        cwd,
-        env,
-        shell: false,
-        windowsHide: true,
-        detached: process.platform !== "win32",
-      });
-    } catch (error) {
-      const message = plan.origin === "file" && error instanceof Error
-        ? error.message : "The executable could not be started.";
-      this.emit({
-        type: "error",
-        runId,
-        code: "SPAWN_FAILED",
-        message,
-        title: "Cannot start the program",
-      });
-      return { ok: false, error: { code: "SPAWN_FAILED", message } };
+    const sharesBuildOutputs = (plan.sharedBuild || plan.origin !== "file") &&
+      (plan.kind === "build" || plan.steps?.some((step) => step.phase === "building"));
+    if (sharesBuildOutputs) {
+      if (this.buildWorkspaces.has(plan.workspace)) {
+        void plan.cleanup?.().catch(() => {});
+        return this.fail("BUILD_IN_PROGRESS", "A build in this workspace is already running.", "Cannot start the task");
+      }
+      this.buildWorkspaces.add(plan.workspace);
     }
-
     const run: ActiveRun = {
-      id: runId,
-      taskId: plan.id,
-      redactors: { stdout: new TaskOutputRedactor(plan.command.sensitiveValues ?? []),
-        stderr: new TaskOutputRedactor(plan.command.sensitiveValues ?? []) },
-      child,
-      state: "starting",
-      startedAt: Date.now(),
-      cancelled: false,
-      timedOut: false,
-      truncated: false,
-      streamedCharacters: 0,
-      pending: [],
-      flushTimer: null,
-      timeoutTimer: null,
-      settled: false,
-      targetPath: plan.targetPath,
-      programArgs: plan.programArgs,
-      mode: plan.mode,
+      id: runId, taskId: plan.id, child: null,
+      cleanup: async () => {
+        if (sharesBuildOutputs) this.buildWorkspaces.delete(plan.workspace);
+        await plan.cleanup?.();
+      },
+      redactors: { stdout: new TaskOutputRedactor([]), stderr: new TaskOutputRedactor([]) },
+      state: "starting", startedAt: Date.now(), cancelled: false, timedOut: false, truncated: false,
+      streamedCharacters: 0, pending: [], flushTimer: null, timeoutTimer: null, settled: false,
+      targetPath: plan.targetPath, programArgs: plan.programArgs, mode: plan.mode,
     };
     this.active.set(runId, run);
+    const steps = plan.steps ?? [{
+      name: plan.name, phase: plan.kind === "build" ? "building" : "running", command: plan.command,
+      persistent: plan.persistent,
+    }];
+    void this.executeStep(run, steps, 0).catch((error) => this.failStep(run, error));
+    return { ok: true, runId };
+  }
 
+  private failStep(run: ActiveRun, error: unknown) {
+    if (run.settled) return;
+    if (!run.cancelled) this.emit({
+      type: "error", runId: run.id,
+      code: error instanceof TaskError ? error.code : "SPAWN_FAILED",
+      message: error instanceof TaskError ? error.message : "The executable could not be started.",
+      title: "Task failed",
+    });
+    this.settle(run, { exitCode: null, signal: null });
+  }
+
+  private async executeStep(run: ActiveRun, steps: TaskStep[], index: number): Promise<void> {
+    const step = steps[index];
+    const command = typeof step.command === "function" ? await step.command() : step.command;
+    if (run.cancelled || run.settled || this.disposed) return;
+    const { runtime, args, cwd, env, sensitiveValues } = command;
+    run.redactors = { stdout: new TaskOutputRedactor(sensitiveValues ?? []),
+      stderr: new TaskOutputRedactor(sensitiveValues ?? []) };
+    this.emit({ type: "phase", runId: run.id, phase: step.phase, name: step.name, cwd });
+    if (step.phase === "building")
+      this.emit({ type: "system", runId: run.id, text: `Building ${step.name}` });
+    else if (index > 0) this.emit({ type: "system", runId: run.id, text: `Running ${step.name}` });
+    this.emit({ type: "runtime", runId: run.id, executable: runtime.executablePath, version: runtime.version, source: runtime.source });
+    const child = spawn(runtime.executablePath, args, {
+      cwd, env, shell: false, windowsHide: true, detached: process.platform !== "win32",
+    });
+    run.child = child;
     child.stdout?.setEncoding("utf8").on("data", (chunk) => this.queue(run, "stdout", chunk));
     child.stderr?.setEncoding("utf8").on("data", (chunk) => this.queue(run, "stderr", chunk));
-
-    child.on("spawn", () => {
-      // Only now is the process really running. Until this fires the UI shows
-      // Starting, never Running.
+    child.once("spawn", () => {
+      if (run.settled || run.cancelled) return;
+      run.state = step.phase;
+      this.emit({ type: "state", runId: run.id, state: step.phase });
+    });
+    child.once("error", () => this.failStep(run, new TaskError("PROCESS_ERROR", "The executable could not be launched.")));
+    child.once("close", async (exitCode, signal) => {
       if (run.settled) return;
-      run.state = "running";
-      this.emit({ type: "state", runId, state: "running" });
+      if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
+      run.timeoutTimer = null;
+      run.child = null;
+      this.queue(run, "stdout", "", true);
+      this.queue(run, "stderr", "", true);
+      if (run.flushTimer) clearTimeout(run.flushTimer);
+      this.flush(run);
+      try {
+        if (exitCode === 0 && !run.cancelled && !run.timedOut) {
+          const artifact = await step.artifact?.validate();
+          if (run.settled || run.cancelled) return;
+          if (artifact) this.emit({ type: "system", runId: run.id, text: `Artifact: ${artifact}` });
+          if (index + 1 < steps.length) {
+            await this.executeStep(run, steps, index + 1);
+            return;
+          }
+        }
+        this.settle(run, { exitCode, signal });
+      } catch (error) {
+        this.failStep(run, error);
+      }
     });
-
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      if (run.settled) return;
-      this.emit({
-        type: "error",
-        runId,
-        code: error.code || "PROCESS_ERROR",
-        message: plan.origin === "file" ? error.message : "The executable could not be started.",
-        title: "Cannot start the program",
-      });
-      this.settle(run, { exitCode: null, signal: null });
-    });
-
-    child.on("close", (exitCode, signal) => {
-      this.settle(run, { exitCode, signal });
-    });
-
-    if (!plan.persistent) run.timeoutTimer = setTimeout(() => {
+    if (!step.persistent) run.timeoutTimer = setTimeout(() => {
       if (run.settled) return;
       run.timedOut = true;
-      this.emit({
-        type: "system",
-        runId,
-        text: `Stopped after ${Math.round(DEFAULT_TIMEOUT_MS / 60000)} minutes: the program did not finish.`,
-      });
+      this.emit({ type: "system", runId: run.id, text: "The task exceeded its time limit." });
       this.killTree(child);
-    }, DEFAULT_TIMEOUT_MS);
+    }, step.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     run.timeoutTimer?.unref?.();
-
-    return { ok: true, runId };
   }
 
   /** Internal description for callers that only need the resolved argv. */
@@ -821,6 +869,7 @@ export class RunProcessSupervisor {
     if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
     this.flush(run);
     this.active.delete(run.id);
+    void run.cleanup?.().catch(() => {});
 
     const durationMs = Date.now() - run.startedAt;
     const cancelled = run.cancelled;
@@ -839,7 +888,7 @@ export class RunProcessSupervisor {
     // A deliberate stop is a neutral outcome, not a failure.
     const state: RunState = cancelled
       ? "cancelled"
-      : outcome.exitCode === 0
+      : outcome.exitCode === 0 && !run.timedOut
         ? "success"
         : "error";
     this.emit({ type: "state", runId: run.id, state });
@@ -861,7 +910,8 @@ export class RunProcessSupervisor {
     run.cancelled = true;
     run.state = "stopping";
     this.emit({ type: "state", runId, state: "stopping" });
-    this.killTree(run.child);
+    if (run.child) this.killTree(run.child);
+    else this.settle(run, { exitCode: null, signal: null });
     return true;
   }
 
@@ -915,7 +965,8 @@ export class RunProcessSupervisor {
     for (const id of this.taskTerminals.keys()) void this.stop(id);
     for (const run of [...this.active.values()]) {
       run.cancelled = true;
-      this.killTree(run.child);
+      if (run.child) this.killTree(run.child);
+      else this.settle(run, { exitCode: null, signal: null });
       if (run.flushTimer) clearTimeout(run.flushTimer);
       if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
     }
