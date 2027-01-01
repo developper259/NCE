@@ -315,6 +315,7 @@ export class Window {
         filePath,
       );
       this.lspManager?.handleFileSystemEvent(event, filePath);
+      this.runProcessSupervisor?.manifestChanged(filePath, rootPath);
     };
     this.watcher.onWatcherStop = (rootPath) => {
       this.runProcessSupervisor?.workspaceChanged();

@@ -14,6 +14,7 @@ import {
   type RuntimeResolverOptions,
 } from "./RuntimeResolver";
 import { record, substitute, type RunConfiguration } from "./RunConfigurations";
+import { ProjectTaskDiscovery, npmTaskArguments, type ProjectTask } from "./ProjectTasks";
 import { TaskOutputRedactor } from "./TaskOutput";
 import { TaskError, type TaskPlan, type TaskState } from "./TaskExecution";
 import { buildTerminalInvocation } from "./ShellCommand";
@@ -96,6 +97,7 @@ interface ActiveRun {
 export class RunProcessSupervisor {
   private readonly active = new Map<string, ActiveRun>();
   private readonly probe = new RuntimeProbe();
+  private readonly discovery = new ProjectTaskDiscovery();
   private readonly preparing = new Set<string>();
   private workspaceGeneration = 0;
   private disposed = false;
@@ -157,11 +159,15 @@ export class RunProcessSupervisor {
     );
     this.ipc.handle("Tasks:list", (_event, request) => this.taskResponse(async () => {
       const { workspace } = await this.taskWorkspace(request);
-      return this.configurationStore().load(workspace);
+      const [data, projectTasks] = await Promise.all([
+        this.configurationStore().load(workspace), this.discovery.list(workspace),
+      ]);
+      return { ...data, projectTasks };
     }));
     this.ipc.handle("Tasks:update", (_event, request) => this.taskResponse(async () => {
       const { input, workspace } = await this.taskWorkspace(request);
-      return this.configurationStore().update(workspace, input.update);
+      const data = await this.configurationStore().update(workspace, input.update);
+      return { ...data, projectTasks: await this.discovery.list(workspace) };
     }));
     this.ipc.handle("Tasks:start", (_event, request) => this.startTask(request));
     this.ipc.handle("Tasks:startTerminal", (_event, request, size, key) =>
@@ -220,26 +226,64 @@ export class RunProcessSupervisor {
     return real;
   }
 
+  manifestChanged(file: string, root: string): void {
+    if (path.relative(root, file) !== "package.json") return;
+    this.discovery.invalidate();
+    const target = this.window.window;
+    if (target && !target.isDestroyed() && !target.webContents.isDestroyed())
+      target.webContents.send("Tasks:changed", root);
+  }
+
+  private async projectPlan(
+    task: ProjectTask, workspace: string, mode: TaskPlan["mode"], programArgs: string[],
+  ): Promise<TaskPlan> {
+    const runtime = await this.runtimes.resolveNpm();
+    if (!runtime)
+      throw new TaskError("NPM_UNAVAILABLE", "Install npm with a system Node.js distribution and make it available on PATH.");
+    const args = [...runtime.prefix, ...npmTaskArguments(task, programArgs)];
+    const checked = buildTerminalInvocation({ executable: runtime.executablePath, args, cwd: workspace });
+    if (!checked.ok) throw new TaskError(checked.error.code, checked.error.message);
+    return {
+      ...task, id: `task:${workspace}:${task.id}`, targetPath: `task:${task.id}`,
+      workspace, mode, programArgs, persistent: task.kind !== "build",
+      command: { runtime, args, cwd: workspace },
+    };
+  }
+
   private async customPlan(
     config: RunConfiguration,
     workspace: string,
     file: string | undefined,
     mode: TaskPlan["mode"],
+    extraArgs: string[],
+    tasks: ProjectTask[],
   ): Promise<TaskPlan> {
     const expand = (value: string) => substitute(value, { workspaceRoot: workspace, file });
     const cwd = await this.workspacePath(workspace, expand(config.cwd), "directory");
-    const executable = expand(config.executable);
-    const runtime = await this.runtimes.resolveExecutable(executable);
-    if (!runtime) throw new TaskError("EXECUTABLE_UNAVAILABLE", "Select an available native executable.");
-    if (path.isAbsolute(executable) && this.window.pathAccess &&
-        !await this.window.pathAccess.isAuthorized(executable, { requireFile: true })) {
-      const system = await this.runtimes.resolveExecutable(path.basename(executable));
-      if (!system || await fs.realpath(system.executablePath) !== await fs.realpath(executable))
-        throw new TaskError("UNAUTHORIZED_EXECUTABLE", "Choose an authorized file or a tool from the system PATH.");
+    const programArgs = [...config.args.map(expand), ...extraArgs];
+    const project = tasks.find((task) => task.id === config.projectTask);
+    let command: TaskPlan["command"];
+    let persistent = false;
+    if (config.projectTask) {
+      if (!project || cwd !== workspace)
+        throw new TaskError("TASK_NOT_FOUND", "Select an available project script and use the workspace root as its working directory.");
+      const plan = await this.projectPlan(project, workspace, mode, programArgs);
+      ({ command } = plan);
+      persistent = Boolean(plan.persistent);
+    } else {
+      const executable = expand(config.executable);
+      const runtime = await this.runtimes.resolveExecutable(executable);
+      if (!runtime) throw new TaskError("EXECUTABLE_UNAVAILABLE", "Select an available native executable.");
+      if (path.isAbsolute(executable) && this.window.pathAccess &&
+          !await this.window.pathAccess.isAuthorized(executable, { requireFile: true })) {
+        const system = await this.runtimes.resolveExecutable(path.basename(executable));
+        if (!system || await fs.realpath(system.executablePath) !== await fs.realpath(executable))
+          throw new TaskError("UNAUTHORIZED_EXECUTABLE", "Choose an authorized file or a tool from the system PATH.");
+      }
+      const invocation = buildTerminalInvocation({ executable: runtime.executablePath, args: programArgs, cwd });
+      if (!invocation.ok) throw new TaskError(invocation.error.code, invocation.error.message);
+      command = { runtime, cwd, args: programArgs };
     }
-    const args = config.args.map(expand);
-    const invocation = buildTerminalInvocation({ executable: runtime.executablePath, args, cwd });
-    if (!invocation.ok) throw new TaskError(invocation.error.code, invocation.error.message);
     const values = Object.entries(config.environment).map(([key, value]) => [key, expand(value)] as const);
     const configuredNames = new Set(values.map(([key]) => process.platform === "win32" ? key.toUpperCase() : key));
     const env = Object.fromEntries([
@@ -249,8 +293,8 @@ export class RunProcessSupervisor {
     ]);
     return {
       id: `task:${workspace}:${config.id}`, name: config.name, kind: "custom", origin: "workspace",
-      workspace, targetPath: `task:${config.id}`, mode, programArgs: args,
-      command: { runtime, cwd, args, env, sensitiveValues: values.map(([, value]) => value) },
+      workspace, targetPath: `task:${config.id}`, mode, programArgs, persistent,
+      command: { ...command, env, sensitiveValues: values.map(([, value]) => value) },
     };
   }
 
@@ -267,16 +311,28 @@ export class RunProcessSupervisor {
       throw new TaskError("ALREADY_RUNNING", "This task is already running.");
     this.preparing.add(key);
     try {
-      const data = await this.configurationStore().load(workspace);
-      const config = data.configurations.find((item) => item.id === input.id);
-      if (!config) throw new TaskError("TASK_NOT_FOUND", "This configuration no longer exists.");
-      if (config.before) throw new TaskError("INVALID_REQUEST", "Prerequisite tasks are not available.");
-      const mode = terminal ? "terminal" : input.mode === "panel" ? "panel" : config.mode;
-      if (!terminal && mode === "terminal")
-        throw new TaskError("TERMINAL_REQUIRED", "Start this task from the terminal.");
-      const file = typeof input.file === "string" && path.isAbsolute(input.file)
-        ? await this.workspacePath(workspace, input.file, "file") : undefined;
-      const plan = await this.customPlan(config, workspace, file, mode);
+      const id = input.id;
+      const tasks = await this.discovery.list(workspace);
+      const project = tasks.find((item) => item.id === id);
+      const extraArgs = input.args ?? [];
+      if (!Array.isArray(extraArgs) || extraArgs.length > MAX_ARGUMENTS || extraArgs.some((arg) =>
+        typeof arg !== "string" || arg.includes("\0") || Buffer.byteLength(arg) > MAX_ARGUMENT_BYTES))
+        throw new TaskError("INVALID_ARGUMENT", "Use a bounded list of program arguments.");
+      let plan: TaskPlan;
+      if (project) {
+        plan = await this.projectPlan(project, workspace, terminal ? "terminal" : "panel", extraArgs);
+      } else {
+        const data = await this.configurationStore().load(workspace);
+        const config = data.configurations.find((item) => item.id === id);
+        if (!config) throw new TaskError("TASK_NOT_FOUND", "This configuration no longer exists.");
+        if (config.before) throw new TaskError("INVALID_REQUEST", "Prerequisite tasks are not available.");
+        const mode = terminal ? "terminal" : input.mode === "panel" ? "panel" : config.mode;
+        if (!terminal && mode === "terminal")
+          throw new TaskError("TERMINAL_REQUIRED", "Start this task from the terminal.");
+        const file = typeof input.file === "string" && path.isAbsolute(input.file)
+          ? await this.workspacePath(workspace, input.file, "file") : undefined;
+        plan = await this.customPlan(config, workspace, file, mode, extraArgs, tasks);
+      }
       assertCurrent();
       return await launch(plan);
     } finally {
@@ -674,7 +730,7 @@ export class RunProcessSupervisor {
       this.settle(run, { exitCode, signal });
     });
 
-    run.timeoutTimer = setTimeout(() => {
+    if (!plan.persistent) run.timeoutTimer = setTimeout(() => {
       if (run.settled) return;
       run.timedOut = true;
       this.emit({
@@ -684,7 +740,7 @@ export class RunProcessSupervisor {
       });
       this.killTree(child);
     }, DEFAULT_TIMEOUT_MS);
-    run.timeoutTimer.unref?.();
+    run.timeoutTimer?.unref?.();
 
     return { ok: true, runId };
   }
@@ -834,6 +890,7 @@ export class RunProcessSupervisor {
 
   workspaceChanged(): void {
     this.workspaceGeneration += 1;
+    this.discovery.invalidate();
     for (const run of this.active.values()) void this.stop(run.id);
   }
 

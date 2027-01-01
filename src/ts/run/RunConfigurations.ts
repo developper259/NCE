@@ -13,6 +13,7 @@ export interface RunConfiguration {
   id: string;
   name: string;
   executable: string;
+  projectTask?: string;
   args: string[];
   cwd: string;
   environment: Record<string, string>;
@@ -51,7 +52,9 @@ function checkVariables(value: string) {
 export function readConfiguration(input: unknown): RunConfiguration {
   if (!record(input) || typeof input.id !== "string" || !ID.test(input.id) ||
       !boundedText(input.name, 140) || !input.name.trim() || /[\r\n]/.test(input.name) ||
-      !boundedText(input.executable, 4096) || !input.executable.trim() ||
+      !boundedText(input.executable, 4096) ||
+      (input.projectTask === undefined ? !input.executable.trim() :
+        typeof input.projectTask !== "string" || !/^npm:[a-zA-Z0-9_-]{1,250}$/.test(input.projectTask)) ||
       !boundedText(input.cwd, 4096) || !input.cwd ||
       !Array.isArray(input.args) || input.args.length > MAX_ARGUMENTS ||
       !input.args.every((value) => boundedText(value, MAX_ARGUMENT_BYTES)) ||
@@ -74,6 +77,7 @@ export function readConfiguration(input: unknown): RunConfiguration {
   for (const value of [input.executable, input.cwd, ...input.args]) checkVariables(value);
   return {
     id: input.id, name: input.name.trim(), executable: input.executable, args: [...input.args],
+    ...(typeof input.projectTask === "string" ? { projectTask: input.projectTask } : {}),
     cwd: input.cwd, environment: { ...environment }, mode: input.mode, before: input.before,
   };
 }

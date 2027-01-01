@@ -29,6 +29,7 @@ export interface TaskPlan extends TaskIdentity {
   mode: TaskMode;
   programArgs: string[];
   command: TaskCommand;
+  persistent?: boolean;
 }
 
 export class TaskError extends Error {

@@ -265,6 +265,21 @@ export class RuntimeResolver {
   }
 
   /** The path NCE would have used, for an error message. */
+  async resolveNpm(): Promise<ResolvedRuntime | null> {
+    if (this.platform !== "win32") return this.resolveExecutable("npm");
+
+    // npm.cmd is a shell launcher. Use the CLI and Node from the same
+    // installation so all arguments go through native argv on Windows.
+    const launcher = await this.findOnPath("npm.cmd");
+    if (!launcher || !path.win32.isAbsolute(launcher)) return null;
+    const directory = path.win32.dirname(launcher);
+    const cli = path.win32.join(directory, "node_modules", "npm", "bin", "npm-cli.js");
+    if (!await this.pathExists(cli)) return null;
+    const node = await this.resolveExecutable(path.win32.join(directory, "node.exe")) ??
+      await this.resolveExecutable("node");
+    return node && { ...node, id: "npm", name: "npm", prefix: [cli], source: "system" };
+  }
+
   async resolveExecutable(requested: string): Promise<ResolvedRuntime | null> {
     const pathApi = this.platform === "win32" ? path.win32 : path.posix;
     if (!pathApi.isAbsolute(requested) && !/^[a-zA-Z0-9_.+-]+$/.test(requested)) return null;
@@ -400,7 +415,7 @@ export class RuntimeResolver {
 
     const directories = (this.env.PATH || this.env.Path || "")
       .split(pathApi.delimiter)
-      .filter(Boolean);
+      .filter((directory) => pathApi.isAbsolute(directory));
     const extensions =
       this.platform === "win32"
         ? (this.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)

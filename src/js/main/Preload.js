@@ -302,6 +302,11 @@ contextBridge.exposeInMainWorld("api", {
 
   // Run: execute one file. The renderer sends a path and a strategy, never a
   // command line; the main process derives and validates everything else.
+  onProjectTasksChanged: (callback) => {
+    const listener = (_event, root) => callback(root);
+    ipcRenderer.on("Tasks:changed", listener);
+    return () => ipcRenderer.removeListener("Tasks:changed", listener);
+  },
   listRunConfigurations: (request) => ipcRenderer.invoke("Tasks:list", request),
   updateRunConfigurations: (request) => ipcRenderer.invoke("Tasks:update", request),
   startConfiguredTask: (request) => ipcRenderer.invoke("Tasks:start", request),
