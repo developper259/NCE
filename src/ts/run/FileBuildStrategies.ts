@@ -158,7 +158,6 @@ function nativeCompiler(language: "c" | "cpp", label: string, extensions: string
       const { scratch, cleanup } = await makeOutputFolder();
       try {
         const output = path.join(scratch, process.platform === "win32" ? "program.exe" : "program");
-        const artifact = await freshArtifact(scratch, output);
         const command = checkedCommand({
           runtime: compiler, cwd: context.cwd,
           args: [context.source, ...flags, "-o", output],
@@ -166,7 +165,8 @@ function nativeCompiler(language: "c" | "cpp", label: string, extensions: string
         return {
           command, cleanup,
           steps: [
-            { name: path.basename(context.source), phase: "building", command, artifact,
+            { name: path.basename(context.source), phase: "building", command,
+              prepareArtifact: () => freshArtifact(scratch, output),
               diagnostics: /clang/i.test(compiler.name) ? "clang" : "gcc" },
             ...(context.run ? [{
               name: path.basename(context.source), phase: "running" as const,

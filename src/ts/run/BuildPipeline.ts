@@ -11,7 +11,7 @@ export interface TaskStep {
   name: string;
   phase: "building" | "running";
   command: TaskCommand | (() => Promise<TaskCommand>);
-  artifact?: ArtifactCheck;
+  prepareArtifact?: () => Promise<ArtifactCheck>;
   persistent?: boolean;
   timeoutMs?: number;
   diagnostics?: CompilerFormat;

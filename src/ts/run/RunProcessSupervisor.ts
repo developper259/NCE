@@ -92,6 +92,8 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_STREAMED_CHARACTERS = 2 * 1024 * 1024;
 /** Coalescing window for stdout/stderr chunks. */
 const FLUSH_INTERVAL_MS = 16;
+/** Projects share build outputs across windows of the same application. */
+const buildingWorkspaces = new Set<string>();
 
 interface ActiveRun {
   id: string;
@@ -133,7 +135,6 @@ export class RunProcessSupervisor {
   private readonly discovery = new ProjectTaskDiscovery();
   private readonly preparing = new Set<string>();
   private readonly taskTerminals = new Map<string, string>();
-  private readonly buildWorkspaces = new Set<string>();
   private readonly retainedBuilds = new Map<string, () => Promise<void>>();
   private workspaceGeneration = 0;
   private disposed = false;
@@ -392,10 +393,11 @@ export class RunProcessSupervisor {
             continue;
           }
           const resolved = await resolveItem();
-          const artifact = isBuild && item.artifact ? await freshArtifact(workspace, path.resolve(workspace,
-            substitute(item.artifact, { workspaceRoot: workspace, file }))) : undefined;
+          const artifactPath = isBuild && item.artifact ? path.resolve(workspace,
+            substitute(item.artifact, { workspaceRoot: workspace, file })) : undefined;
           steps.push({ name: item.name, phase: isBuild ? "building" : "running", command: resolved.command,
-            artifact, persistent: !isBuild && resolved.persistent, timeoutMs: item.timeoutMs });
+            prepareArtifact: artifactPath ? () => freshArtifact(workspace, artifactPath) : undefined,
+            persistent: !isBuild && resolved.persistent, timeoutMs: item.timeoutMs });
         }
         const first = steps[0].command;
         if (typeof first === "function") throw new TaskError("INVALID_CONFIGURATION", "The first task needs an executable.");
@@ -853,18 +855,19 @@ export class RunProcessSupervisor {
   private spawnRun(runId: string, plan: TaskPlan, terminal?: ActiveRun["terminal"], requestId?: string): RunStartResult {
     const sharesBuildOutputs = (plan.sharedBuild || plan.origin !== "file") &&
       (plan.kind === "build" || plan.steps?.some((step) => step.phase === "building"));
+    const workspaceKey = this.taskKey(plan.workspace);
     if (sharesBuildOutputs) {
-      if (this.buildWorkspaces.has(plan.workspace)) {
+      if (buildingWorkspaces.has(workspaceKey)) {
         void plan.cleanup?.().catch(() => {});
         return this.fail("BUILD_IN_PROGRESS", "A build in this workspace is already running.", "Cannot start the task");
       }
-      this.buildWorkspaces.add(plan.workspace);
+      buildingWorkspaces.add(workspaceKey);
     }
     const run: ActiveRun = {
       id: runId, taskId: plan.id, child: null, terminal, workspace: plan.workspace,
       generation: this.workspaceGeneration, diagnosticDocuments: new Map(),
       cleanup: async (success) => {
-        if (sharesBuildOutputs) this.buildWorkspaces.delete(plan.workspace);
+        if (sharesBuildOutputs) buildingWorkspaces.delete(workspaceKey);
         if (!plan.cleanup) return;
         const previous = this.retainedBuilds.get(plan.id);
         this.retainedBuilds.delete(plan.id);
@@ -940,6 +943,7 @@ export class RunProcessSupervisor {
   private async executeStep(run: ActiveRun, steps: TaskStep[], index: number): Promise<void> {
     const step = steps[index];
     const command = typeof step.command === "function" ? await step.command() : step.command;
+    const artifactCheck = step.prepareArtifact ? await step.prepareArtifact() : undefined;
     if (run.cancelled || run.settled || this.disposed) return;
     const { runtime, args, cwd, env, sensitiveValues } = command;
     run.compiler = step.diagnostics ? {
@@ -1000,7 +1004,7 @@ export class RunProcessSupervisor {
           await this.addCompilerDiagnostics(run, [...run.compiler.stdout.finish(), ...run.compiler.stderr.finish()]);
         if (run.settled) return;
         if (exitCode === 0 && !run.cancelled && !run.timedOut) {
-          const artifact = await step.artifact?.validate();
+          const artifact = await artifactCheck?.validate();
           if (run.settled || run.cancelled) return;
           if (artifact) this.emit({ type: "system", runId: run.id, text: `Artifact: ${artifact}` });
           if (index + 1 < steps.length) {

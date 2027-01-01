@@ -17,10 +17,13 @@ async function scenario(t, code, timeoutMs) {
   await write({ id: "builder", name: "Build fixture", build: true, artifact,
     args: ["-e", code, artifact, marker], ...(timeoutMs ? { timeoutMs } : {}) });
   await write({ id: "program", name: "Run fixture", before: "builder", args: [artifact] });
-  const supervisor = new RunProcessSupervisor({ app: { runConfigurations: store },
-    watcher: { getWatchedPath: () => root } }, { handle() {} });
-  t.after(() => supervisor.dispose());
-  return { root, artifact, marker, supervisor };
+  const createSupervisor = () => {
+    const supervisor = new RunProcessSupervisor({ app: { runConfigurations: store },
+      watcher: { getWatchedPath: () => root } }, { handle() {} });
+    t.after(() => supervisor.dispose());
+    return supervisor;
+  };
+  return { root, artifact, marker, write, createSupervisor, supervisor: createSupervisor() };
 }
 
 const generate = `(${function buildProgram() {
@@ -84,4 +87,40 @@ test("cancellation and timeout stop compilation without starting any dependent p
   const timedOut = await run(timed, "build-and-run");
   assert.equal(timedOut.exit.timedOut, true);
   assert.equal(timedOut.events.some((event) => event.phase === "running"), false);
+});
+
+test("an earlier prerequisite's artifact cannot satisfy a later build step", async (t) => {
+  const fixture = await scenario(t, generate);
+  await fixture.write({ id: "second", name: "Second build", before: "builder", build: true,
+    artifact: fixture.artifact, args: ["-e", ""] });
+  await fixture.write({ id: "program", name: "Run fixture", before: "second", args: [fixture.artifact] });
+
+  const result = await run(fixture, "build-and-run");
+  assert.ok(result.events.some((event) => event.code === "ARTIFACT_NOT_PRODUCED"));
+  assert.equal(result.events.some((event) => event.phase === "running"), false);
+  await assert.rejects(fs.stat(fixture.marker), { code: "ENOENT" });
+});
+
+test("different windows cannot build into the same workspace concurrently", { timeout: 10000 }, async (t) => {
+  const fixture = await scenario(t, "setInterval(() => {}, 1000)");
+  const otherWindow = fixture.createSupervisor();
+  const request = { workspaceRoot: fixture.root, id: "program", action: "build" };
+  const first = await fixture.supervisor.startTask(request);
+  assert.equal(first.ok && first.value.ok, true, JSON.stringify(first));
+  const second = await otherWindow.startTask(request);
+  assert.equal(second.value?.error?.code, "BUILD_IN_PROGRESS");
+  assert.equal(await otherWindow.stop(first.value.runId), false);
+
+  const exited = new Promise((resolve) => {
+    fixture.supervisor.emit = (event) => { if (event.type === "exit") resolve(event); };
+  });
+  assert.equal(await fixture.supervisor.stop(first.value.runId), true);
+  assert.equal((await exited).cancelled, true);
+  const otherExited = new Promise((resolve) => {
+    otherWindow.emit = (event) => { if (event.type === "exit") resolve(event); };
+  });
+  const retried = await otherWindow.startTask(request);
+  assert.equal(retried.ok && retried.value.ok, true, JSON.stringify(retried));
+  assert.equal(await otherWindow.stop(retried.value.runId), true);
+  assert.equal((await otherExited).cancelled, true);
 });
