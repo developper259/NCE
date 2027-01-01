@@ -49,6 +49,9 @@ async function createRepository({ commits = 1 } = {}) {
   git(root, ["config", "user.email", "nce@example.invalid"]);
   git(root, ["config", "commit.gpgsign", "false"]);
   git(root, ["config", "core.autocrlf", "false"]);
+  // Keep background repacks from racing with fixture cleanup.
+  git(root, ["config", "--local", "maintenance.auto", "false"]);
+  git(root, ["config", "--local", "gc.auto", "0"]);
   if (commits > 0) {
     await fs.writeFile(path.join(root, "tracked.txt"), "initial\n");
     git(root, ["add", "--", "tracked.txt"]);
