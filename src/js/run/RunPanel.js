@@ -1009,8 +1009,8 @@ class RunPanel {
       // switch under a run id that is now abandoned. The run() wrapper below
       // reports the claim for the same path, so it is remembered as abandoned
       // and the wrapper leaves the manager alone.
-      this.abandonedClaimPaths.add(target);
-      this.controllers.delete(target);
+      this.abandonedClaimPaths.add(file.path);
+      if (this.controllers.get(file.path) === controller) this.controllers.delete(file.path);
       return {
         success: false,
         code: "WORKSPACE_CHANGED",
@@ -1033,11 +1033,11 @@ class RunPanel {
     }
 
     controller.adoptRunId(result.runId);
-    this.claimUnclaimedEvents(controller);
     // The editor's Run control tracks this file by run id. Without the handoff
     // it keeps the null that claim() left behind and stays on Run while this
     // panel shows Stop.
     this.adoptExecution(file.path, result.runId);
+    this.claimUnclaimedEvents(controller, true);
     return { success: true, runId: result.runId };
   }
 

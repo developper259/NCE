@@ -818,3 +818,18 @@ test("the menu is rebuilt on every open, so it matches the current state", () =>
   assert.equal(button.menu.element.byAction("run"), null);
   assert.ok(button.menu.element.byAction("stop"));
 });
+
+test("Run stays in Checking until the active file owns a runtime answer", () => {
+  const { ExecutionButton } = load();
+  const first = fileNode();
+  const next = fileNode({ name: "next.js", path: "/project/next.js", language: "javascript" });
+  const { editor } = makeEditor({ active: first });
+  editor.runAction.getRuntimeAnswer = (file) => file === first ? { available: true } : null;
+  const button = new ExecutionButton(editor);
+  assert.equal(button.resolveMode().mode, "run");
+  editor.tabManager.setActiveFile(next);
+  assert.equal(button.resolveMode().mode, "checking");
+  assert.equal(button.isActionAvailable("run"), false);
+  editor.runAction.getRuntimeAnswer = () => ({ available: true });
+  assert.equal(button.resolveMode().mode, "run");
+});

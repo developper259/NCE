@@ -113,6 +113,13 @@ class ExecutionButton {
     return selected ? (selected.provider ? "Run Project" : "Run Configuration") : "Run File";
   }
 
+  runtimeAnswer(file, target) {
+    const probe = this.editor.runAction;
+    return typeof probe?.getRuntimeAnswer === "function"
+      ? probe.getRuntimeAnswer(file, target)
+      : probe?.runtimeAnswers?.get(probe.runtimeKey);
+  }
+
   /**
    * Whether a Run menu or shortcut action can act on its current file.
    * Execution state remains per path, and runtime availability comes from the
@@ -142,10 +149,7 @@ class ExecutionButton {
     const state = record?.state || ExecutionManager.STATES.IDLE;
     const live = Boolean(record && manager?.isPathLive?.(file.path));
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
-    const answer = this.editor.runAction?.getRuntimeAnswer?.(file, target) ||
-      (file === this.file
-        ? this.editor.runAction?.runtimeAnswers?.get(this.editor.runAction?.runtimeKey)
-        : null);
+    const answer = this.runtimeAnswer(file, target);
     const canStart = target.runnable && answer?.available === true && !live;
     const canReserveRunShortcut = target.runnable && answer?.available !== false;
     const running = [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(state);
@@ -213,7 +217,7 @@ class ExecutionButton {
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
     if (!target.runnable) return { mode: "hidden", reason: target.reason };
 
-    const answer = this.editor.runAction?.runtimeAnswers?.get(this.editor.runAction?.runtimeKey);
+    const answer = this.runtimeAnswer(file, target);
     if (answer?.available === false)
       return {
         mode: "hidden",
