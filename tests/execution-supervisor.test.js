@@ -470,13 +470,24 @@ test("Run in Terminal passes validated executable and argv directly to TerminalM
   const dir = makeWorkspace();
   const file = writeProgram(dir, "direct.js", "process.exit(0);\n");
   let captured = null;
+  let finish;
+  const exited = new Promise((resolve) => { finish = resolve; });
   const terminalManager = {
+    async getWorkspaceScope() {
+      return { workspaceKey: "workspace-key", cwd: fs.realpathSync(dir) };
+    },
+    programResult: () => exited,
+    async stopProgramSession(id) {
+      assert.equal(id, "pty-run-1");
+      finish({ exitCode: null, signal: "15" });
+      return true;
+    },
     async startProgramSession(invocation, size, workspaceKey) {
       captured = { invocation, size, workspaceKey };
       return { success: true, sessionId: "pty-run-1", shell: "Run", cwd: invocation.cwd, workspaceKey };
     },
   };
-  const { supervisor } = createHarness(dir, terminalManager);
+  const { supervisor, waitFor } = createHarness(dir, terminalManager);
   const args = ["", "with spaces", 'quote "', "C:\\folder\\", "; echo secondary", "雪🙂"];
   const started = await supervisor.startTerminalRun({
     strategy: "node-script",
@@ -494,6 +505,12 @@ test("Run in Terminal passes validated executable and argv directly to TerminalM
   assert.equal(captured.invocation.cwd, path.resolve(dir));
   assert.deepEqual(captured.size, { cols: 90, rows: 28 });
   assert.equal(captured.workspaceKey, "workspace-key");
+  assert.equal((await supervisor.startTerminalRun({
+    strategy: "node-script", projectRoot: dir, workspaceRoot: dir, target: file, language: "javascript",
+  }, { cols: 90, rows: 28 }, "workspace-key")).error.code, "ALREADY_RUNNING");
+  assert.equal(await supervisor.stop(started.sessionId), true);
+  const event = await waitFor((item) => item.type === "exit" && item.sessionId === started.sessionId);
+  assert.equal(event.cancelled, true);
   supervisor.dispose();
   fs.rmSync(dir, { recursive: true, force: true });
 });

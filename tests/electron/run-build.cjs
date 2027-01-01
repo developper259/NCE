@@ -1,4 +1,4 @@
-module.exports = async function runBuildChecks({ native, broken, typed, persistentMarker }) {
+module.exports = async function runBuildChecks({ native, broken, typed, terminalProgram }) {
   const wait = async (predicate, label, timeout = 20000) => {
     const until = Date.now() + timeout;
     while (Date.now() < until) {
@@ -73,6 +73,18 @@ module.exports = async function runBuildChecks({ native, broken, typed, persiste
     if (!terminalText().includes("native program ran")) throw new Error("Compiled program output was missing from the PTY");
   } finally { launcher.launch = launch; }
 
+  await open(terminalProgram);
+  await menu("run-in-terminal");
+  await wait(() => editor.executionManager.records.get(terminalProgram)?.state === "running", "JavaScript PTY start");
+  const oldSession = editor.executionManager.records.get(terminalProgram).runId;
+  await menu("restart-in-terminal");
+  await wait(() => {
+    const next = editor.executionManager.records.get(terminalProgram);
+    return next?.state === "running" && next.runId !== oldSession;
+  }, "JavaScript PTY restarted after exit");
+  await menu("stop");
+  await wait(() => editor.executionManager.records.get(terminalProgram)?.state === "cancelled", "JavaScript PTY stopped");
+
   await editor.runTasks.refresh();
   await menu("select_configuration");
   await wait(() => editor.quickPanel.isOpen("run-configurations"), "project task picker");
@@ -90,5 +102,5 @@ module.exports = async function runBuildChecks({ native, broken, typed, persiste
       editor.runPanel.log.textContent.includes("project-task-ready"), "Restart launched a new npm task");
   await menu("stop");
   await wait(() => editor.executionManager.activeRecord()?.state === "cancelled", "npm task cancellation");
-  return { persistentMarker, selected: editor.runTasks.selected.id };
+  return { selected: editor.runTasks.selected.id };
 };

@@ -341,7 +341,7 @@ class ExecutionButton {
   buildMenuItems(mode) {
     const live =
       mode === "stop" || mode === "stopping" || mode === "starting" ||
-      (mode === "terminal" && Boolean(this.editor.runTasks?.selected));
+      (mode === "terminal" && Boolean(this.editor.runTasks));
     const busy = mode === "stopping" || mode === "starting";
     const items = [];
 
@@ -582,17 +582,23 @@ class ExecutionButton {
     const record = this.manager?.records?.get(file.path);
     if (!record || ![ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record.state)) return false;
 
-    // A terminal run is stopped by closing its session, not by the supervisor.
     if (record.mode === ExecutionManager.MODES.TERMINAL) {
       this.manager.markStopping(record.path);
-      if (record.terminalPreparing) return this.editor.api.stopRun(record.runId);
+      const id = record.runId;
       const terminal = this.editor.terminalPanel;
-      const closed = await terminal?.closeSession?.(record.runId);
-      if (closed === false) {
-        this.manager.markRunning(record.path);
-        return false;
+      if (typeof this.editor.api?.stopRun !== "function") {
+        const closed = await terminal?.closeSession?.(id);
+        if (closed === false) this.manager.markRunning(record.path);
+        return closed !== false;
       }
-      return true;
+      const stopped = await this.editor.api.stopRun(id);
+      if (this.manager.records.get(file.path)?.runId !== id) return false;
+      if (!stopped) this.manager.markRunning(file.path);
+      else if (!record.terminalPreparing) {
+        this.manager.finishTerminalExit(record, { sessionId: id });
+        await terminal?.closeSession?.(id);
+      }
+      return stopped;
     }
 
     const result = await this.panel?.stop?.({ path: record.path });

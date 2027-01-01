@@ -445,7 +445,7 @@ export class RunProcessSupervisor {
     const validSize = (input: unknown) => Number.isInteger(input) && Number(input) > 0 && Number(input) <= terminalLimits.maxDimension;
     const scope = await terminal.getWorkspaceScope();
     if (!record(size) || !validSize(size.cols) || !validSize(size.rows) ||
-        scope.workspaceKey !== workspaceKey || scope.cwd !== plan.workspace ||
+        scope.workspaceKey !== workspaceKey || scope.cwd !== await fs.realpath(plan.workspace) ||
         generation !== this.workspaceGeneration || this.disposed) {
       await plan.cleanup?.().catch(() => {});
       throw new TaskError("TERMINAL_SCOPE", "The terminal size or workspace is invalid.");
@@ -485,15 +485,8 @@ export class RunProcessSupervisor {
         return await this.withCompiledFile(request, input, "terminal",
           (plan) => this.launchTaskTerminal(plan, size, workspaceKey, request.requestId));
       }
-      return await this.withFilePlan(request, "terminal", async (plan) => {
-        const { runtime, args, cwd } = plan.command;
-        const built = buildTerminalInvocation({ executable: runtime.executablePath, args, cwd });
-        if (!built.ok) return { success: false as const, error: built.error };
-        const terminal = this.window.terminalManager;
-        if (!terminal)
-          throw new TaskError("TERMINAL_UNAVAILABLE", "The terminal process manager is unavailable.");
-        return terminal.startProgramSession(built.invocation, size, workspaceKey);
-      }, false);
+      return await this.withFilePlan(request, "terminal",
+        (plan) => this.launchTaskTerminal(plan, size, workspaceKey, undefined), false);
     } catch (error) {
       return {
         success: false as const,
@@ -517,7 +510,7 @@ export class RunProcessSupervisor {
   } {
     return {
       runs: [...this.active.values()].map((run) => ({
-        runId: run.id,
+        runId: run.terminal?.sessionId ?? run.id,
         targetPath: run.targetPath,
         mode: run.mode,
         state: run.state,

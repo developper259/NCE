@@ -4650,7 +4650,7 @@ app.whenReady().then(() => {
         fs.writeFileSync(path.join(realRunWorkspace, "smoke-task.cjs"),
           'require("node:fs").appendFileSync("project-runs.log", process.pid + "\\n"); console.log("project-task-ready"); setInterval(() => {}, 1000);');
         const build = await run(`(${require("./run-build.cjs").toString()})(${JSON.stringify({
-          native, broken, typed: await fs.promises.realpath(tsFile), persistentMarker,
+          native, broken, typed: await fs.promises.realpath(tsFile), terminalProgram: await fs.promises.realpath(jsFile),
         })})`);
         const pids = fs.readFileSync(persistentMarker, "utf8").trim().split(/\r?\n/).map(Number);
         assert.equal(new Set(pids).size, 2, "npm task restarts in a new child process");
