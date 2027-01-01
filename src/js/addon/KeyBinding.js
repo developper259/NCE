@@ -7,6 +7,7 @@ const MENU_CONTEXT_ACTIONS = Object.freeze([
   "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
   "lsp_code_action", "lsp_show_problems", "run", "stop", "restart",
   "run_file", "stop_run", "run_in_terminal", "run_with_arguments",
+  "build", "build_and_run", "select_configuration", "manage_configurations",
   "restart_in_terminal", "reload_window", "kill_terminal",
   "kill_all_terminals", "git_open_source_control", "toggle_output",
 ]);
@@ -70,6 +71,10 @@ class KeyBinding {
       stop_run: this.control_stop_run,
       run_in_terminal: this.control_run_in_terminal,
       run: this.control_run,
+      build: () => this.editor.executionButton?.runAction?.("build") || false,
+      build_and_run: () => this.editor.executionButton?.runAction?.("build-and-run") || false,
+      select_configuration: () => this.editor.executionButton?.runAction?.("select_configuration") || false,
+      manage_configurations: () => this.editor.executionButton?.runAction?.("manage_configurations") || false,
       run_with_arguments: this.control_run_with_arguments,
       stop: this.control_stop,
       restart: this.control_restart,
@@ -175,8 +180,9 @@ class KeyBinding {
     if ([
       "run", "stop", "restart", "run_file", "stop_run", "run_in_terminal",
       "run_with_arguments", "restart_in_terminal",
-    ].includes(action)) {
-      return this.editor.executionButton?.isActionAvailable?.(action) === true;
+      "build", "build-and-run", "select_configuration", "manage_configurations",
+    ].includes(action === "build_and_run" ? "build-and-run" : action)) {
+      return this.editor.executionButton?.isActionAvailable?.(action === "build_and_run" ? "build-and-run" : action) === true;
     }
     if (action === "kill_terminal")
       return Boolean(this.editor.terminalPanel?.getActiveSession?.());
@@ -213,6 +219,8 @@ class KeyBinding {
       Boolean(keybindingManager.getEffectiveShortcut(action));
     return {
       hasActiveFile: activeTab?.type === "file" && Boolean(this.editor.tabManager?.activeFile),
+      ...(this.editor.runTasks?.selected
+        ? { runSelection: this.editor.runTasks.selected.provider ? "project" : "custom" } : {}),
       canCycleTabs: this.editor.tabManager?.canCycleTabs === true,
       actions,
       effectiveShortcuts: {
@@ -641,7 +649,8 @@ class KeyBinding {
         this.isActionEnabled(item.action),
     ).map((item) => ({
       id: item.action,
-      label: item.label || this.getActionLabel(item.action),
+      label: item.action === "run" ? this.editor.executionButton?.runLabel?.() || item.label :
+        item.label || this.getActionLabel(item.action),
       keywords: Array.isArray(item.keywords) ? item.keywords : undefined,
       shortcut: CONFIG_KEYBINDING_DISPLAY(item.key),
       data: item,

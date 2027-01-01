@@ -108,6 +108,11 @@ class ExecutionButton {
     return this.editor.tabManager?.activeFile || null;
   }
 
+  runLabel() {
+    const selected = this.editor.runTasks?.selected;
+    return selected ? (selected.provider ? "Run Project" : "Run Configuration") : "Run File";
+  }
+
   /**
    * Whether a Run menu or shortcut action can act on its current file.
    * Execution state remains per path, and runtime availability comes from the
@@ -366,7 +371,7 @@ class ExecutionButton {
       items.push(
         {
           id: "run",
-          label: "Run",
+          label: this.editor.runTasks ? this.runLabel() : "Run",
           icon: "fi-rr-play",
           disabled: !this.isActionAvailable("run"),
         },

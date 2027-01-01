@@ -138,6 +138,10 @@ class TitleBar {
           ["Stop", "stop", { shortcutAction: "stop_run" }],
           ["Restart", "restart"],
           ["Restart in Terminal", "restart_in_terminal"],
+          ["Build", "build"],
+          ["Build & Run", "build_and_run"],
+          ["Select Configuration…", "select_configuration"],
+          ["Manage Configurations…", "manage_configurations"],
         ],
       },
       {
@@ -469,6 +473,10 @@ class TitleBar {
         ) ?? this.editor.keyBinding?.isActionEnabled?.(item.dataset.command);
         if (typeof enabled === "boolean") item.disabled = !enabled;
         else if (item.dataset.needsFile === "true") item.disabled = !hasFile;
+        if (item.dataset.command === "build" || item.dataset.command === "build_and_run")
+          item.hidden = enabled !== true;
+        if (item.dataset.command === "run" && item.firstElementChild)
+          item.firstElementChild.textContent = this.editor.executionButton?.runLabel?.() || "Run File";
       }
     });
     this.refreshShortcuts();

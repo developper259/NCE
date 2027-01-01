@@ -12,6 +12,7 @@ const MENU_CONTEXT_ACTION_IDS = [
   "lsp_workspace_symbols", "lsp_rename", "lsp_format_document",
   "lsp_code_action", "lsp_show_problems", "run", "run_in_terminal",
   "run_with_arguments", "stop", "restart", "restart_in_terminal",
+  "build", "build_and_run", "select_configuration", "manage_configurations",
   "run_file", "stop_run", "reload_window", "kill_terminal",
   "kill_all_terminals", "git_open_source_control", "toggle_output",
 ] as const;
@@ -20,6 +21,7 @@ export type MenuContextAction = (typeof MENU_CONTEXT_ACTION_IDS)[number];
 type MenuShortcutAction = "run_file" | "stop_run" | "reload_window" | "lsp_code_action";
 
 export interface AppMenuContext {
+  runSelection?: "project" | "custom";
   hasActiveFile: boolean;
   canCycleTabs: boolean;
   actions: Partial<Record<MenuContextAction, boolean>>;
@@ -74,6 +76,10 @@ export class AppMenu {
     lsp_code_action: ["show-code-actions"],
     run: ["run-file"],
     run_in_terminal: ["run-in-terminal"],
+    build: ["run-build"],
+    build_and_run: ["run-build-and-run"],
+    select_configuration: ["run-select-configuration"],
+    manage_configurations: ["run-manage-configurations"],
     run_with_arguments: ["run-with-arguments"],
     stop: ["run-stop"],
     restart: ["run-restart"],
@@ -199,6 +205,8 @@ export class AppMenu {
 
     this.menuContext = {
       hasActiveFile: candidate.hasActiveFile,
+      ...(candidate.runSelection === "project" || candidate.runSelection === "custom"
+        ? { runSelection: candidate.runSelection } : {}),
       canCycleTabs: candidate.canCycleTabs,
       actions: { ...actions } as Partial<Record<MenuContextAction, boolean>>,
       effectiveShortcuts: effectiveShortcuts
@@ -231,9 +239,19 @@ export class AppMenu {
       if (typeof enabled !== "boolean") continue;
       for (const id of ids) {
         const item = this.menu?.getMenuItemById?.(id);
-        if (item) item.enabled = enabled;
+        if (item) {
+          item.enabled = enabled;
+          if (action === "build" || action === "build_and_run") item.visible = enabled;
+          if (action === "run") item.label = this.runLabel();
+        }
       }
     }
+  }
+
+  private runLabel(): string {
+    if (this.menuContext.runSelection === "project") return "Run Project";
+    if (this.menuContext.runSelection === "custom") return "Run Configuration";
+    return "Run File";
   }
 
   private getMenuShortcutSignature(): string {
@@ -840,7 +858,7 @@ export class AppMenu {
         submenu: [
           {
             id: "run-file",
-            label: "Run File",
+            label: this.runLabel(),
             accelerator: this.getContextualAccelerator("run_file"),
             enabled: false,
             click: () => this.executeKeybinding("run"),
@@ -856,6 +874,7 @@ export class AppMenu {
             id: "run-with-arguments",
             label: "Run with Arguments...",
             enabled: false,
+            accelerator: this.getAccelerator("run_with_arguments"),
             click: () => this.executeKeybinding("run_with_arguments"),
           },
           { type: "separator" },
@@ -870,13 +889,45 @@ export class AppMenu {
             id: "run-restart",
             label: "Restart",
             enabled: false,
+            accelerator: this.getAccelerator("restart"),
             click: () => this.executeKeybinding("restart"),
           },
           {
             id: "run-restart-terminal",
             label: "Restart in Terminal",
             enabled: false,
+            accelerator: this.getAccelerator("restart_in_terminal"),
             click: () => this.executeKeybinding("restart_in_terminal"),
+          },
+          {
+            id: "run-build",
+            label: "Build",
+            accelerator: this.getAccelerator("build"),
+            enabled: false,
+            visible: false,
+            click: () => this.executeKeybinding("build"),
+          },
+          {
+            id: "run-build-and-run",
+            label: "Build & Run",
+            accelerator: this.getAccelerator("build_and_run"),
+            enabled: false,
+            visible: false,
+            click: () => this.executeKeybinding("build_and_run"),
+          },
+          {
+            id: "run-select-configuration",
+            label: "Select Configuration…",
+            accelerator: this.getAccelerator("select_configuration"),
+            enabled: false,
+            click: () => this.executeKeybinding("select_configuration"),
+          },
+          {
+            id: "run-manage-configurations",
+            label: "Manage Configurations…",
+            accelerator: this.getAccelerator("manage_configurations"),
+            enabled: false,
+            click: () => this.executeKeybinding("manage_configurations"),
           },
         ],
       }),

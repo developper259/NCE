@@ -319,9 +319,12 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
     ["Stop", "run-stop"],
     ["Restart", "run-restart"],
     ["Restart in Terminal", "run-restart-terminal"],
+    ["Build", "run-build"], ["Build & Run", "run-build-and-run"],
+    ["Select Configuration…", "run-select-configuration"], ["Manage Configurations…", "run-manage-configurations"],
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
-  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(4).map((entry) => entry.enabled))), [false, false, false]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(4).map((entry) => entry.enabled))),
+    [false, false, false, false, false, false, false]);
 
   appMenu.setMenuContext({
     hasActiveFile: true,
@@ -404,7 +407,8 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
     },
   });
   assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
-  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(4).map((entry) => entry.enabled))), [true, true, true]);
+  assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(4).map((entry) => entry.enabled))),
+    [true, true, true, false, false, false, false]);
   assert.equal(item("Run File").accelerator, undefined);
   assert.equal(item("Reload Window").accelerator, undefined,
     "the Run/Stop shortcut remains assigned to the live file");
@@ -830,4 +834,22 @@ test("Window refreshes the native menu only after a persisted keybinding change"
   assert.equal(window.setMenuContext("false"), false);
   assert.deepEqual(fileContextUpdates, [true, false]);
   assert.equal(menuContexts.length, 2);
+});
+
+test("native Build and configuration commands follow context and dispatch the same keys", () => {
+  const { appMenu, item, rendererMessages } = createMenuHarness();
+  assert.equal(item("Build").visible, false);
+  assert.equal(item("Build & Run").visible, false);
+  assert.equal(appMenu.setMenuContext({
+    hasActiveFile: false, canCycleTabs: false, runSelection: "project",
+    actions: { run: true, build: true, build_and_run: true, select_configuration: true, manage_configurations: true },
+  }), true);
+  assert.equal(item("Run Project").enabled, true);
+  assert.equal(item("Build").visible, true);
+  item("Build").click();
+  item("Build & Run").click();
+  item("Select Configuration…").click();
+  item("Manage Configurations…").click();
+  assert.deepEqual(rendererMessages.slice(-4).map((entry) => entry[1]),
+    ["build", "build_and_run", "select_configuration", "manage_configurations"]);
 });

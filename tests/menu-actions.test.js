@@ -77,7 +77,7 @@ test("the renderer Go menu owns each navigation command exactly once", () => {
   }
 });
 
-test("renderer Run menu exposes only the implemented per-file execution actions", () => {
+test("renderer Run menu exposes file, build and configuration actions", () => {
   const TitleBar = loadGlobal("src/js/addon/TitleBar.js", "TitleBar");
   const menus = Object.fromEntries(
     Object.create(TitleBar.prototype).menuDefinitions.map((menu) => [menu.id, menu]),
@@ -90,12 +90,14 @@ test("renderer Run menu exposes only the implemented per-file execution actions"
     ["Stop", "stop"],
     ["Restart", "restart"],
     ["Restart in Terminal", "restart_in_terminal"],
+    ["Build", "build"], ["Build & Run", "build_and_run"],
+    ["Select Configuration…", "select_configuration"], ["Manage Configurations…", "manage_configurations"],
   ]);
   assert.equal(rows.filter((item) => item === null).length, 1);
   assert.deepEqual(Object.keys(menus).slice(3, 6), ["go", "run", "terminal"]);
   assert.equal(rows.some((item) => item?.[1] === "run_file"), false,
     "the toggle shortcut is not mislabeled as explicit Run File");
-  assert.equal(rows.some((item) => /build|debug|test/i.test(item?.[0] || "")), false);
+  assert.equal(rows.some((item) => /debug|test/i.test(item?.[0] || "")), false);
 });
 
 test("renderer Run commands route through the existing execution handlers", () => {
