@@ -3,7 +3,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { waitForCondition } = require("./wait-for-condition.cjs");
+const { editorReadyExpression, waitForCondition } = require("./wait-for-condition.cjs");
 const [directory, phase] = process.argv.slice(2);
 if (
   !directory ||
@@ -118,7 +118,7 @@ app.whenReady().then(() => {
       // session restoration, especially on Windows CI. Do not snapshot
       // activeFile or dispatch shortcuts while startup is still mutating it.
       await waitForCondition(
-        async () => (await run("editor.isOnInit === false")) === true,
+        async () => (await run(editorReadyExpression)) === true,
         {
           timeout: 10000,
           description: "editor session restoration to finish",
@@ -727,7 +727,7 @@ app.whenReady().then(() => {
           win.webContents.reload();
         });
         await waitForCondition(async () => {
-          if (await run("editor.isOnInit === false") !== true) return false;
+          if (await run(editorReadyExpression) !== true) return false;
           const state = await restoredState();
           return state.tabCount === 2 && state.activePath === activePath &&
             state.activeLoaded && state.activeRange && state.activeChevron;
@@ -5113,7 +5113,7 @@ app.whenReady().then(() => {
           await waitForCondition(
             async () => {
               try {
-                return await run("editor.isOnInit === false");
+                return await run(editorReadyExpression);
               } catch {
                 return false;
               }

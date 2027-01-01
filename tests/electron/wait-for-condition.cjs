@@ -1,3 +1,5 @@
+const editorReadyExpression = "globalThis.editor?.isOnInit === false";
+
 async function waitForCondition(
   check,
   { timeout = 2000, interval = 20, description = "condition" } = {},
@@ -13,4 +15,4 @@ async function waitForCondition(
   }
 }
 
-module.exports = { waitForCondition };
+module.exports = { editorReadyExpression, waitForCondition };

@@ -1,8 +1,18 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { Script } = require("node:vm");
 const {
+  editorReadyExpression,
   waitForCondition,
 } = require("./electron/wait-for-condition.cjs");
+
+test("renderer readiness waits for the editor to exist and finish restoring after a reload", () => {
+  const readiness = new Script(editorReadyExpression);
+  assert.equal(readiness.runInNewContext({}), false);
+  assert.equal(readiness.runInNewContext({ editor: null }), false);
+  assert.equal(readiness.runInNewContext({ editor: { isOnInit: true } }), false);
+  assert.equal(readiness.runInNewContext({ editor: { isOnInit: false } }), true);
+});
 
 test("renderer condition returns immediately when already satisfied", async () => {
   let polls = 0;
