@@ -77,6 +77,7 @@ export interface RuntimeResolverOptions {
   } | null>) | null;
   /** Explicit per-language executable from settings, keyed by runtime. */
   configuredExecutable?: (runtime: RunRuntime) => string | null;
+  configuredCompiler?: (language: "c" | "cpp") => string | null;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   /** Injectable filesystem probes, so tests need no real binaries. */
@@ -139,6 +140,7 @@ function pathNames(runtime: RunRuntime, platform: NodeJS.Platform): string[] {
 export class RuntimeResolver {
   private readonly managedTools: Pick<ManagedToolResolver, "resolve"> | null;
   private readonly internalRuntime: RuntimeResolverOptions["internalRuntime"];
+  private readonly configuredCompiler: NonNullable<RuntimeResolverOptions["configuredCompiler"]>;
   private readonly configuredExecutable: (runtime: RunRuntime) => string | null;
   private readonly platform: NodeJS.Platform;
   private readonly env: NodeJS.ProcessEnv;
@@ -149,6 +151,7 @@ export class RuntimeResolver {
   constructor(options: RuntimeResolverOptions = {}) {
     this.managedTools = options.managedTools ?? null;
     this.internalRuntime = options.internalRuntime ?? null;
+    this.configuredCompiler = options.configuredCompiler ?? (() => null);
     this.configuredExecutable = options.configuredExecutable ?? (() => null);
     this.platform = options.platform ?? process.platform;
     this.env = options.env ?? process.env;
@@ -266,6 +269,32 @@ export class RuntimeResolver {
   }
 
   /** The path NCE would have used, for an error message. */
+  async resolveCompiler(language: "c" | "cpp"): Promise<ResolvedRuntime | null> {
+    const pathApi = this.platform === "win32" ? path.win32 : path.posix;
+    const configured = this.configuredCompiler(language)?.trim();
+    if (configured) return pathApi.isAbsolute(configured) ? this.resolveExecutable(configured) : null;
+
+    const clang = language === "c" ? "clang" : "clang++";
+    const gcc = language === "c" ? "gcc" : "g++";
+    for (const [id, executable] of [["clang", clang], ["gcc", gcc]]) {
+      const managed = await this.managedTools?.resolve(id);
+      if (!managed?.available || !managed.executable) continue;
+      const directory = pathApi.dirname(managed.executable);
+      const native = await this.resolveExecutable(pathApi.join(directory, executable + (this.platform === "win32" ? ".exe" : "")));
+      if (native) return { ...native, id, source: "version-manager", version: managed.version ?? null };
+    }
+    const names = this.platform === "win32" ? [gcc, clang] : [clang, gcc];
+    for (const name of names) {
+      const runtime = await this.resolveExecutable(name);
+      if (runtime) return runtime;
+    }
+    return null;
+  }
+
+  getCompilerPath(language: "c" | "cpp"): string | null {
+    return this.configuredCompiler(language)?.trim() || null;
+  }
+
   async resolveTypeScript(workspace: string, source: string): Promise<{
     executable: string; version: string | null; source: RuntimeSource;
   } | null> {

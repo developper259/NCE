@@ -1,4 +1,4 @@
-import { workspaceAncestors } from "./BuildPipeline";
+import { freshArtifact, workspaceAncestors } from "./BuildPipeline";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -118,7 +118,76 @@ const typescript: FileBuildStrategy = {
   },
 };
 
-export const fileBuildStrategies: FileBuildStrategy[] = [typescript];
+async function nativeFlags(context: FileBuildContext): Promise<string[]> {
+  const result: string[] = [];
+  for (let index = 0; index < context.compileArgs.length; index++) {
+    const flag = context.compileArgs[index];
+    const include = /^(-[IL])(.*)$/.exec(flag);
+    if (include) {
+      const directory = include[2] || context.compileArgs[++index];
+      const actual = directory && await fs.realpath(path.resolve(context.cwd, directory)).catch(() => null);
+      const relative = actual && path.relative(context.workspace, actual);
+      if (!actual || relative === null || relative === undefined || path.isAbsolute(relative) ||
+          relative === ".." || relative.startsWith(`..${path.sep}`) ||
+          !(await fs.stat(actual)).isDirectory())
+        throw new TaskError("INVALID_BUILD_ARGUMENTS", "Compiler include and library paths must be workspace directories.");
+      result.push(include[1] + actual);
+    } else if (/^(?:-O[0-3sgz]?|-g[0-3]?|-std=[a-zA-Z0-9+]+|-W[a-zA-Z0-9=-]+|-D[a-zA-Z_].*|-U[a-zA-Z_][a-zA-Z0-9_]*|-l[a-zA-Z0-9_+-]+|-pthread|-pedantic(?:-errors)?|-f(?:no-)?(?:exceptions|rtti))$/.test(flag)) {
+      result.push(flag);
+    } else {
+      throw new TaskError("INVALID_BUILD_ARGUMENTS",
+        "This compiler option is unavailable for single-file builds. Use a custom task for additional toolchain options.");
+    }
+  }
+  return result;
+}
+
+function nativeCompiler(language: "c" | "cpp", label: string, extensions: string[]): FileBuildStrategy {
+  const unavailable = (resolver: RuntimeResolver) => resolver.getCompilerPath(language)
+    ? `Check the configured ${label} compiler path.`
+    : `Install Clang or GCC and make the ${label} compiler available on PATH, or set its path in Run settings.`;
+  return {
+    language, label, extensions,
+    async probe(context) {
+      return await context.resolver.resolveCompiler(language) ? {} : { reason: unavailable(context.resolver) };
+    },
+    async prepare(context) {
+      const compiler = await context.resolver.resolveCompiler(language);
+      if (!compiler) throw new TaskError("COMPILER_UNAVAILABLE", unavailable(context.resolver));
+      const flags = await nativeFlags(context);
+      const { scratch, cleanup } = await makeOutputFolder();
+      try {
+        const output = path.join(scratch, process.platform === "win32" ? "program.exe" : "program");
+        const artifact = await freshArtifact(scratch, output);
+        const command = checkedCommand({
+          runtime: compiler, cwd: context.cwd,
+          args: [context.source, ...flags, "-o", output],
+        });
+        return {
+          command, cleanup,
+          steps: [
+            { name: path.basename(context.source), phase: "building", command, artifact },
+            ...(context.run ? [{
+              name: path.basename(context.source), phase: "running" as const,
+              command: async () => {
+                const runtime = await context.resolver.resolveExecutable(output);
+                if (!runtime) throw new TaskError("INVALID_ARTIFACT", "The compiler output is not an executable program.");
+                return checkedCommand({ runtime, cwd: context.cwd, args: context.args });
+              },
+            }] : []),
+          ],
+        };
+      } catch (error) {
+        await cleanup().catch(() => {});
+        throw error;
+      }
+    },
+  };
+}
+
+export const fileBuildStrategies: FileBuildStrategy[] = [
+  typescript, nativeCompiler("c", "C", [".c"]), nativeCompiler("cpp", "C++", [".cpp", ".cc", ".cxx"]),
+];
 
 export function fileBuildStrategy(file: string) {
   const extension = path.extname(file).toLowerCase();

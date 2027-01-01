@@ -79,7 +79,7 @@ interface ActiveRun {
   taskId: string;
   redactors: Record<"stdout" | "stderr", TaskOutputRedactor>;
   child: ChildProcess | null;
-  cleanup?: () => Promise<void>;
+  cleanup?: (success: boolean) => Promise<void>;
   state: RunState;
   startedAt: number;
   cancelled: boolean;
@@ -105,6 +105,7 @@ export class RunProcessSupervisor {
   private readonly preparing = new Set<string>();
   private readonly taskTerminals = new Map<string, string>();
   private readonly buildWorkspaces = new Set<string>();
+  private readonly retainedBuilds = new Map<string, () => Promise<void>>();
   private workspaceGeneration = 0;
   private disposed = false;
   private readonly ipc: IpcHandlerRegistrar;
@@ -128,6 +129,7 @@ export class RunProcessSupervisor {
       managedTools: this.window.app?.versionManager?.managedTools ?? null,
       internalRuntime: this.window.resolveInternalRuntime ?? null,
       configuredExecutable: (runtime) => this.configuredRuntime(runtime),
+      configuredCompiler: (language) => this.configuredRuntime(language),
       ...runtimeOptions,
     });
   }
@@ -139,7 +141,7 @@ export class RunProcessSupervisor {
    * that interpreter. An empty or absent setting returns null, which means
    * "resolve it normally".
    */
-  private configuredRuntime(runtime: "node" | "python"): string | null {
+  private configuredRuntime(runtime: "node" | "python" | "c" | "cpp"): string | null {
     const settings = this.window.app?.settings;
     if (!settings || typeof settings.get !== "function") return null;
     const value = settings.get(`run.${runtime}.path`);
@@ -756,7 +758,11 @@ export class RunProcessSupervisor {
       if (!Array.isArray(compileArgs) || compileArgs.length > MAX_ARGUMENTS || compileArgs.some((arg) =>
         typeof arg !== "string" || arg.includes("\0") || Buffer.byteLength(arg) > MAX_ARGUMENT_BYTES))
         throw new TaskError("INVALID_BUILD_ARGUMENTS", "Use a bounded list of compiler arguments.");
-      const context = await this.buildContext(input, workspace, source, { run, compileArgs });
+      const settings = strategy.language === "c" || strategy.language === "cpp"
+        ? this.window.app?.settings?.get(`run.${strategy.language}.args`) : null;
+      const parsed = parseProgramArguments(settings);
+      if (!parsed.ok) throw new TaskError(parsed.code, parsed.message);
+      const context = await this.buildContext(input, workspace, source, { run, compileArgs: [...parsed.args, ...compileArgs] });
       prepared = await strategy.prepare(context);
       if (await this.validateFile(workspace, input.projectRoot, input.target) !== source)
         throw new TaskError("WORKSPACE_CHANGED", "The source file changed during preparation.");
@@ -806,9 +812,15 @@ export class RunProcessSupervisor {
     }
     const run: ActiveRun = {
       id: runId, taskId: plan.id, child: null,
-      cleanup: async () => {
+      cleanup: async (success) => {
         if (sharesBuildOutputs) this.buildWorkspaces.delete(plan.workspace);
-        await plan.cleanup?.();
+        if (!plan.cleanup) return;
+        const previous = this.retainedBuilds.get(plan.id);
+        this.retainedBuilds.delete(plan.id);
+        const keep = success && plan.kind === "build" && !this.disposed;
+        if (keep) this.retainedBuilds.set(plan.id, plan.cleanup);
+        await previous?.().catch(() => {});
+        if (!keep) await plan.cleanup();
       },
       redactors: { stdout: new TaskOutputRedactor([]), stderr: new TaskOutputRedactor([]) },
       state: "starting", startedAt: Date.now(), cancelled: false, timedOut: false, truncated: false,
@@ -956,7 +968,7 @@ export class RunProcessSupervisor {
     if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
     this.flush(run);
     this.active.delete(run.id);
-    void run.cleanup?.().catch(() => {});
+    void run.cleanup?.(outcome.exitCode === 0 && !run.cancelled && !run.timedOut).catch(() => {});
 
     const durationMs = Date.now() - run.startedAt;
     const cancelled = run.cancelled;
@@ -1039,7 +1051,13 @@ export class RunProcessSupervisor {
     });
   }
 
+  private releaseBuilds() {
+    for (const cleanup of this.retainedBuilds.values()) void cleanup().catch(() => {});
+    this.retainedBuilds.clear();
+  }
+
   workspaceChanged(): void {
+    this.releaseBuilds();
     this.workspaceGeneration += 1;
     this.discovery.invalidate();
     for (const run of this.active.values()) void this.stop(run.id);
@@ -1049,6 +1067,7 @@ export class RunProcessSupervisor {
   /** Kill everything this window started. Called when the window closes. */
   dispose(): void {
     this.disposed = true;
+    this.releaseBuilds();
     for (const id of this.taskTerminals.keys()) void this.stop(id);
     for (const run of [...this.active.values()]) {
       run.cancelled = true;

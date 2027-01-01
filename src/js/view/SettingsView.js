@@ -91,6 +91,18 @@ const SETTINGS_UI = Object.freeze([
     control: "path",
     placeholder: "Absolute path to python, empty for automatic detection",
   },
+  ...[["c", "C"], ["cpp", "C++"]].flatMap(([language, label]) => [
+    {
+      key: `run.${language}.path`, category: "Run", label: `${label} Compiler Path`, control: "path",
+      description: "Choose an absolute compiler path or leave empty for automatic Clang and GCC detection.",
+      placeholder: "Absolute compiler path",
+    },
+    {
+      key: `run.${language}.args`, category: "Run", label: `${label} Compiler Arguments`, control: "text",
+      description: "Options used for single-file builds. Quote paths that contain spaces.",
+      placeholder: "-Wall -O2",
+    },
+  ]),
   {
     key: "files.autoSave",
     category: "Files",

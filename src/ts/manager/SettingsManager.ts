@@ -22,7 +22,7 @@ export interface Settings {
   agent: { hiddenModels: string[] };
   terminal: { shell: string; args: string };
   /** Explicit runtime executables; empty means resolve them. */
-  run: { node: { path: string }; python: { path: string } };
+  run: { node: { path: string }; python: { path: string }; c: { path: string; args: string }; cpp: { path: string; args: string } };
   lsp: {
     enabled: boolean;
     hoverAuto: boolean;
@@ -143,7 +143,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
    * an interpreter means that interpreter, and silently running a different
    * one would be worse than failing.
    */
-  run: { node: { path: "" }, python: { path: "" } },
+  run: { node: { path: "" }, python: { path: "" }, c: { path: "", args: "" }, cpp: { path: "", args: "" } },
   lsp: Object.freeze({
     enabled: DEFAULT_LSP_SETTINGS.enabled,
     hoverAuto: DEFAULT_LSP_SETTINGS.hoverAuto,
@@ -172,6 +172,7 @@ const KNOWN_KEYS = new Set([
   "terminal.args",
   "run.node.path",
   "run.python.path",
+  "run.c.path", "run.cpp.path", "run.c.args", "run.cpp.args",
   "lsp.enabled",
   "lsp.hoverAuto",
   "lsp.hoverDelay",
@@ -359,6 +360,8 @@ export class SettingsManager {
       run: {
         node: { path: this.settings.run?.node?.path ?? "" },
         python: { path: this.settings.run?.python?.path ?? "" },
+        c: { ...this.settings.run.c },
+        cpp: { ...this.settings.run.cpp },
       },
       lsp: {
         enabled: this.settings.lsp.enabled,
@@ -556,12 +559,16 @@ export class SettingsManager {
     // NUL, bounded length. An invalid value falls back to "resolve it", which
     // is the safe state, rather than to a path that cannot exist.
     merged.run = isObject(merged.run) ? merged.run : {};
-    for (const runtime of ["node", "python"] as const) {
+    for (const runtime of ["node", "python", "c", "cpp"] as const) {
       const section = isObject(merged.run[runtime]) ? merged.run[runtime] : {};
       const key = `run.${runtime}.path`;
       section.path = this.isValid(key, section.path)
         ? String(section.path).trim()
         : fallback.run[runtime].path;
+      if (runtime === "c" || runtime === "cpp") {
+        const argsKey = `run.${runtime}.args`;
+        section.args = this.isValid(argsKey, section.args) ? String(section.args) : fallback.run[runtime].args;
+      }
       merged.run[runtime] = section;
     }
     const normalizedLsp = sanitizeLspSettings(merged.lsp);
@@ -735,10 +742,10 @@ export class SettingsManager {
     if (key === "terminal.shell") {
       return typeof value === "string" && value.length <= 512 && !value.includes("\0");
     }
-    if (key === "terminal.args") {
+    if (key === "terminal.args" || key === "run.c.args" || key === "run.cpp.args") {
       return typeof value === "string" && value.length <= 4096 && !value.includes("\0");
     }
-    if (key === "run.node.path" || key === "run.python.path") {
+    if (/^run\.(?:node|python|c|cpp)\.path$/.test(key)) {
       // A path, not a command line: bounded like git.path, and NUL-free.
       return typeof value === "string" && value.length <= 2048 && !value.includes("\0");
     }

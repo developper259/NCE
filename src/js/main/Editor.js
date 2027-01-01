@@ -352,6 +352,7 @@ class Editor {
     this._settingsView?.sync?.("terminal.args");
     this._settingsView?.sync?.("run.node.path");
     this._settingsView?.sync?.("run.python.path");
+    for (const field of ["c.path", "cpp.path", "c.args", "cpp.args"]) this._settingsView?.sync?.(`run.${field}`);
     this._settingsView?.sync?.("git.path");
     this._settingsView?.sync?.("git.mainBranch");
     if (SETTINGS_GET("git.path") !== gitPath) {

@@ -152,7 +152,7 @@ test("valid settings persist across manager restarts and set writes JSON", async
       appearance: { theme: "system" },
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
-      run: { node: { path: "" }, python: { path: "" } },
+      run: { node: { path: "" }, python: { path: "" }, c: { path: "", args: "" }, cpp: { path: "", args: "" } },
       lsp: { enabled: true, hoverAuto: true, hoverDelay: 2_000, inlayHints: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
@@ -305,7 +305,7 @@ test("missing known defaults are merged while unknown properties survive", async
       appearance: { theme: "system" },
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
-      run: { node: { path: "" }, python: { path: "" } },
+      run: { node: { path: "" }, python: { path: "" }, c: { path: "", args: "" }, cpp: { path: "", args: "" } },
       lsp: { enabled: true, hoverAuto: true, hoverDelay: 2_000, inlayHints: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
@@ -340,7 +340,7 @@ test("queued concurrent writes leave a complete latest settings document", async
       appearance: { theme: "system" },
       agent: { hiddenModels: [] },
       terminal: { shell: "", args: "" },
-      run: { node: { path: "" }, python: { path: "" } },
+      run: { node: { path: "" }, python: { path: "" }, c: { path: "", args: "" }, cpp: { path: "", args: "" } },
       lsp: { enabled: true, hoverAuto: true, hoverDelay: 2_000, inlayHints: true, servers: {} },
       keybindings: DEFAULT_KEYBINDINGS,
     });
