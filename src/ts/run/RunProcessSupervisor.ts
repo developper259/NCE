@@ -18,8 +18,9 @@ import {
 } from "./RuntimeResolver";
 import { record, requiresWorkspaceFile, substitute, type RunConfiguration } from "./RunConfigurations";
 import { fileBuildStrategies, fileBuildStrategy, type FileBuildContext } from "./FileBuildStrategies";
-import { dependencyOrder, freshArtifact, type TaskStep } from "./BuildPipeline";
+import { artifactOutputPath, dependencyOrder, freshArtifact, type TaskStep } from "./BuildPipeline";
 import { ProjectTaskDiscovery, npmTaskArguments, type ProjectTask } from "./ProjectTasks";
+import { BuildOutputGuard } from "./BuildOutputGuard";
 import { TaskOutputRedactor } from "./TaskOutput";
 import { TaskError, type TaskCommand, type TaskPlan, type TaskState } from "./TaskExecution";
 import { buildTerminalInvocation } from "./ShellCommand";
@@ -93,7 +94,7 @@ const MAX_STREAMED_CHARACTERS = 2 * 1024 * 1024;
 /** Coalescing window for stdout/stderr chunks. */
 const FLUSH_INTERVAL_MS = 16;
 /** Projects share build outputs across windows of the same application. */
-const buildingWorkspaces = new Set<string>();
+const buildOutputs = new BuildOutputGuard();
 
 interface ActiveRun {
   id: string;
@@ -111,6 +112,8 @@ interface ActiveRun {
     sessionId?: string;
     opening?: boolean;
   };
+  buildAccess?: ReturnType<BuildOutputGuard["acquire"]>;
+  builtArtifacts: string[];
   cleanup?: (success: boolean) => Promise<void>;
   state: RunState;
   startedAt: number;
@@ -414,6 +417,7 @@ export class RunProcessSupervisor {
           const artifactPath = isBuild && item.artifact ? path.resolve(workspace,
             substitute(item.artifact, { workspaceRoot: workspace, file })) : undefined;
           steps.push({ name: item.name, phase: isBuild ? "building" : "running", command: resolved.command,
+            outputPath: artifactPath ? await artifactOutputPath(workspace, artifactPath) : undefined,
             prepareArtifact: artifactPath ? () => freshArtifact(workspace, artifactPath) : undefined,
             persistent: !isBuild && resolved.persistent, timeoutMs: item.timeoutMs });
         }
@@ -871,21 +875,26 @@ export class RunProcessSupervisor {
   }
 
   private spawnRun(runId: string, plan: TaskPlan, terminal?: ActiveRun["terminal"], requestId?: string): RunStartResult {
-    const sharesBuildOutputs = (plan.sharedBuild || plan.origin !== "file") &&
-      (plan.kind === "build" || plan.steps?.some((step) => step.phase === "building"));
-    const workspaceKey = this.taskKey(plan.workspace);
-    if (sharesBuildOutputs) {
-      if (buildingWorkspaces.has(workspaceKey)) {
+    const steps: TaskStep[] = plan.steps ?? [{
+      name: plan.name, phase: plan.kind === "build" ? "building" : "running", command: plan.command,
+      persistent: plan.persistent,
+    }];
+    const builds = steps.filter((step) => step.phase === "building");
+    let buildAccess: ActiveRun["buildAccess"];
+    if ((plan.sharedBuild || plan.origin !== "file") && builds.length) {
+      try {
+        buildAccess = buildOutputs.acquire(this.taskKey(plan.workspace), builds.map((step) => step.outputPath));
+      } catch (error) {
         void plan.cleanup?.().catch(() => {});
-        return this.fail("BUILD_IN_PROGRESS", "A build in this workspace is already running.", "Cannot start the task");
+        if (!(error instanceof TaskError)) throw error;
+        return this.fail(error.code, error.message, error.title);
       }
-      buildingWorkspaces.add(workspaceKey);
     }
     const run: ActiveRun = {
       id: runId, taskId: plan.id, child: null, terminal, workspace: plan.workspace,
       generation: this.workspaceGeneration, diagnosticDocuments: new Map(),
+      buildAccess, builtArtifacts: [],
       cleanup: async (success) => {
-        if (sharesBuildOutputs) buildingWorkspaces.delete(workspaceKey);
         if (!plan.cleanup) return;
         const previous = this.retainedBuilds.get(plan.id);
         this.retainedBuilds.delete(plan.id);
@@ -901,11 +910,7 @@ export class RunProcessSupervisor {
     };
     this.active.set(runId, run);
     if (requestId) this.emit({ type: "task", runId, targetPath: plan.targetPath, requestId, name: plan.name });
-    const steps = plan.steps ?? [{
-      name: plan.name, phase: plan.kind === "build" ? "building" : "running", command: plan.command,
-      persistent: plan.persistent,
-    }];
-    if (steps.some((step) => step.phase === "building")) this.emitDiagnostics(run, true);
+    if (builds.length) this.emitDiagnostics(run, true);
     void this.executeStep(run, steps, 0).catch((error) => this.failStep(run, error));
     return { ok: true, runId };
   }
@@ -983,6 +988,7 @@ export class RunProcessSupervisor {
     const command = typeof step.command === "function" ? await step.command() : step.command;
     const artifactCheck = step.prepareArtifact ? await step.prepareArtifact() : undefined;
     if (run.cancelled || run.settled || this.disposed) return;
+    if (step.phase === "running") run.buildAccess?.beginRun(run.builtArtifacts);
     const { runtime, args, cwd, env, sensitiveValues } = command;
     run.compiler = step.diagnostics ? {
       stdout: new CompilerOutput(step.diagnostics, cwd), stderr: new CompilerOutput(step.diagnostics, cwd),
@@ -1046,7 +1052,10 @@ export class RunProcessSupervisor {
         if (exitCode === 0 && !run.cancelled && !run.timedOut) {
           const artifact = await artifactCheck?.validate();
           if (run.settled || run.cancelled) return;
-          if (artifact) this.emit({ type: "system", runId: run.id, text: `Artifact: ${artifact}` });
+          if (artifact) {
+            run.builtArtifacts.push(artifact);
+            this.emit({ type: "system", runId: run.id, text: `Artifact: ${artifact}` });
+          }
           if (index + 1 < steps.length) {
             await this.executeStep(run, steps, index + 1);
             return;
@@ -1125,6 +1134,7 @@ export class RunProcessSupervisor {
     this.clearStepTimeout(run);
     this.flush(run);
     this.active.delete(run.id);
+    run.buildAccess?.release();
     run.terminal?.ready({ success: false, error: {
       code: run.cancelled ? "CANCELLED" : run.timedOut ? "TASK_TIMEOUT" : "BUILD_FAILED",
       message: run.cancelled ? "The task was cancelled." :

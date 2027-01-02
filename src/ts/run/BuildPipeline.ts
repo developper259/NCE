@@ -12,6 +12,7 @@ export interface TaskStep {
   phase: "building" | "running";
   command: TaskCommand | (() => Promise<TaskCommand>);
   prepareArtifact?: () => Promise<ArtifactCheck>;
+  outputPath?: string;
   persistent?: boolean;
   timeoutMs?: number;
   diagnostics?: CompilerFormat;
@@ -33,8 +34,8 @@ async function stamp(file: string): Promise<string | null> {
   return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
 }
 
-/** Validate an output and compare its identity to the pre-build snapshot. */
-export async function freshArtifact(root: string, expected: string): Promise<ArtifactCheck> {
+/** Resolve the nearest existing parent without allowing a path outside the output root. */
+export async function artifactOutputPath(root: string, expected: string): Promise<string> {
   if (!within(root, expected)) throw new TaskError("INVALID_ARTIFACT", "The artifact must be inside the task output folder.");
   let parent = path.dirname(expected);
   for (;;) {
@@ -44,12 +45,16 @@ export async function freshArtifact(root: string, expected: string): Promise<Art
     });
     if (real) {
       if (!within(root, real)) throw new TaskError("INVALID_ARTIFACT", "The artifact directory is outside the task output folder.");
-      break;
+      return path.resolve(real, path.relative(parent, expected));
     }
     const ancestor = path.dirname(parent);
     if (ancestor === parent) throw new TaskError("INVALID_ARTIFACT", "The artifact directory is unavailable.");
     parent = ancestor;
   }
+}
+
+export async function freshArtifact(root: string, expected: string): Promise<ArtifactCheck> {
+  await artifactOutputPath(root, expected);
   const original = await stamp(expected);
   return {
     async validate() {

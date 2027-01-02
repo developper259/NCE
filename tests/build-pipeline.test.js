@@ -124,3 +124,34 @@ test("different windows cannot build into the same workspace concurrently", { ti
   assert.equal(await otherWindow.stop(retried.value.runId), true);
   assert.equal((await otherExited).cancelled, true);
 });
+
+test("a running program releases the build lock but retains access to its artifact", { timeout: 10000 }, async (t) => {
+  const fixture = await scenario(t,
+    'require("node:fs").writeFileSync(process.argv[1], "setInterval(() => {}, 1_000)")');
+  const unrelated = path.join(fixture.root, "other.cjs");
+  const otherWindow = fixture.createSupervisor();
+  const running = new Promise((resolve) => {
+    fixture.supervisor.emit = (event) => {
+      if (event.state === "running") resolve(event.runId);
+    };
+  });
+  assert.equal((await fixture.supervisor.startTask({
+    workspaceRoot: fixture.root, id: "program", action: "build-and-run",
+  })).value.ok, true);
+  const runId = await running;
+  const build = { workspaceRoot: fixture.root, action: "build" };
+  assert.equal((await otherWindow.startTask({ ...build, id: "builder" })).value.error.code, "ARTIFACT_IN_USE");
+  await fixture.write({ id: "independent", name: "Independent build", build: true,
+    artifact: unrelated, args: ["-e", generate, unrelated, fixture.marker] });
+  const completed = new Promise((resolve) => {
+    otherWindow.emit = (event) => { if (event.type === "exit") resolve(event); };
+  });
+  assert.equal((await otherWindow.startTask({ ...build, id: "independent" })).value.ok, true);
+  assert.equal((await completed).exitCode, 0);
+  const ended = new Promise((resolve) => {
+    fixture.supervisor.emit = (event) => { if (event.type === "exit") resolve(event); };
+  });
+  await fixture.supervisor.stop(runId);
+  assert.equal((await ended).cancelled, true);
+  assert.equal((await otherWindow.startTask({ ...build, id: "builder" })).value.ok, true);
+});
