@@ -196,3 +196,57 @@ test("generic prerequisites need no artifact, including in a chain with a declar
   assert.equal((await run(fixture, "build-and-run")).exit.exitCode, 0);
   assert.equal(await fs.readFile(fixture.marker, "utf8"), "ran");
 });
+
+test("configured Build & Run restarts into a PTY with the original configuration", { timeout: 10000 }, async (t) => {
+  const fixture = await scenario(t,
+    'require("node:fs").writeFileSync(process.argv[1], "setInterval(() => {}, 1_000)")');
+  const supervisor = fixture.supervisor;
+  const phases = [];
+  let onRunning;
+  let onExit;
+  const running = new Promise((resolve) => { onRunning = resolve; });
+  const exited = new Promise((resolve) => { onExit = resolve; });
+  supervisor.emit = (event) => {
+    if (event.type === "phase") phases.push(event.phase);
+    if (event.state === "running") onRunning(event.runId);
+    if (event.type === "exit") onExit(event);
+  };
+  const id = "program";
+  const request = { workspaceRoot: fixture.root, id, action: "build-and-run" };
+  const workdir = path.join(fixture.root, "work dir");
+  await fs.mkdir(workdir);
+  // Exercise encrypted storage through the same API with a test storage backend.
+  const store = supervisor.window.app.runConfigurations;
+  store.secrets = {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(value),
+    decryptString: (value) => value.toString(),
+  };
+  await fixture.write({ id, name: "Original", before: "builder", args: [fixture.artifact, "original argument"],
+    cwd: workdir, environment: { NCE_RESTART_TEST: "original environment" } });
+  assert.equal((await supervisor.startTask({ ...request, args: ["extra"] })).value.ok, true);
+  const restartOf = await running;
+  await fixture.write({ id, name: "Edited", args: ["-e", "process.exit(2)"] });
+  await supervisor.stop(restartOf);
+  assert.equal((await exited).cancelled, true);
+  phases.length = 0;
+  let invocation;
+  const sessionId = "restart-test-terminal";
+  const done = Promise.withResolvers();
+  supervisor.window.terminalManager = {
+    getWorkspaceScope: async () => ({ cwd: fixture.root, workspaceKey: "test-key" }),
+    startProgramSession: async (command, _size, _key, options) => {
+      invocation = { command, options };
+      return { success: true, sessionId };
+    },
+    programResult: () => done.promise,
+    stopProgramSession: async () => { done.resolve({ exitCode: 0, signal: null }); return true; },
+  };
+  const started = await supervisor.startTaskTerminal({ ...request, restartOf }, { cols: 80, rows: 25 }, "test-key");
+  assert.equal(started.success, true, JSON.stringify(started));
+  assert.deepEqual(phases, ["building", "running"]);
+  assert.deepEqual(invocation.command.args, [fixture.artifact, "original argument", "extra"]);
+  assert.equal(invocation.command.cwd, workdir);
+  assert.equal(invocation.options.env.NCE_RESTART_TEST, "original environment");
+  await supervisor.stop(sessionId);
+});

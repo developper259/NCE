@@ -11,7 +11,7 @@ class RunTerminalLauncher {
     return this.editor.terminalPanel || null;
   }
 
-  async launch({ file = null, args = [] } = {}) {
+  async launch({ file = null, args = [], action = "run" } = {}) {
     const target = file || this.editor.tabManager?.activeFile || null;
     if (!target?.path)
       return { success: false, code: "NO_FILE", reason: "Open a file before running it." };
@@ -36,6 +36,7 @@ class RunTerminalLauncher {
       language: described.language,
       name: target.name,
       args,
+      ...(described.builds ? { action } : {}),
     };
     if (described.builds || !this.editor.runPanel)
       await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });

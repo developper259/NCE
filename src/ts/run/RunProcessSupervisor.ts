@@ -99,6 +99,7 @@ const buildOutputs = new BuildOutputGuard();
 interface ActiveRun {
   id: string;
   taskId: string;
+  buildOnly: boolean;
   workspace: string;
   generation: number;
   compiler?: Record<"stdout" | "stderr", CompilerOutput>;
@@ -133,11 +134,20 @@ interface ActiveRun {
   mode: "panel" | "terminal";
 }
 
+interface ConfiguredLaunch {
+  file: unknown;
+  args: string[];
+  action: unknown;
+  tasks: ProjectTask[];
+  configurations?: RunConfiguration[];
+}
+
 export class RunProcessSupervisor {
   private readonly active = new Map<string, ActiveRun>();
   private readonly probe = new RuntimeProbe();
   private readonly discovery = new ProjectTaskDiscovery();
   private readonly preparing = new Set<string>();
+  private readonly configuredLaunches = new Map<string, { runId: string; sessionId?: string; launch: ConfiguredLaunch }>();
   private readonly taskTerminals = new Map<string, string>();
   private readonly retainedBuilds = new Map<string, () => Promise<void>>();
   private workspaceGeneration = 0;
@@ -362,7 +372,7 @@ export class RunProcessSupervisor {
   private async withConfiguredPlan<T>(
     request: unknown,
     terminal: boolean,
-    launch: (plan: TaskPlan) => T | Promise<T>,
+    launch: (plan: TaskPlan, snapshot: ConfiguredLaunch) => T | Promise<T>,
   ): Promise<T> {
     const { workspace, input, assertCurrent } = await this.taskWorkspace(request);
     if (typeof input.id !== "string" || input.id.length > 256)
@@ -373,36 +383,45 @@ export class RunProcessSupervisor {
     this.preparing.add(key);
     try {
       const id = input.id;
-      const tasks = await this.discovery.list(workspace);
+      const previous = this.configuredLaunches.get(key);
+      const restarting = input.restartOf !== undefined;
+      if (restarting && (typeof input.restartOf !== "string" || !previous ||
+          (input.restartOf !== previous.runId && input.restartOf !== previous.sessionId)))
+        throw new TaskError("RESTART_UNAVAILABLE", "The previous execution is no longer available.");
+      const saved = restarting ? previous?.launch : undefined;
+      const tasks = saved?.tasks ?? await this.discovery.list(workspace);
       const project = tasks.find((item) => item.id === id);
-      const extraArgs = input.args ?? [];
+      const extraArgs = saved?.args ?? input.args ?? [];
       if (!Array.isArray(extraArgs) || extraArgs.length > MAX_ARGUMENTS || extraArgs.some((arg) =>
         typeof arg !== "string" || arg.includes("\0") || Buffer.byteLength(arg) > MAX_ARGUMENT_BYTES))
         throw new TaskError("INVALID_ARGUMENT", "Use a bounded list of program arguments.");
+      const fileInput = saved ? saved.file : input.file;
+      const action = saved?.action ?? input.action ?? "run";
+      const snapshot: ConfiguredLaunch = { file: fileInput, action, args: [...extraArgs], tasks };
       let plan: TaskPlan;
       if (project) {
         plan = await this.projectPlan(project, workspace, terminal ? "terminal" : "panel", extraArgs);
       } else {
-        const data = await this.configurationStore().load(workspace);
-        const config = data.configurations.find((item) => item.id === id);
+        const configurations = saved?.configurations ?? (await this.configurationStore().load(workspace)).configurations;
+        const config = configurations.find((item) => item.id === id);
         if (!config) throw new TaskError("TASK_NOT_FOUND", "This configuration no longer exists.");
 
         const mode = terminal ? "terminal" : input.mode === "panel" ? "panel" : config.mode;
         if (!terminal && mode === "terminal")
           throw new TaskError("TERMINAL_REQUIRED", "Start this task from the terminal.");
-        const action = input.action ?? "run";
         if (!["run", "build", "build-and-run"].includes(String(action)))
           throw new TaskError("INVALID_REQUEST", "Unknown task action.");
         if (action === "build" && !config.build && !config.before)
           throw new TaskError("BUILD_UNAVAILABLE", "Configure a build task or prerequisite first.");
         if (action === "build-and-run" && (!config.before || config.build))
           throw new TaskError("BUILD_UNAVAILABLE", "Choose a run configuration with a build prerequisite.");
-        const chain = dependencyOrder(config, data.configurations);
+        const chain = dependencyOrder(config, configurations);
+        snapshot.configurations = [...chain];
         if (action === "build" && !config.build) chain.pop();
-        if (terminal && (action !== "run" || config.build))
+        if (terminal && (action === "build" || config.build))
           throw new TaskError("OUTPUT_REQUIRED", "Use Output for a build without a program to run.");
-        const file = chain.some(requiresWorkspaceFile) && typeof input.file === "string" && path.isAbsolute(input.file)
-          ? await this.workspacePath(workspace, input.file, "file") : undefined;
+        const file = chain.some(requiresWorkspaceFile) && typeof fileInput === "string" && path.isAbsolute(fileInput)
+          ? await this.workspacePath(workspace, fileInput, "file") : undefined;
         const steps: TaskStep[] = [];
         for (const item of chain) {
           const isBuild = item.id !== config.id || action === "build" || Boolean(item.build);
@@ -431,30 +450,30 @@ export class RunProcessSupervisor {
         };
       }
       assertCurrent();
-      return await launch(plan);
+      return await launch(plan, snapshot);
     } finally {
       this.preparing.delete(key);
     }
   }
 
   async startTask(request: unknown) {
-    return this.taskResponse(() => this.withConfiguredPlan(request, false, (plan) => {
+    return this.taskResponse(() => this.withConfiguredPlan(request, false, (plan, snapshot) => {
       const runId = `run-${Date.now()}-${++this.runCounter}`;
       const { runtime } = plan.command;
       this.emit({ type: "state", runId, state: "starting" });
       this.emit({ type: "runtime", runId, executable: runtime.executablePath, version: runtime.version, source: runtime.source });
-      return this.spawnRun(runId, plan);
+      return this.spawnRun(runId, plan, undefined, undefined, snapshot);
     }));
   }
 
   private async startTaskTerminal(request: unknown, size: unknown, key: unknown) {
     const result = await this.taskResponse(() => this.withConfiguredPlan(request, true,
-      (plan) => this.launchTaskTerminal(plan, size, key, record(request) ? request.requestId : undefined)));
+      (plan, snapshot) => this.launchTaskTerminal(plan, size, key, record(request) ? request.requestId : undefined, snapshot)));
     return result.ok ? result.value : { success: false as const, error: result.error };
   }
 
   private async launchTaskTerminal(
-    plan: TaskPlan, size: unknown, workspaceKey: unknown, requestId: unknown,
+    plan: TaskPlan, size: unknown, workspaceKey: unknown, requestId: unknown, snapshot?: ConfiguredLaunch,
   ): Promise<TerminalCreateResult> {
     if (plan.kind === "build") {
       await plan.cleanup?.().catch(() => {});
@@ -480,7 +499,7 @@ export class RunProcessSupervisor {
         open: ({ runtime, cwd, args, env, sensitiveValues }) =>
           terminal.startProgramSession({ executable: runtime.executablePath, cwd, args }, size, workspaceKey,
             { env, sensitiveValues }),
-      }, typeof requestId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(requestId) ? requestId : undefined);
+      }, typeof requestId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(requestId) ? requestId : undefined, snapshot);
       if (!result.ok)
         ready({ success: false, error: { code: result.error?.code || "TASK_FAILED",
           message: result.error?.message.split("\0").at(-1) || "The terminal task could not start." } });
@@ -528,6 +547,7 @@ export class RunProcessSupervisor {
       runId: string;
       targetPath: string;
       mode: "panel" | "terminal";
+      buildOnly: boolean;
       state: RunState;
       args: string[];
     }[];
@@ -537,6 +557,7 @@ export class RunProcessSupervisor {
         runId: run.terminal?.sessionId ?? run.id,
         targetPath: run.targetPath,
         mode: run.mode,
+        buildOnly: run.buildOnly,
         state: run.state,
         args: [...run.programArgs],
       })),
@@ -874,7 +895,9 @@ export class RunProcessSupervisor {
     }
   }
 
-  private spawnRun(runId: string, plan: TaskPlan, terminal?: ActiveRun["terminal"], requestId?: string): RunStartResult {
+  private spawnRun(
+    runId: string, plan: TaskPlan, terminal?: ActiveRun["terminal"], requestId?: string, snapshot?: ConfiguredLaunch,
+  ): RunStartResult {
     const steps: TaskStep[] = plan.steps ?? [{
       name: plan.name, phase: plan.kind === "build" ? "building" : "running", command: plan.command,
       persistent: plan.persistent,
@@ -891,7 +914,7 @@ export class RunProcessSupervisor {
       }
     }
     const run: ActiveRun = {
-      id: runId, taskId: plan.id, child: null, terminal, workspace: plan.workspace,
+      id: runId, taskId: plan.id, buildOnly: plan.kind === "build", child: null, terminal, workspace: plan.workspace,
       generation: this.workspaceGeneration, diagnosticDocuments: new Map(),
       buildAccess, builtArtifacts: new Map(),
       cleanup: async (success) => {
@@ -909,6 +932,12 @@ export class RunProcessSupervisor {
       targetPath: plan.targetPath, programArgs: plan.programArgs, mode: plan.mode,
     };
     this.active.set(runId, run);
+    if (snapshot) {
+      this.configuredLaunches.delete(plan.id);
+      if (this.configuredLaunches.size >= 128)
+        this.configuredLaunches.delete(this.configuredLaunches.keys().next().value!);
+      this.configuredLaunches.set(plan.id, { runId, launch: snapshot });
+    }
     if (requestId) this.emit({ type: "task", runId, targetPath: plan.targetPath, requestId, name: plan.name });
     if (builds.length) this.emitDiagnostics(run, true);
     void this.executeStep(run, steps, 0).catch((error) => this.failStep(run, error));
@@ -1009,6 +1038,8 @@ export class RunProcessSupervisor {
       terminal.opening = false;
       if (!started.success) throw new TaskError(started.error.code, started.error.message);
       terminal.sessionId = started.sessionId;
+      const snapshot = this.configuredLaunches.get(run.taskId);
+      if (snapshot?.runId === run.id) snapshot.sessionId = started.sessionId;
       this.taskTerminals.set(started.sessionId, run.id);
       if (run.settled || run.cancelled || this.disposed) {
         await this.window.terminalManager?.stopProgramSession(started.sessionId);
@@ -1248,6 +1279,7 @@ export class RunProcessSupervisor {
     this.releaseBuilds();
     this.workspaceGeneration += 1;
     this.discovery.invalidate();
+    this.configuredLaunches.clear();
     for (const run of this.active.values()) void this.stop(run.id);
     for (const id of this.taskTerminals.keys()) void this.stop(id);
   }

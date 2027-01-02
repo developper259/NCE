@@ -89,11 +89,11 @@ class ExecutionButton {
     return this.editor.tabManager?.activeFile || null;
   }
 
-  restartTarget() {
+  restartTarget(mode) {
     const record = this.manager?.foregroundRecord();
-    if (!this.manager?.canStop(record)) return null;
+    if (!this.manager?.canRestart(record, mode)) return null;
     const tasks = this.editor.runTasks;
-    const task = tasks?.entries().find((item) => tasks.key(item) === record.path);
+    const task = record.task || tasks?.entries().find((item) => tasks.key(item) === record.path);
     const file = this.editor.tabManager?.tabs?.find((tab) => tab.path === record.path);
     return task || file ? { task, file } : null;
   }
@@ -117,7 +117,7 @@ class ExecutionButton {
     if (action === "run-project") return tasks?.canRunProject?.() === true;
     if (action === "stop" || action === "stop_run") return this.manager?.canStop() === true;
     if (["restart", "restart_in_terminal", "restart-in-terminal"].includes(action))
-      return this.restartTarget() !== null;
+      return this.restartTarget(action === "restart" ? null : ExecutionManager.MODES.TERMINAL) !== null;
     if (action === "run_file" && this.manager?.isPathLive(this.manager.foregroundRecord()?.path)) return true;
     if (tasks?.selected) {
       const live = this.manager.isActiveLive();
@@ -314,9 +314,9 @@ class ExecutionButton {
     if (id === "run-project") return tasks?.runProject() || false;
     if (id === "stop") return this.manager?.stop(this.manager.foregroundRecord()?.path);
     if (id === "restart" || id === "restart-in-terminal") {
-      const target = this.restartTarget();
-      if (!target) return false;
       const mode = id === "restart-in-terminal" ? ExecutionManager.MODES.TERMINAL : null;
+      const target = this.restartTarget(mode);
+      if (!target) return false;
       return target.task ? tasks.restart(target.task, mode) : this.restart({ mode, file: target.file });
     }
     if (tasks?.selected) {
@@ -379,6 +379,7 @@ class ExecutionButton {
     if (!target) return false;
     const manager = this.manager;
     if (!manager) return false;
+    if (mode === ExecutionManager.MODES.TERMINAL && action === "build") return false;
     const availability = mode === ExecutionManager.MODES.TERMINAL ? "run-in-terminal" : action;
     if (!this.isFileActionAvailable(availability, file)) return false;
 
@@ -386,12 +387,15 @@ class ExecutionButton {
     // second process while this one is still being prepared.
     manager.claim(target, { mode, args });
     const record = manager.records.get(target);
-    if (record) record.fileAction = action;
+    if (record) {
+      record.fileAction = action;
+      record.buildOnly = action === "build";
+    }
 
     if (mode === ExecutionManager.MODES.TERMINAL) {
       let result;
       try {
-        result = await this.editor.runTerminalLauncher?.launch?.({ file, args });
+        result = await this.editor.runTerminalLauncher?.launch?.({ file, args, ...(action === "run" ? {} : { action }) });
       } catch (error) {
         // The launcher can throw before it returns a result: the terminal
         // bundle may fail to load, or opening the panel may reject. Without
@@ -466,14 +470,15 @@ class ExecutionButton {
   async restart({ mode = null, file = this.file, timeoutMs = 5000 }) {
     const manager = this.manager;
     const record = manager?.records.get(file?.path);
-    if (!record || !manager.canStop(record)) return false;
+    if (!record) return false;
     const previousMode = mode || record.mode || ExecutionManager.MODES.PANEL;
     const previousArgs = [...(record.args || [])];
 
-    if (!await manager.stop(record.path) || !await manager.waitForExit(record, timeoutMs)) return false;
-
-    return this.startRun({ file, mode: previousMode, args: previousArgs, action: record.fileAction || "run",
-      focusOutput: this.panel?.outputTargetPath === record.path });
+    const action = record.fileAction || (record.buildOnly ? "build" : "run");
+    return manager.restart(record, previousMode, () => this.startRun({
+      file, mode: previousMode, args: previousArgs, action,
+      focusOutput: this.panel?.outputTargetPath === record.path,
+    }), timeoutMs);
   }
 
   /**

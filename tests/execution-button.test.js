@@ -898,3 +898,33 @@ test("Run stays in Checking until the active file owns a runtime answer", () => 
   editor.runAction.getRuntimeAnswer = () => ({ available: true });
   assert.equal(button.resolveMode().mode, "run");
 });
+
+test("Restart in Terminal leaves a build-only execution running", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls, manager } = makeEditor({
+    runs: [{ path: "/project/main.py", state: "running" }],
+  });
+  const button = new ExecutionButton(editor);
+  const record = manager.foregroundRecord();
+  record.buildOnly = true;
+  record.fileAction = "build";
+  assert.equal(button.isActionAvailable("restart_in_terminal"), false);
+  assert.equal(await button.runAction("restart-in-terminal"), false);
+  assert.equal(record.state, "running");
+  assert.equal(calls.some(([name]) => name === "stop.run"), false);
+});
+
+test("one Restart keeps the build-and-run action when switching to Terminal", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls, manager } = makeEditor({
+    runs: [{ path: "/project/main.py", state: "running", args: ["--keep"] }],
+  });
+  const button = new ExecutionButton(editor);
+  manager.foregroundRecord().fileAction = "build-and-run";
+  const restarting = button.restart({ mode: "terminal" });
+  assert.equal(await button.restart({ mode: "terminal" }), false);
+  manager.handleEvent({ type: "state", runId: "run-1", state: "cancelled" });
+  await restarting;
+  assert.equal(calls.filter(([name]) => name === "stop.run").length, 1);
+  assert.equal(calls.find(([name]) => name === "terminal.launch")[1].action, "build-and-run");
+});

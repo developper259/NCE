@@ -186,7 +186,7 @@ class RunTasksUI {
 
   async launch(task = this.selected, {
     mode = task?.build ? "panel" : task?.mode || "panel", args = [], action = "run", focusOutput = false,
-    file = this.editor.tabManager?.activeFile?.path,
+    file = this.editor.tabManager?.activeFile?.path, restartOf,
   } = {}) {
     const root = this.root;
     const key = this.key(task);
@@ -198,9 +198,12 @@ class RunTasksUI {
     manager.claim(key, { mode, args });
     const owner = manager.records.get(key);
     owner.action = action;
+    owner.task = task;
+    owner.buildOnly = action === "build" || task.build === true || task.kind === "build";
     owner.contextFile = file;
     const isCurrent = () => this.generation === generation && this.root === root &&
       manager.records.get(key) === owner && owner.state !== ExecutionManager.STATES.CANCELLED;
+    const request = { workspaceRoot: root, id: task.id, file, args, action, ...(restartOf ? { restartOf } : {}) };
     let result;
     try {
       await this.editor.bottomPanelManager.openPanel("run", { focus: false });
@@ -212,7 +215,7 @@ class RunTasksUI {
         const requestId = output.prepareTerminalTask(key, { name: task.name, task: true, language: task.language });
         try {
           result = await this.editor.runTerminalLauncher.launchProgram(
-            { workspaceRoot: root, id: task.id, file, args, action, requestId }, task.name,
+            { ...request, requestId }, task.name,
             this.editor.api.startConfiguredTaskTerminal, isCurrent,
           );
         } finally { output.forgetTerminalTask(requestId); }
@@ -221,7 +224,7 @@ class RunTasksUI {
         }
       } else {
         result = await output.startTask({
-          task, key, focusOutput, request: { workspaceRoot: root, id: task.id, file, args, action, mode },
+          task, key, focusOutput, request: { ...request, mode },
         });
       }
     } catch (error) {
@@ -238,16 +241,15 @@ class RunTasksUI {
 
   async restart(task = this.selected, overrideMode) {
     if (!task) return false;
-    const generation = this.generation;
     const key = this.key(task);
     const manager = this.editor.executionManager;
     const record = manager.records.get(key);
-    if (manager.isPathLive(key)) {
-      if (!await manager.stop(key) || !await manager.waitForExit(record)) return false;
-    }
-    if (generation !== this.generation) return false;
-    return this.launch(task, { mode: overrideMode || record?.mode, args: record?.args, action: record?.action,
-      file: record?.contextFile, focusOutput: this.editor.runPanel?.outputTargetPath === key });
+    if (!record) return false;
+    const mode = overrideMode || record.mode;
+    return manager.restart(record, mode, (restartOf) => this.launch(record.task || task, {
+      mode, args: record.args, action: record.action, file: record.contextFile, restartOf,
+      focusOutput: this.editor.runPanel?.outputTargetPath === key,
+    }));
   }
 
   destroy() {

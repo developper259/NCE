@@ -202,6 +202,18 @@ class ExecutionManager {
       record.state !== EXECUTION_STATES.STOPPING);
   }
 
+  canRestart(record, mode) {
+    return this.canStop(record) && (mode !== EXECUTION_MODES.TERMINAL || record.buildOnly !== true);
+  }
+
+  async restart(record, mode, launch, timeoutMs) {
+    if (!this.canRestart(record, mode)) return false;
+    const runId = record.runId;
+    if (!await this.stop(record.path) || !await this.waitForExit(record, timeoutMs)) return false;
+    if (this.records.get(record.path) !== record || record.runId !== runId) return false;
+    return launch(runId);
+  }
+
   async stop(path) {
     const record = this.records.get(path);
     const api = this.editor.api;
@@ -361,6 +373,7 @@ class ExecutionManager {
     record.mode = mode === EXECUTION_MODES.TERMINAL ? EXECUTION_MODES.TERMINAL : EXECUTION_MODES.PANEL;
     record.args = Array.isArray(args) ? [...args] : [];
     if (record.args.length) this.lastArguments.set(path, [...record.args]);
+    record.buildOnly = false;
     record.terminalPreparing = false;
     record.supervisedTerminal = false;
     this.notify();
@@ -521,6 +534,7 @@ class ExecutionManager {
         ? EXECUTION_MODES.TERMINAL
         : EXECUTION_MODES.PANEL;
       record.supervisedTerminal = record.mode === EXECUTION_MODES.TERMINAL;
+      record.buildOnly = run.buildOnly === true;
       record.args = Array.isArray(run.args) ? [...run.args] : [];
     }
     this.notify();
