@@ -112,118 +112,38 @@ class RunTasksUI {
     this.editor.notificationManager?.error?.("Run", message);
   }
 
+  handleKeyDown(event) {
+    if (!this.dialog?.open || !this.dialog.contains(event.target)) return false;
+    const shortcuts = this.editor.keyBindingManager;
+    if (event.key !== "Escape" && shortcuts?.isNativeInputTarget(event.target)) shortcuts.onKey(event);
+    return true;
+  }
+
   edit(task) {
-    if (!this.root) return;
-    this.dialog?.remove();
-    const dialog = document.createElement("dialog");
-    this.dialog = dialog;
-    dialog.className = "execution-dialog execution-config-dialog";
-    const form = document.createElement("form");
-    const title = document.createElement("h2");
-    title.className = "execution-dialog-title";
-    title.textContent = task ? "Edit Run Configuration" : "New Run Configuration";
-    form.append(title);
-    const field = (label, name, value, type = "input") => {
-      const wrapper = document.createElement("label");
-      wrapper.textContent = label;
-      const control = document.createElement(type);
-      control.name = name;
-      control.className = "execution-dialog-input";
-      control.setAttribute("autocomplete", "off");
-      control.spellcheck = false;
-      wrapper.append(control);
-      form.append(wrapper);
-      if (type !== "select") control.value = value;
-      return control;
-    };
-    const name = field("Name", "name", task?.name || "");
-    name.required = true;
-    const source = field("Project task", "projectTask", null, "select");
-    const option = (parent, value, label) => {
-      const node = document.createElement("option");
-      node.value = value;
-      node.textContent = label;
-      parent.append(node);
-    };
-    option(source, "", "Use an executable");
-    for (const project of this.data?.projectTasks || []) option(source, project.id, project.name);
-    source.value = task?.projectTask || "";
-    const executable = field("Executable", "executable", task?.executable || "");
-    const synchronize = () => { executable.disabled = Boolean(source.value); executable.required = !source.value; };
-    source.addEventListener("change", synchronize);
-    synchronize();
-    const args = field("Arguments (JSON list)", "args", JSON.stringify(task?.args || []), "textarea");
-    const cwd = field("Working directory", "cwd", task?.cwd || "${workspaceRoot}");
-    cwd.required = true;
-    const environment = field("Environment (JSON object, encrypted locally)", "environment",
-      JSON.stringify(task?.environment || {}), "textarea");
-    const mode = field("Output mode", "mode", null, "select");
-    option(mode, "panel", "Output");
-    option(mode, "terminal", "Terminal");
-    mode.value = task?.mode || "panel";
-    const before = field("Prerequisite", "before", null, "select");
-    option(before, "", "None");
-    for (const each of this.data?.configurations || []) {
-      if (each.id !== task?.id) option(before, each.id, each.name);
-    }
-    before.value = task?.before || "";
-    const artifact = field("Expected artifact (optional)", "artifact", task?.artifact || "");
-    const build = field("Build task", "build", "");
-    build.type = "checkbox";
-    build.checked = task?.build === true;
-    const error = document.createElement("p");
-    error.className = "execution-dialog-hint";
-    error.setAttribute("role", "alert");
-    error.textContent = this.error || "";
-    const actions = document.createElement("div");
-    actions.className = "execution-dialog-actions";
-    const button = (label, handler, type = "button") => {
-      const node = document.createElement("button");
-      node.type = type;
-      node.className = "execution-dialog-button";
-      node.textContent = label;
-      if (handler) node.addEventListener("click", handler);
-      actions.append(node);
-      return node;
-    };
-    let busy = false;
-    const save = async (id) => {
-      if (busy) return;
-      busy = true;
-      try {
-        const configuration = {
-          id, name: name.value, executable: executable.value, args: JSON.parse(args.value),
-          cwd: cwd.value, environment: JSON.parse(environment.value), mode: mode.value,
-          before: before.value || null, build: build.checked,
-          ...(artifact.value ? { artifact: artifact.value } : {}),
-          ...(source.value ? { projectTask: source.value } : {}),
-        };
-        if (await this.update({ action: "save", configuration })) dialog.close();
-      } catch (failure) {
-        error.textContent = failure instanceof SyntaxError ? "Enter valid JSON for arguments and environment." : failure.message;
-      } finally { busy = false; }
-    };
-    if (task) {
-      button("Duplicate", () => this.edit({ ...task, id: crypto.randomUUID(), name: `${task.name} copy`, draft: true }));
-      if (!task.draft) button("Delete", async () => {
-        if (busy) return;
-        busy = true;
-        try {
-          if (await this.update({ action: "remove", id: task.id })) dialog.close();
-        } catch (failure) { error.textContent = failure.message; }
-        finally { busy = false; }
-      });
-    }
-    button("Cancel", () => dialog.close());
-    button("Save", null, "submit").classList.add("execution-dialog-primary");
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void save(task?.id || crypto.randomUUID());
+    const workspaceRoot = this.root;
+    if (!workspaceRoot) return;
+    this.dialog?.close();
+    const { dialog } = new RunConfigurationDialog(task, {
+      configurations: this.data?.configurations ?? [],
+      projectTasks: this.data?.projectTasks ?? [],
+      errorMessage: this.error,
+      pickExecutable: () => this.editor.api.selectFile(),
+      pickDirectory: async () => {
+        const result = await this.editor.api.pickRunWorkingDirectory({ workspaceRoot });
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      },
+      update: (change) => this.update(change),
+      duplicate: (configuration) => this.edit({
+        ...configuration, id: crypto.randomUUID(), name: `${configuration.name} copy`, draft: true,
+      }),
     });
-    form.append(error, actions);
-    dialog.append(form);
+    this.dialog = dialog;
     document.body.append(dialog);
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      if (this.dialog === dialog) this.dialog = null;
+    }, { once: true });
     dialog.showModal();
   }
 

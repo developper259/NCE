@@ -310,6 +310,7 @@ contextBridge.exposeInMainWorld("api", {
   listFileBuildStrategies: () => ipcRenderer.invoke("Tasks:capabilities"),
   listRunConfigurations: (request) => ipcRenderer.invoke("Tasks:list", request),
   updateRunConfigurations: (request) => ipcRenderer.invoke("Tasks:update", request),
+  pickRunWorkingDirectory: (request) => ipcRenderer.invoke("Tasks:pickWorkingDirectory", request),
   startConfiguredTask: (request) => ipcRenderer.invoke("Tasks:start", request),
   startConfiguredTaskTerminal: (request, size, key) =>
     ipcRenderer.invoke("Tasks:startTerminal", request, size, key),

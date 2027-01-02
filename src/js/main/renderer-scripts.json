@@ -106,6 +106,7 @@
   "js/run/ExecutionMenu.js",
   "js/run/ExecutionButton.js",
   "js/run/RunArgumentsDialog.js",
+  "js/run/RunConfigurationDialog.js",
   "js/run/RunTerminalLauncher.js",
   "js/run/RunTasksUI.js",
   "js/run/BuildDiagnostics.js",

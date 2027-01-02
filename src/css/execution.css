@@ -310,22 +310,388 @@
   padding-inline: 5px;
 }
 
+/* ---- Run configuration editor ------------------------------------------- */
+
 .execution-config-dialog {
-  max-height: 85vh;
-  overflow: auto;
+  width: min(840px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
 }
 
-.execution-config-dialog form,
-.execution-config-dialog label {
+.execution-config-dialog::backdrop {
+  background: var(--overlay-scrim);
+}
+
+.run-configuration-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 34px);
+}
+
+.run-configuration-header,
+.run-configuration-footer {
+  flex: none;
+  padding: 14px 20px;
+}
+
+.run-configuration-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.run-configuration-header .execution-dialog-title {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.run-configuration-title-icon {
+  display: grid;
+  flex: 0 0 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--accent-primary);
+}
+
+.run-configuration-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+}
+
+.run-configuration-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+.run-configuration-side,
+.run-configuration-section {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 12px;
+}
+
+.run-configuration-section,
+.run-configuration-advanced {
+  padding: 14px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+}
+
+.run-configuration-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.run-configuration-section-title i {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.run-configuration-field {
   display: grid;
   gap: 5px;
+  min-width: 0;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
 }
 
-.execution-config-dialog form {
-  gap: 10px;
+.run-configuration-field[hidden],
+.run-configuration-note[hidden] {
+  display: none;
 }
 
-.execution-config-dialog textarea {
-  min-height: 3em;
-  resize: vertical;
+.run-configuration-label {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.run-configuration-field legend {
+  margin-bottom: 5px;
+}
+
+.run-configuration-segments,
+.run-configuration-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+}
+
+.run-configuration-segments {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 3px;
+  gap: 3px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.run-configuration-segments label {
+  position: relative;
+}
+
+.run-configuration-segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.run-configuration-segments span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.run-configuration-segments label:hover span {
+  color: var(--text-primary);
+}
+
+.run-configuration-segments input:checked + span {
+  border-color: var(--border-secondary);
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.run-configuration-segments input:focus-visible + span,
+.run-configuration-advanced summary:focus-visible {
+  outline: 1px solid var(--accent-focus);
+  outline-offset: 1px;
+}
+
+.run-configuration-form :is(select, input[name="name"], input[type="number"]) {
+  font-family: var(--font-ui);
+}
+
+.run-configuration-form select {
+  color-scheme: inherit;
+}
+
+.run-configuration-form .execution-dialog-input {
+  min-width: 0;
+}
+
+.run-configuration-form .run-configuration-multiline {
+  field-sizing: content;
+  height: auto;
+  min-height: 32px;
+  max-height: 96px;
+  padding: 6px 9px;
+  line-height: 18px;
+  resize: none;
+}
+
+.run-configuration-form .run-configuration-icon-button {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0;
+  font-size: 14px;
+}
+
+.run-configuration-header .run-configuration-icon-button {
+  border-color: transparent;
+}
+
+.run-configuration-form button:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
+.run-configuration-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.run-configuration-argument-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.run-configuration-argument-rows:empty,
+.run-configuration-environment:not(:has(tbody tr)) {
+  display: none;
+}
+
+.run-configuration-form [data-action^="add-"] {
+  justify-self: start;
+}
+
+.run-configuration-form [data-action^="add-"] i {
+  margin-inline-end: 6px;
+}
+
+.run-configuration-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.run-configuration-switch-row .setting-toggle input {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.run-configuration-environment {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.run-configuration-environment th {
+  padding-bottom: 4px;
+  text-align: start;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.run-configuration-environment th:first-child {
+  width: 38%;
+}
+
+.run-configuration-environment th:last-child {
+  width: 32px;
+}
+
+.run-configuration-environment td {
+  padding: 0 6px 6px 0;
+  vertical-align: top;
+}
+
+.run-configuration-environment td:last-child {
+  padding-inline-end: 0;
+}
+
+.run-configuration-encryption {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.run-configuration-advanced {
+  margin-top: 14px;
+  padding-block: 0;
+}
+
+.run-configuration-advanced summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.run-configuration-advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-configuration-advanced:not([open]) summary i {
+  transform: rotate(-90deg);
+}
+
+.run-configuration-advanced-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 14px;
+}
+
+.run-configuration-footer {
+  display: grid;
+  border-top: 1px solid var(--border-primary);
+}
+
+.run-configuration-footer .execution-dialog-hint {
+  min-height: 0;
+  margin: 0;
+}
+
+.run-configuration-footer .execution-dialog-hint:not(:empty) {
+  margin-bottom: 8px;
+}
+
+.run-configuration-actions,
+.run-configuration-footer-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.run-configuration-actions {
+  justify-content: space-between;
+}
+
+.run-configuration-footer-group:last-child {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 720px) {
+  .run-configuration-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 400px) {
+  .execution-config-dialog {
+    width: calc(100vw - 16px);
+  }
+
+  .run-configuration-header,
+  .run-configuration-body,
+  .run-configuration-footer {
+    padding-inline: 12px;
+  }
+
+  .run-configuration-advanced-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

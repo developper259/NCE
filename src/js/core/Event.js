@@ -348,6 +348,7 @@ class Events {
   }
 
   onKeyDown(event) {
+    if (this.editor.runTasks?.handleKeyDown?.(event)) return;
     if (this.editor.versionManager?.handleKeyDown?.(event)) return;
     if (this.editor.fileExplorer?.handleDeleteDialogKeyDown?.(event)) return;
     if (this.editor.gitSidebar?.handleOperationDialogKeyDown?.(event)) return;

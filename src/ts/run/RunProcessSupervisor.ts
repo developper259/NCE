@@ -4,7 +4,7 @@ import { terminalLimits, type TerminalCreateResult } from "../terminal/TerminalT
 import { spawn, ChildProcess } from "child_process";
 import { promises as fs } from "fs";
 import path from "path";
-import { ipcMain } from "electron";
+import { dialog, ipcMain } from "electron";
 import { Window } from "../Window";
 import type { IpcHandlerRegistrar } from "../manager/IpcRouter";
 import {
@@ -208,6 +208,23 @@ export class RunProcessSupervisor {
       const { input, workspace } = await this.taskWorkspace(request);
       const data = await this.configurationStore().update(workspace, input.update);
       return { ...data, projectTasks: await this.discovery.list(workspace) };
+    }));
+    this.ipc.handle("Tasks:pickWorkingDirectory", (_event, request) => this.taskResponse(async () => {
+      const { workspace, assertCurrent } = await this.taskWorkspace(request);
+      const parent = this.window.window;
+      if (!parent || parent.isDestroyed())
+        throw new TaskError("WINDOW_UNAVAILABLE", "The workspace window is unavailable.");
+      const { canceled, filePaths } = await dialog.showOpenDialog(parent, {
+        title: "Select Working Directory", defaultPath: workspace, properties: ["openDirectory"],
+      });
+      if (canceled || !filePaths[0]) return null;
+      const directory = await this.workspacePath(workspace, filePaths[0], "directory");
+      assertCurrent();
+      const relative = path.relative(workspace, directory);
+      // The working directory accepts workspace-relative paths and substitutions.
+      if (relative.includes("${"))
+        throw new TaskError("INVALID_TASK_PATH", "This directory contains a reserved substitution marker.");
+      return relative || "${workspaceRoot}";
     }));
     this.ipc.handle("Tasks:start", (_event, request) => this.startTask(request));
     this.ipc.handle("Tasks:startTerminal", (_event, request, size, key) =>

@@ -1,4 +1,4 @@
-const { app, clipboard, dialog, screen, session } = require("electron");
+const { app, clipboard, dialog, safeStorage, screen, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
@@ -4582,7 +4582,65 @@ app.whenReady().then(() => {
             terminalArgs,
           })})`,
         );
-        await run(`(${require("./task-configurations.cjs").toString()})(${JSON.stringify(await fs.promises.realpath(argvFile))})`);
+        const workingDirectory = path.join(realRunWorkspace, "config work");
+        fs.mkdirSync(workingDirectory);
+        fs.writeFileSync(path.join(realRunWorkspace, "package.json"),
+          JSON.stringify({ scripts: { "inspect config": "node argv.js" } }));
+        pendingFileSelection = await fs.promises.realpath(argvFile);
+        const showOpenDialog = dialog.showOpenDialog;
+        const directorySelections = [path.dirname(realRunWorkspace), workingDirectory];
+        dialog.showOpenDialog = (owner, options) => options?.title === "Select Working Directory"
+          ? Promise.resolve({ canceled: false, filePaths: [directorySelections.shift()] })
+          : showOpenDialog(owner, options);
+        try {
+          await run(`(${require("./task-configurations.cjs").toString()})(${JSON.stringify({
+            argvFile: pendingFileSelection,
+            encryptionAvailable: safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== "basic_text",
+          })})`);
+          assert.equal(directorySelections.length, 0, "both working directory selections were exercised");
+        } finally {
+          dialog.showOpenDialog = showOpenDialog;
+        }
+
+        await run("editor.runTasks.edit()");
+        const configurationLayout = () => run(`(() => {
+          const dialog = document.querySelector(".execution-config-dialog[open]");
+          const columns = dialog.querySelector(".run-configuration-columns");
+          const [left, right] = Array.from(columns.children, (node) => node.getBoundingClientRect());
+          const body = dialog.querySelector(".run-configuration-body");
+          const save = dialog.querySelector('[type="submit"]').getBoundingClientRect();
+          return { sideBySide: left.right < right.left, stacked: left.bottom < right.top,
+            bodyScrolls: body.scrollHeight > body.clientHeight, saveVisible: save.bottom <= innerHeight };
+        })()`);
+        assert.equal((await configurationLayout()).sideBySide, true, "Run configuration has two columns on desktop");
+        const configurationScreenshot = process.env.NCE_RUN_CONFIGURATION_SCREENSHOT_PATH;
+        if (configurationScreenshot) {
+          await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+          fs.writeFileSync(configurationScreenshot, (await win.capturePage()).toPNG());
+        }
+        try {
+          win.webContents.setZoomFactor(1.9);
+          await waitForCondition(async () => (await configurationLayout()).stacked,
+            { description: "configuration columns to stack in a narrow viewport" });
+          const compact = await configurationLayout();
+          assert.equal(compact.bodyScrolls && compact.saveVisible, true, "configuration footer stays visible while the form scrolls");
+          const compactScreenshot = process.env.NCE_RUN_CONFIGURATION_COMPACT_SCREENSHOT_PATH;
+          if (compactScreenshot) {
+            await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+            fs.writeFileSync(compactScreenshot, (await win.capturePage()).toPNG());
+          }
+          await run(`document.querySelector('.execution-config-dialog [name="source"][value="executable"]').focus()`);
+          win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Right" });
+          win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Right" });
+          await waitForCondition(() => run('document.querySelector(\'.execution-config-dialog [name="source"]:checked\').value === "project"'),
+            { description: "source selector to move to Project task with the keyboard" });
+          win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+          win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+          await waitForCondition(() => run('!document.querySelector(".execution-config-dialog[open]")'),
+            { description: "configuration dialog to close with Escape" });
+        } finally {
+          win.webContents.setZoomFactor(1);
+        }
         assert.equal(runResult.actionPresent, true);
         assert.equal(runResult.actionAligned, true, "the Run control sits in the tab strip");
         // The lifecycle really passed through these, in this order. The
