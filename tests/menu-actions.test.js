@@ -84,7 +84,7 @@ test("renderer Run menu exposes file, build and configuration actions", () => {
   );
   const rows = menus.run.items;
   assert.deepEqual(JSON.parse(JSON.stringify(rows.filter(Boolean).map(([label, action]) => [label, action]))), [
-    ["Run File", "run"],
+    ["Run", "run"],
     ["Run in Terminal", "run_in_terminal"],
     ["Run with Arguments...", "run_with_arguments"],
     ["Stop", "stop"],

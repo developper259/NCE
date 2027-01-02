@@ -14,6 +14,8 @@ const DEFAULT_KEYBINDINGS = Object.freeze({
   stop_run: "Mod+.",
   run_in_terminal: "Mod+Shift+R",
   run: null,
+  run_current_file: null,
+  run_project: null,
   build: null,
   build_and_run: null,
   select_configuration: null,

@@ -4704,7 +4704,8 @@ app.whenReady().then(() => {
         const compilerPackage = path.dirname(require.resolve("typescript/package.json"));
         fs.cpSync(compilerPackage, path.join(realRunWorkspace, "node_modules", "typescript"), { recursive: true });
         fs.writeFileSync(path.join(realRunWorkspace, "package.json"),
-          JSON.stringify({ scripts: { "serve smoke": "node smoke-task.cjs" } }));
+          JSON.stringify({ scripts: { start: "node project-entry.cjs", "serve smoke": "node smoke-task.cjs" } }));
+        fs.writeFileSync(path.join(realRunWorkspace, "project-entry.cjs"), 'console.log("project entry point ran");');
         fs.writeFileSync(path.join(realRunWorkspace, "smoke-task.cjs"),
           'require("node:fs").appendFileSync("project-runs.log", process.pid + "\\n"); console.log("project-task-ready"); setInterval(() => {}, 1000);');
         const build = await run(`(${require("./run-build.cjs").toString()})(${JSON.stringify({

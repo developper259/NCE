@@ -301,15 +301,6 @@
   filter: brightness(1.08);
 }
 
-.execution-configuration-label {
-  max-width: 13em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.85em;
-  padding-inline: 5px;
-}
-
 /* ---- Run configuration editor ------------------------------------------- */
 
 .execution-config-dialog {

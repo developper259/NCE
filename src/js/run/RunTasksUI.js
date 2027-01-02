@@ -18,6 +18,43 @@ class RunTasksUI {
     return this.entries().find((item) => item.id === this.data?.selected) || null;
   }
 
+  get runnableProjectTasks() {
+    return (this.data?.projectTasks || []).filter((task) => task.kind === "run-project");
+  }
+
+  get defaultProjectTask() {
+    const tasks = this.runnableProjectTasks;
+    return tasks.find((task) => task.provider === "npm" && task.script === "start") ||
+      tasks.find((task) => task.provider === "npm" && task.script === "dev");
+  }
+
+  canRunProject() {
+    const task = this.defaultProjectTask;
+    return Boolean(this.root && (task
+      ? !this.editor.executionManager.isPathLive(this.key(task))
+      : this.runnableProjectTasks.some((item) => !this.editor.executionManager.isPathLive(this.key(item)))));
+  }
+
+  runProject() {
+    if (!this.canRunProject()) return false;
+    const task = this.defaultProjectTask;
+    if (task) return this.launch(task);
+
+    const generation = this.generation;
+    return this.editor.quickPanel.open({
+      id: "run-project", title: "Run Project", placeholder: "Search project tasks…", preserveLabelCase: true,
+      items: this.runnableProjectTasks.map((task) => ({
+        id: task.id, label: task.name,
+        disabled: this.editor.executionManager.isPathLive(this.key(task)),
+      })),
+      onAccept: ({ id }) => {
+        if (generation !== this.generation) return;
+        const current = this.runnableProjectTasks.find((task) => task.id === id);
+        if (current) void this.launch(current);
+      },
+    });
+  }
+
   entries() {
     return [...(this.data?.projectTasks || []), ...(this.data?.configurations || [])];
   }
@@ -85,7 +122,7 @@ class RunTasksUI {
       selectedId: this.data?.selected || "current",
       items: [
         { id: "current", label: "Current File" },
-        ...(this.data?.projectTasks || []).map((task) => ({ id: task.id, label: task.name, description: "Project Tasks" })),
+        ...(this.data?.projectTasks || []).map((task) => ({ id: task.id, label: task.name, keywords: ["Project Tasks"] })),
         ...(this.data?.configurations || []).map((task) => ({ id: task.id, label: task.name, description: "Custom Configurations" })),
       ],
       onAccept: (item) => void this.update({ action: "select", id: item.id === "current" ? null : item.id })

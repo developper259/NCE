@@ -16,22 +16,6 @@
  */
 
 class ExecutionButton {
-  /** Menu actions that exist but are not implemented. */
-  static DISABLED_ACTIONS = Object.freeze({
-    build: {
-      label: "Build",
-      icon: "fi-rr-hammer",
-      badge: "Not implemented",
-      hint: "Build is not available yet.",
-    },
-    buildAndRun: {
-      label: "Build & Run",
-      icon: "fi-rr-rocket-lunch",
-      badge: "Not implemented",
-      hint: "Build & Run is not available yet.",
-    },
-  });
-
   constructor(editor) {
     this.editor = editor;
     this.menuOpen = false;
@@ -63,9 +47,6 @@ class ExecutionButton {
     chevron.setAttribute("aria-hidden", "true");
     this.toggleButton.appendChild(chevron);
 
-    this.configurationLabel = document.createElement("span");
-    this.configurationLabel.className = "execution-configuration-label";
-    this.configurationLabel.hidden = true;
     this.element.append(this.mainButton, this.toggleButton);
 
     this.menu = new ExecutionMenu({ onClose: () => this.onMenuClosed() });
@@ -108,9 +89,12 @@ class ExecutionButton {
     return this.editor.tabManager?.activeFile || null;
   }
 
-  runLabel() {
-    const selected = this.editor.runTasks?.selected;
-    return selected ? (selected.provider ? "Run Project" : "Run Configuration") : "Run File";
+  outputRunTarget() {
+    const path = this.panel?.outputTargetPath;
+    if (!path || this.manager?.isActiveLive() || !this.manager?.isPathLive(path)) return null;
+    const tasks = this.editor.runTasks;
+    const task = tasks?.entries().find((item) => tasks.key(item) === path);
+    return { task, path, file: this.editor.tabManager?.tabs?.find((tab) => tab.path === path) };
   }
 
   runtimeAnswer(file, target) {
@@ -128,6 +112,17 @@ class ExecutionButton {
   isActionAvailable(action, file = this.file) {
     const tasks = this.editor.runTasks;
     if (action === "select_configuration" || action === "manage_configurations") return Boolean(tasks?.root);
+    if (action === "run-current-file") return this.isFileActionAvailable("run", file);
+    if (action === "run-project") return tasks?.canRunProject?.() === true;
+    if (["stop", "stop_run", "restart", "restart_in_terminal", "restart-in-terminal"].includes(action)) {
+      const output = this.outputRunTarget();
+      if (output) {
+        const record = this.manager.records.get(output.path);
+        return [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record?.state) &&
+          (!action.startsWith("restart") || Boolean(output.task || output.file)) &&
+          (action !== "stop_run" || record.mode !== ExecutionManager.MODES.TERMINAL);
+      }
+    }
     if (tasks?.selected) {
       const record = this.manager.activeRecord();
       const live = this.manager.isActiveLive();
@@ -135,13 +130,19 @@ class ExecutionButton {
         case "build": return !live && Boolean(tasks.selected.build || tasks.selected.before || tasks.selected.kind === "build");
         case "build-and-run": return !live && Boolean(tasks.selected.before && !tasks.selected.build);
         case "run_file": return true;
-        case "run": case "run-in-terminal": case "run_in_terminal":
-        case "run-with-arguments": case "run_with_arguments": return !live;
-        case "stop": case "stop_run": case "restart": case "restart_in_terminal":
-          return [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record?.state);
+        case "run-in-terminal": case "run_in_terminal":
+          return !live && !tasks.selected.build && tasks.selected.kind !== "build";
+        case "run": case "run-with-arguments": case "run_with_arguments": return !live;
+        case "stop": case "stop_run": case "restart": case "restart_in_terminal": case "restart-in-terminal":
+          return [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record?.state) &&
+            (action !== "stop_run" || record.mode !== ExecutionManager.MODES.TERMINAL);
         default: return false;
       }
     }
+    return this.isFileActionAvailable(action, file);
+  }
+
+  isFileActionAvailable(action, file) {
     if (!file?.path) return false;
     const manager = this.manager;
     if (!manager) return false;
@@ -240,11 +241,6 @@ class ExecutionButton {
     const selected = this.editor.runTasks?.selected;
     const canPick = Boolean(this.editor.runTasks?.entries().length);
     const hidden = mode === "hidden" && !canPick;
-    this.configurationLabel.textContent = selected?.name || "";
-    this.configurationLabel.title = selected?.name || "";
-    this.configurationLabel.hidden = !selected;
-    if (selected && !this.configurationLabel.parentElement) this.mainButton.append(this.configurationLabel);
-    if (!selected && this.configurationLabel.parentElement) this.configurationLabel.remove();
 
     this.element.hidden = hidden;
     this.element.dataset.mode = mode;
@@ -284,11 +280,12 @@ class ExecutionButton {
 
     this.icon.className = "fi fi-rr-play execution-button-icon";
     this.mainButton.title = mode === "terminal" ? "Running in Terminal" : selected ? `Run ${selected.name}` : "Run";
+    const targetName = selected?.name || this.file?.name || "the active file";
     this.mainButton.setAttribute(
       "aria-label",
       mode === "terminal"
-        ? `Running ${this.file?.name || "the active file"} in Terminal`
-        : `Run ${this.file?.name || "the active file"}`,
+        ? `Running ${targetName} in Terminal`
+        : `Run ${targetName}`,
     );
   }
 
@@ -309,7 +306,7 @@ class ExecutionButton {
     const { mode } = this.resolveMode();
     if (mode === "hidden" && !this.editor.runTasks?.entries().length) return false;
 
-    this.menu.setItems(this.buildMenuItems(mode));
+    this.menu.setItems(this.buildMenuItems());
     this.menu.anchor = this.toggleButton;
     this.menu.open(this.toggleButton);
     this.menuOpen = true;
@@ -330,105 +327,19 @@ class ExecutionButton {
     this.toggleButton.setAttribute("aria-expanded", "false");
   }
 
-  /**
-   * The menu for the current state.
-   *
-   * A live panel run offers stopping and restarting. A terminal run leaves
-   * the dropdown in its idle state, like the main Run button. Build and Build
-   * & Run are always present and always disabled: they are shown so the shape
-   * of the menu is stable, not because they do anything.
-   */
-  buildMenuItems(mode) {
-    const live =
-      mode === "stop" || mode === "stopping" || mode === "starting" ||
-      (mode === "terminal" && Boolean(this.editor.runTasks));
-    const busy = mode === "stopping" || mode === "starting";
-    const items = [];
-
-    if (live) {
-      items.push(
-        {
-          id: "stop",
-          label: "Stop",
-          icon: "fi-rr-stop",
-          disabled: busy,
-          hint: busy ? "Wait for the program to exit first." : "Stop the program.",
-        },
-        {
-          id: "restart",
-          label: "Restart",
-          icon: "fi-rr-refresh",
-          disabled: busy,
-          hint: busy ? "Wait for the program to exit first." : "Stop, then run again.",
-        },
-        {
-          id: "restart-in-terminal",
-          label: "Restart in Terminal",
-          icon: "fi-rr-terminal",
-          disabled: busy,
-          hint: busy
-            ? "Wait for the program to exit first."
-            : "Stop, then run again in the integrated terminal.",
-        },
-      );
-    } else {
-      items.push(
-        {
-          id: "run",
-          label: this.editor.runTasks ? this.runLabel() : "Run",
-          icon: "fi-rr-play",
-          disabled: !this.isActionAvailable("run"),
-        },
-        {
-          id: "run-in-terminal",
-          label: "Run in Terminal",
-          icon: "fi-rr-terminal",
-          disabled: !this.isActionAvailable("run-in-terminal"),
-        },
-      );
-    }
-
-    if (!this.editor.runTasks) {
-      items.push({
-        id: "build",
-        label: ExecutionButton.DISABLED_ACTIONS.build.label,
-        icon: ExecutionButton.DISABLED_ACTIONS.build.icon,
-        badge: ExecutionButton.DISABLED_ACTIONS.build.badge,
-        hint: ExecutionButton.DISABLED_ACTIONS.build.hint,
-        disabled: true,
-        separatorBefore: true,
-      });
-      items.push({
-        id: "build-and-run",
-        label: ExecutionButton.DISABLED_ACTIONS.buildAndRun.label,
-        icon: ExecutionButton.DISABLED_ACTIONS.buildAndRun.icon,
-        badge: ExecutionButton.DISABLED_ACTIONS.buildAndRun.badge,
-        hint: ExecutionButton.DISABLED_ACTIONS.buildAndRun.hint,
-        disabled: true,
-      });
-    } else {
-      for (const [id, label, icon] of [
-        ["build", "Build", "fi-rr-hammer"], ["build-and-run", "Build & Run", "fi-rr-rocket-lunch"],
-      ]) {
-        if (this.isActionAvailable(id)) items.push({ id, label, icon });
-      }
-    }
-
-    if (!live) {
-      items.push({
-        id: "run-with-arguments",
-        label: "Run with Arguments…",
-        icon: "fi-rr-edit",
-        separatorBefore: true,
-        disabled: !this.isActionAvailable("run-with-arguments"),
-      });
-    }
-
-    if (this.editor.runTasks?.root) items.push(
-      { id: "select_configuration", label: "Select Configuration…", icon: "fi-rr-list", separatorBefore: true },
-      { id: "manage_configurations", label: "Manage Configurations…", icon: "fi-rr-settings" },
-    );
-    return items;
+  buildMenuItems() {
+    return [
+      { id: "run-current-file", label: "Run Current File", icon: "fi-rr-document",
+        disabled: !this.isActionAvailable("run-current-file") },
+      { id: "run-project", label: "Run Project", icon: "fi-rr-folder-open",
+        disabled: !this.isActionAvailable("run-project") },
+      { id: "run-in-terminal", label: "Run in Terminal", icon: "fi-rr-terminal",
+        disabled: !this.isActionAvailable("run-in-terminal") },
+      { id: "select_configuration", label: "Select Configuration…", icon: "fi-rr-list",
+        separatorBefore: true, disabled: !this.isActionAvailable("select_configuration") },
+      { id: "manage_configurations", label: "Manage Configurations…", icon: "fi-rr-settings",
+        disabled: !this.isActionAvailable("manage_configurations") },
+    ];
   }
 
   /** Dispatch a menu choice. */
@@ -436,13 +347,29 @@ class ExecutionButton {
     const tasks = this.editor.runTasks;
     if (id === "select_configuration") return tasks?.selectConfiguration();
     if (id === "manage_configurations") return tasks?.manageConfigurations();
+    if (id === "run-current-file")
+      return this.startRun({ mode: ExecutionManager.MODES.PANEL, focusOutput: true });
+    if (id === "run-project") return tasks?.runProject() || false;
+    if (["stop", "restart", "restart-in-terminal"].includes(id)) {
+      const output = this.outputRunTarget();
+      if (output) {
+        if (!this.isActionAvailable(id)) return false;
+        if (id === "stop") {
+          if (output.task) return tasks.stop(output.task);
+          return output.file ? this.stopRun(output.file) : this.panel.stop({ path: output.path });
+        }
+        const mode = id === "restart-in-terminal" ? ExecutionManager.MODES.TERMINAL : null;
+        return output.task ? tasks.restart(output.task, mode) : this.restart({ mode, file: output.file });
+      }
+    }
     if (tasks?.selected) {
       const task = tasks.selected;
       switch (id) {
         case "run": return tasks.launch(task);
         case "build": case "build-and-run":
           return this.isActionAvailable(id) && tasks.launch(task, { action: id, mode: "panel" });
-        case "run-in-terminal": return tasks.launch(task, { mode: "terminal" });
+        case "run-in-terminal":
+          return this.isActionAvailable(id) && tasks.launch(task, { mode: "terminal" });
         case "stop": return tasks.stop(task);
         case "restart": return tasks.restart(task);
         case "restart-in-terminal": return tasks.restart(task, "terminal");
@@ -499,12 +426,12 @@ class ExecutionButton {
   }
 
   /** Start one captured file in the panel or terminal. */
-  async startRun({ mode, args = [], file = this.file, action = "run" }) {
+  async startRun({ mode, args = [], file = this.file, action = "run", focusOutput = false }) {
     if (!file?.path) return false;
     const manager = this.manager;
     if (!manager) return false;
     const availability = mode === ExecutionManager.MODES.TERMINAL ? "run-in-terminal" : action;
-    if (!this.isActionAvailable(availability, file)) return false;
+    if (!this.isFileActionAvailable(availability, file)) return false;
 
     // Claim the file before the first await, so a second click cannot start a
     // second process while this one is still being prepared.
@@ -560,7 +487,9 @@ class ExecutionButton {
     // calls the main process. The button does not duplicate any of that.
     await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
     this.refresh();
-    const result = await this.panel?.run?.({ args, path: file.path, ...(action === "run" ? {} : { action }) });
+    const result = await this.panel?.run?.({
+      args, path: file.path, ...(action === "run" ? {} : { action }), ...(focusOutput ? { focusOutput } : {}),
+    });
     if (result?.success === false) {
       manager.fail(file.path, {
         code: result.code || "RUN_FAILED",
@@ -614,7 +543,7 @@ class ExecutionButton {
    * wait is bounded so a process that refuses to die does not hang the button.
    */
   async restart({ mode = null, file = this.file, timeoutMs = 5000 }) {
-    if (!file?.path || !this.isActionAvailable(
+    if (!file?.path || !this.isFileActionAvailable(
       mode === ExecutionManager.MODES.TERMINAL ? "restart_in_terminal" : "restart",
       file,
     )) return false;
@@ -632,7 +561,8 @@ class ExecutionButton {
       if (!exited) return false;
     }
 
-    return this.startRun({ file, mode: previousMode, args: previousArgs, action: record.fileAction || "run" });
+    return this.startRun({ file, mode: previousMode, args: previousArgs, action: record.fileAction || "run",
+      focusOutput: this.panel?.outputTargetPath === record.path });
   }
 
   /** Wait until a file's run is no longer live. Resolves false on timeout. */

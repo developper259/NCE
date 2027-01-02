@@ -9,6 +9,15 @@ module.exports = async function taskConfigurationChecks({ argvFile, encryptionAv
   };
   const button = editor.executionButton;
   const root = editor.fileExplorer.rootPath;
+  await editor.runTasks.refresh();
+  const project = editor.runTasks.runnableProjectTasks.find((item) => item.script === "inspect config");
+  button.toggleButton.click();
+  document.querySelector('[data-action-id="run-project"]').click();
+  await wait(() => editor.quickPanel.isOpen("run-project"), "project script picker without a default script");
+  editor.quickPanel.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await wait(() => editor.runPanel?.visiblePath === editor.runTasks.key(project) &&
+    editor.runPanel.controller.state === "success", "project script started without selecting a configuration");
+  if (editor.runTasks.selected) throw new Error("The project script picker changed the active configuration");
   const manage = async (name = "") => {
     button.toggleButton.click();
     document.querySelector('[data-action-id="manage_configurations"]').click();
@@ -102,8 +111,10 @@ module.exports = async function taskConfigurationChecks({ argvFile, encryptionAv
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await wait(() => editor.runTasks.selected?.name === "Show arguments", "selected configuration");
-  if (button.configurationLabel.textContent !== "Show arguments")
-    throw new Error("The current configuration is not displayed on the Run control");
+  if (button.mainButton.textContent.trim() || button.mainButton.title !== "Run Show arguments")
+    throw new Error(`The Run control should identify the configuration in its tooltip only: ${JSON.stringify({
+      label: button.mainButton.textContent, tooltip: button.mainButton.title,
+    })}`);
   button.mainButton.click();
   await wait(() => editor.runPanel?.log.textContent.includes(`NCE_ARGV_BEGIN${JSON.stringify(args)}NCE_ARGV_END`),
     "configured process output");

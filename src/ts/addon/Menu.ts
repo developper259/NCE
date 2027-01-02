@@ -21,7 +21,6 @@ export type MenuContextAction = (typeof MENU_CONTEXT_ACTION_IDS)[number];
 type MenuShortcutAction = "run_file" | "stop_run" | "reload_window" | "lsp_code_action";
 
 export interface AppMenuContext {
-  runSelection?: "project" | "custom";
   hasActiveFile: boolean;
   canCycleTabs: boolean;
   actions: Partial<Record<MenuContextAction, boolean>>;
@@ -205,8 +204,6 @@ export class AppMenu {
 
     this.menuContext = {
       hasActiveFile: candidate.hasActiveFile,
-      ...(candidate.runSelection === "project" || candidate.runSelection === "custom"
-        ? { runSelection: candidate.runSelection } : {}),
       canCycleTabs: candidate.canCycleTabs,
       actions: { ...actions } as Partial<Record<MenuContextAction, boolean>>,
       effectiveShortcuts: effectiveShortcuts
@@ -242,16 +239,9 @@ export class AppMenu {
         if (item) {
           item.enabled = enabled;
           if (action === "build" || action === "build_and_run") item.visible = enabled;
-          if (action === "run") item.label = this.runLabel();
         }
       }
     }
-  }
-
-  private runLabel(): string {
-    if (this.menuContext.runSelection === "project") return "Run Project";
-    if (this.menuContext.runSelection === "custom") return "Run Configuration";
-    return "Run File";
   }
 
   private getMenuShortcutSignature(): string {
@@ -858,7 +848,7 @@ export class AppMenu {
         submenu: [
           {
             id: "run-file",
-            label: this.runLabel(),
+            label: "Run",
             accelerator: this.getContextualAccelerator("run_file"),
             enabled: false,
             click: () => this.executeKeybinding("run"),

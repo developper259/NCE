@@ -71,6 +71,8 @@ class KeyBinding {
       stop_run: this.control_stop_run,
       run_in_terminal: this.control_run_in_terminal,
       run: this.control_run,
+      run_current_file: () => this.editor.executionButton?.runAction?.("run-current-file") || false,
+      run_project: () => this.editor.executionButton?.runAction?.("run-project") || false,
       build: () => this.editor.executionButton?.runAction?.("build") || false,
       build_and_run: () => this.editor.executionButton?.runAction?.("build-and-run") || false,
       select_configuration: () => this.editor.executionButton?.runAction?.("select_configuration") || false,
@@ -163,6 +165,8 @@ class KeyBinding {
   }
 
   isActionEnabled(action) {
+    if (action === "run_current_file" || action === "run_project")
+      return this.editor.executionButton?.isActionAvailable?.(action.replace(/_/g, "-")) === true;
     const tabManager = this.editor.tabManager || {};
     const tabs = Array.isArray(tabManager.tabs) ? tabManager.tabs : [];
 
@@ -219,8 +223,6 @@ class KeyBinding {
       Boolean(keybindingManager.getEffectiveShortcut(action));
     return {
       hasActiveFile: activeTab?.type === "file" && Boolean(this.editor.tabManager?.activeFile),
-      ...(this.editor.runTasks?.selected
-        ? { runSelection: this.editor.runTasks.selected.provider ? "project" : "custom" } : {}),
       canCycleTabs: this.editor.tabManager?.canCycleTabs === true,
       actions,
       effectiveShortcuts: {

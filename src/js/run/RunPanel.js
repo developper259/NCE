@@ -116,6 +116,7 @@ class RunPanel {
     this.terminalPreparations = new Map();
     /** The last file the panel was asked to run, kept so it can stay visible. */
     this.lastPath = "";
+    this.outputTargetPath = "";
     /** Entry id to its rendered text node, per controller, so growth is an append. */
     this.entryNodes = new Map();
     /** True while the view should follow new output. */
@@ -245,8 +246,9 @@ class RunPanel {
     return controller;
   }
 
-  /** The path the panel is showing: the active file, or the last file run. */
+  /** The Output target can differ from the selected Run configuration. */
   get visiblePath() {
+    if (this.outputTargetPath) return this.outputTargetPath;
     const task = this.editor.runTasks?.key();
     if (task) return task;
     const active = this.editor.tabManager?.activeFile?.path;
@@ -409,6 +411,7 @@ class RunPanel {
       const expected = this.terminalPreparations.get(event.requestId);
       if (!expected || expected.key !== event.targetPath) return;
       this.terminalPreparations.delete(event.requestId);
+      this.outputTargetPath = expected.key === this.editor.runTasks?.key() ? "" : expected.key;
       this.controllerFor(expected.key).begin(expected.target, event.runId);
       this.lastPath = expected.key;
       const record = this.executionManager?.records?.get(expected.key);
@@ -530,6 +533,7 @@ class RunPanel {
     this.controllers.clear();
     this.terminalPreparations.clear();
     this.lastPath = "";
+    this.outputTargetPath = "";
     this.following = true;
     this.cleared = false;
     this.unclaimedEvents = [];
@@ -835,7 +839,7 @@ class RunPanel {
    * Unsaved changes are never silently ignored: they are resolved with the
    * save prompt first, and a cancel means the file is not run at all.
    */
-  async run({ args = [], path = null, action = "run" } = {}) {
+  async run({ args = [], path = null, action = "run", focusOutput = false } = {}) {
     const target = path || this.editor.tabManager?.activeFile?.path;
     const controller = this.controllerFor(target);
     if (controller.isLive) return { success: false, code: "ALREADY_RUNNING" };
@@ -850,7 +854,7 @@ class RunPanel {
     this.claimExecution(target, { args });
     let result;
     try {
-      result = await this.startRun({ args, path: target, action });
+      result = await this.startRun({ args, path: target, action, focusOutput });
     } catch (error) {
       controller.reset();
       this.failExecution(target, error);
@@ -874,6 +878,7 @@ class RunPanel {
   async startTask({ task, key, request }) {
     const generation = this.workspaceGeneration;
     const controller = this.controllerFor(key);
+    this.outputTargetPath = key === this.editor.runTasks?.key() ? "" : key;
     controller.begin({ name: task.name, path: "", language: task.language, task: true }, null);
     this.lastPath = key;
     this.following = true;
@@ -898,7 +903,7 @@ class RunPanel {
     return { success: true, runId: result.runId };
   }
 
-  async startRun({ args = [], path = null, action = "run" } = {}) {
+  async startRun({ args = [], path = null, action = "run", focusOutput = false } = {}) {
     const generation = this.workspaceGeneration;
     const file = path
       ? this.editor.tabManager?.tabs?.find((tab) => tab.path === path)
@@ -959,6 +964,7 @@ class RunPanel {
     };
 
     this.lastPath = file.path;
+    this.outputTargetPath = focusOutput && this.editor.runTasks?.key() ? file.path : "";
     controller.begin(snapshot, null);
     // A new run is not a cleared log: its own empty state, if it prints nothing,
     // is a result and has to say so.
@@ -1104,15 +1110,15 @@ class RunPanel {
 
   /** Stop the run of a file. The state stays Stopping until the process exits. */
   async stop({ path = null } = {}) {
-    const target = path || this.editor.tabManager?.activeFile?.path;
-    const controller = this.controllers.get(target) || this.controller;
-    const runId = controller.runId;
+    const target = path || this.visiblePath;
+    const manager = this.executionManager;
+    const controller = this.controllers.get(target);
+    const runId = controller?.runId;
     if (!runId || !controller.canStop) return false;
     const api = this.editor.api;
     if (typeof api?.stopRun !== "function") return false;
     // Say so before the call: the tab-strip control should show Stopping the
     // moment this one does, not after the process has actually exited.
-    const manager = this.executionManager;
     if (typeof manager?.markStopping === "function") manager.markStopping(target);
     try {
       return Boolean(await api.stopRun(runId));

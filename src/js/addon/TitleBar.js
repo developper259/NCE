@@ -131,7 +131,7 @@ class TitleBar {
         id: "run",
         label: "Run",
         items: [
-          ["Run File", "run", { shortcutAction: "run_file" }],
+          ["Run", "run", { shortcutAction: "run_file" }],
           ["Run in Terminal", "run_in_terminal", { shortcutAction: "run_in_terminal" }],
           ["Run with Arguments...", "run_with_arguments"],
           null,
@@ -475,8 +475,6 @@ class TitleBar {
         else if (item.dataset.needsFile === "true") item.disabled = !hasFile;
         if (item.dataset.command === "build" || item.dataset.command === "build_and_run")
           item.hidden = enabled !== true;
-        if (item.dataset.command === "run" && item.firstElementChild)
-          item.firstElementChild.textContent = this.editor.executionButton?.runLabel?.() || "Run File";
       }
     });
     this.refreshShortcuts();

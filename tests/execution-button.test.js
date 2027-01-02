@@ -287,40 +287,37 @@ test("a refused panel run leaves no run id behind", async () => {
   assert.equal(manager.record("/project/main.py").runId, null);
 });
 
-test("the idle menu offers Run, Run in Terminal, the disabled builds, and arguments", () => {
+test("the dropdown keeps the same actions and separator for each configuration and run state", () => {
   const { ExecutionButton } = load();
-  const { editor } = makeEditor();
+  const { editor, manager } = makeEditor();
+  editor.runTasks = {
+    root: "/project",
+    selected: null,
+    entries: () => [],
+    canRunProject: () => true,
+    key: () => editor.runTasks.selected?.id ?? null,
+  };
   const button = new ExecutionButton(editor);
+  const expected = [
+    ["run-current-file", "Run Current File", false],
+    ["run-project", "Run Project", false],
+    ["run-in-terminal", "Run in Terminal", false],
+    ["select_configuration", "Select Configuration…", true],
+    ["manage_configurations", "Manage Configurations…", false],
+  ];
 
-  const items = button.buildMenuItems("run");
-  const ids = items.map((item) => item.id);
-  assert.deepEqual(ids, [
-    "run",
-    "run-in-terminal",
-    "build",
-    "build-and-run",
-    "run-with-arguments",
-  ]);
+  for (const selected of [null, { id: "task:custom" }, { id: "task:npm", provider: "npm" }]) {
+    editor.runTasks.selected = selected;
+    const items = button.buildMenuItems();
+    assert.deepEqual(Array.from(items, ({ id, label, separatorBefore }) => [id, label, Boolean(separatorBefore)]), expected);
+    assert.equal(new Set(Array.from(items, ({ icon }) => icon)).size, expected.length);
+  }
 
-  const build = items.find((item) => item.id === "build");
-  const buildAndRun = items.find((item) => item.id === "build-and-run");
-  assert.equal(build.disabled, true);
-  assert.equal(buildAndRun.disabled, true);
-  assert.equal(build.badge, "Not implemented");
-  assert.equal(buildAndRun.badge, "Not implemented");
-});
-
-test("the live menu offers Stop and both restarts, and no Run", () => {
-  const { ExecutionButton } = load();
-  const { editor } = makeEditor({
-    runs: [{ path: "/project/main.py", state: "running" }],
-  });
-  const button = new ExecutionButton(editor);
-
-  const ids = button.buildMenuItems("stop").map((item) => item.id);
-  assert.deepEqual(ids, ["stop", "restart", "restart-in-terminal", "build", "build-and-run"]);
-  assert.equal(ids.includes("run"), false);
-  assert.equal(ids.includes("run-with-arguments"), false);
+  manager.record("/project/main.py").state = "running";
+  const items = button.buildMenuItems();
+  assert.equal(items.find(({ id }) => id === "run-current-file").disabled, true);
+  assert.equal(items.find(({ id }) => id === "run-project").disabled, false);
+  assert.equal(items.find(({ id }) => id === "run-in-terminal").disabled, false);
 });
 
 test("a disabled menu item is rendered, unreachable, and fires nothing", () => {
@@ -329,28 +326,46 @@ test("a disabled menu item is rendered, unreachable, and fires nothing", () => {
   const button = new ExecutionButton(editor);
   button.openMenu();
 
-  const build = button.menu.element.byAction("build");
-  assert.ok(build);
-  assert.equal(build.disabled, true);
-  assert.equal(build.getAttribute("aria-disabled"), "true");
-  assert.equal(build.getAttribute("role"), "menuitem");
+  const project = button.menu.element.byAction("run-project");
+  assert.ok(project);
+  assert.equal(project.disabled, true);
+  assert.equal(project.getAttribute("aria-disabled"), "true");
+  assert.equal(project.getAttribute("role"), "menuitem");
 
-  build.click();
+  project.click();
   assert.equal(calls.filter(([name]) => name !== "runAction.render").length, 0);
   assert.equal(button.menu.isOpen, true, "a dead item must not close the menu");
 });
 
-test("Build & Run is disabled for every language, including ones that could build", () => {
+test("the file and project actions bypass the selection while Run and Terminal use it", async () => {
   const { ExecutionButton } = load();
-  for (const language of ["python", "javascript", "cpp", "typescript"]) {
-    const { editor } = makeEditor({
-      active: fileNode({ language, name: `main.${language === "cpp" ? "cpp" : "py"}` }),
-    });
-    const button = new ExecutionButton(editor);
-    const items = button.buildMenuItems("run");
-    assert.equal(items.find((item) => item.id === "build").disabled, true, language);
-    assert.equal(items.find((item) => item.id === "build-and-run").disabled, true, language);
-  }
+  const { editor, calls, manager } = makeEditor();
+  const selected = { id: "task:custom", name: "Custom" };
+  editor.runTasks = {
+    root: "/project",
+    selected,
+    entries: () => [selected],
+    key: () => selected.id,
+    canRunProject: () => true,
+    runProject: () => calls.push(["project.run"]),
+    launch: (...args) => calls.push(["task.launch", ...args]),
+  };
+  const button = new ExecutionButton(editor);
+  await button.runAction("run-current-file");
+  await button.runAction("run-project");
+  await button.onMainClick();
+  await button.runAction("run-in-terminal");
+
+  assert.deepEqual(calls.find(([name]) => name === "panel.run"), [
+    "panel.run", { args: [], path: "/project/main.py", focusOutput: true },
+  ]);
+  assert.equal(calls.some(([name]) => name === "project.run"), true);
+  assert.deepEqual(calls.filter(([name]) => name === "task.launch"), [
+    ["task.launch", selected],
+    ["task.launch", selected, { mode: "terminal" }],
+  ]);
+  assert.equal(manager.isPathLive("/project/main.py"), true);
+  assert.equal(editor.runTasks.selected, selected);
 });
 
 test("Run in Terminal goes to the terminal launcher, not the Output panel", async () => {
@@ -484,9 +499,9 @@ test("runtime resolution keeps the menu stable but disables starts until confirm
   assert.equal(button.mainButton.disabled, true);
   button.openMenu();
   const items = Object.fromEntries(button.menu.items.map((item) => [item.id, item]));
-  assert.equal(items.run.disabled, true);
+  assert.equal(items["run-current-file"].disabled, true);
   assert.equal(items["run-in-terminal"].disabled, true);
-  assert.equal(items["run-with-arguments"].disabled, true);
+  assert.equal(items["run-with-arguments"], undefined);
 });
 
 test("an invalid Run with Arguments entry never starts a process", async () => {
@@ -662,9 +677,8 @@ test("a stopping run shows Stopping and refuses a second click", async () => {
   assert.equal(calls.some(([name]) => name === "panel.stop"), false);
 
   // Restart is refused too: the old process has not exited yet.
-  const items = button.buildMenuItems("stopping");
-  assert.equal(items.find((item) => item.id === "restart").disabled, true);
-  assert.equal(items.find((item) => item.id === "restart-in-terminal").disabled, true);
+  assert.equal(button.isActionAvailable("restart"), false);
+  assert.equal(button.isActionAvailable("restart-in-terminal"), false);
 });
 
 test("the button is hidden when no file is open", () => {
@@ -775,7 +789,7 @@ test("the arrow keys move between enabled items only", () => {
   button.openMenu();
 
   const enabled = button.menu.enabledElements();
-  assert.equal(enabled.length, 3, "run, run-in-terminal, run-with-arguments");
+  assert.equal(enabled.length, 2, "Run Current File and Run in Terminal");
 
   button.menu.handleKeyDown({ key: "ArrowDown", preventDefault() {} });
   assert.equal(button.documentActive?.dataset?.actionId, undefined);
@@ -785,10 +799,7 @@ test("the arrow keys move between enabled items only", () => {
   button.menu.handleKeyDown({ key: "ArrowDown", preventDefault() {} });
   assert.equal(enabled[1].focused, true);
 
-  // ArrowDown from the last enabled item wraps to the first, skipping the
-  // disabled Build entries in between.
-  button.menu.handleKeyDown({ key: "ArrowDown", preventDefault() {} });
-  assert.equal(enabled[2].focused, true);
+  // ArrowDown from the last enabled item wraps to the first.
   button.menu.handleKeyDown({ key: "ArrowDown", preventDefault() {} });
   assert.equal(enabled[0].focused, true);
 });
@@ -810,13 +821,14 @@ test("the menu is rebuilt on every open, so it matches the current state", () =>
   const button = new ExecutionButton(editor);
 
   button.openMenu();
-  assert.ok(button.menu.element.byAction("run"));
+  assert.equal(button.menu.element.byAction("run-current-file").disabled, false);
   button.closeMenu();
 
   manager.record("/project/main.py").state = "running";
+  manager.adoptRunId("/project/main.py", "run-1");
   button.openMenu();
-  assert.equal(button.menu.element.byAction("run"), null);
-  assert.ok(button.menu.element.byAction("stop"));
+  assert.equal(button.menu.element.byAction("run-current-file").disabled, true);
+  assert.equal(button.isActionAvailable("stop"), true);
 });
 
 test("Run stays in Checking until the active file owns a runtime answer", () => {

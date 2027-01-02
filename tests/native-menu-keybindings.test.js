@@ -312,7 +312,7 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
   const runMenu = () => appMenu.menu.items.find((entry) => entry.label === "Run").submenu;
   assert.deepEqual(JSON.parse(JSON.stringify(runMenu().map((entry) =>
     entry.type === "separator" ? null : [entry.label, entry.id]))), [
-    ["Run File", "run-file"],
+    ["Run", "run-file"],
     ["Run in Terminal", "run-in-terminal"],
     ["Run with Arguments...", "run-with-arguments"],
     null,
@@ -347,9 +347,9 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
       lsp_code_action: false,
     },
   });
-  assert.equal(item("Run File").enabled, true);
-  assert.equal(item("Run File").accelerator, undefined,
-    "Run File remains enabled when the user has no effective shortcut for it");
+  assert.equal(appMenu.menu.getMenuItemById("run-file").enabled, true);
+  assert.equal(appMenu.menu.getMenuItemById("run-file").accelerator, undefined,
+    "Run remains enabled when the user has no effective shortcut for it");
   appMenu.setMenuContext({
     hasActiveFile: true,
     canCycleTabs: false,
@@ -371,12 +371,12 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
       lsp_code_action: false,
     },
   });
-  assert.equal(item("Run File").accelerator, "CommandOrControl+R");
+  assert.equal(appMenu.menu.getMenuItemById("run-file").accelerator, "CommandOrControl+R");
   assert.equal(item("Reload Window").accelerator, undefined);
   assert.equal(item("Run in Terminal").enabled, true);
   assert.equal(item("Run with Arguments...").enabled, true);
 
-  item("Run File").click();
+  appMenu.menu.getMenuItemById("run-file").click();
   item("Run in Terminal").click();
   item("Run with Arguments...").click();
   assert.deepEqual(JSON.parse(JSON.stringify(rendererMessages.slice(-3))), [
@@ -409,7 +409,7 @@ test("native Run menu mirrors the renderer and follows per-file action state", (
   assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(0, 3).map((entry) => entry.enabled))), [false, false, false]);
   assert.deepEqual(JSON.parse(JSON.stringify(runMenu().slice(4).map((entry) => entry.enabled))),
     [true, true, true, false, false, false, false]);
-  assert.equal(item("Run File").accelerator, undefined);
+  assert.equal(appMenu.menu.getMenuItemById("run-file").accelerator, undefined);
   assert.equal(item("Reload Window").accelerator, undefined,
     "the Run/Stop shortcut remains assigned to the live file");
   assert.equal(item("Stop").accelerator, "CommandOrControl+.");
@@ -641,9 +641,9 @@ test("native menu rebuilds only when a contextual shortcut changes owner", () =>
   }), true);
   const runMenu = appMenu.menu;
   assert.notEqual(runMenu, initialMenu,
-    "the Run File item is rebuilt when it takes the Mod+R accelerator");
+    "the Run item is rebuilt when it takes the Mod+R accelerator");
   assert.ok(installed.includes(runMenu), "the active window installs the rebuilt menu");
-  assert.equal(item("Run File").accelerator, "CommandOrControl+R");
+  assert.equal(appMenu.menu.getMenuItemById("run-file").accelerator, "CommandOrControl+R");
   assert.equal(item("Reload Window").accelerator, undefined);
 
   assert.equal(appMenu.setMenuContext({
@@ -659,7 +659,7 @@ test("native menu rebuilds only when a contextual shortcut changes owner", () =>
   }), true);
   assert.notEqual(appMenu.menu, runMenu,
     "the menu is rebuilt when the run shortcut moves to Stop");
-  assert.equal(item("Run File").accelerator, undefined);
+  assert.equal(appMenu.menu.getMenuItemById("run-file").accelerator, undefined);
   assert.equal(item("Stop").accelerator, "CommandOrControl+.");
 });
 
@@ -841,10 +841,10 @@ test("native Build and configuration commands follow context and dispatch the sa
   assert.equal(item("Build").visible, false);
   assert.equal(item("Build & Run").visible, false);
   assert.equal(appMenu.setMenuContext({
-    hasActiveFile: false, canCycleTabs: false, runSelection: "project",
+    hasActiveFile: false, canCycleTabs: false,
     actions: { run: true, build: true, build_and_run: true, select_configuration: true, manage_configurations: true },
   }), true);
-  assert.equal(item("Run Project").enabled, true);
+  assert.equal(appMenu.menu.getMenuItemById("run-file").enabled, true);
   assert.equal(item("Build").visible, true);
   item("Build").click();
   item("Build & Run").click();

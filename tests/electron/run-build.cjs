@@ -21,9 +21,10 @@ module.exports = async function runBuildChecks({ native, broken, typed, terminal
     if (!item || item.disabled) throw new Error(`Run menu action unavailable: ${id}`);
     item.click();
   };
+  const command = (action) => editor.keyBindingManager.executeAction(action);
   const controller = (file) => editor.runPanel?.controllerForPath(file);
   await open(native);
-  await menu("build");
+  command("build");
   await wait(() => {
     const run = controller(native);
     if (run?.state === "error") throw new Error(`Build error: ${JSON.stringify(run.error)} ${editor.runPanel.log.textContent}`);
@@ -32,11 +33,11 @@ module.exports = async function runBuildChecks({ native, broken, typed, terminal
   if (editor.runPanel.log.textContent.includes("native program ran") ||
       !editor.runPanel.log.textContent.includes("Artifact:"))
     throw new Error("Build launched the program or did not report its artifact");
-  await menu("build-and-run");
+  command("build_and_run");
   await wait(() => controller(native)?.state === "success" &&
     editor.runPanel.log.textContent.includes("native program ran"), "Build & Run output");
   await open(broken);
-  await menu("build-and-run");
+  command("build_and_run");
   await wait(() => controller(broken)?.state === "error", "compiler failure");
   await editor.bottomPanelManager.openPanel("problems", { focus: false });
   await wait(() => Array.from(document.querySelectorAll(".problem-row"))
@@ -77,12 +78,12 @@ module.exports = async function runBuildChecks({ native, broken, typed, terminal
   await menu("run-in-terminal");
   await wait(() => editor.executionManager.records.get(terminalProgram)?.state === "running", "JavaScript PTY start");
   const oldSession = editor.executionManager.records.get(terminalProgram).runId;
-  await menu("restart-in-terminal");
+  command("restart_in_terminal");
   await wait(() => {
     const next = editor.executionManager.records.get(terminalProgram);
     return next?.state === "running" && next.runId !== oldSession;
   }, "JavaScript PTY restarted after exit");
-  await menu("stop");
+  command("stop");
   await wait(() => editor.executionManager.records.get(terminalProgram)?.state === "cancelled", "JavaScript PTY stopped");
 
   await editor.runTasks.refresh();
@@ -91,16 +92,52 @@ module.exports = async function runBuildChecks({ native, broken, typed, terminal
   const search = editor.quickPanel.input;
   search.value = "serve smoke";
   search.dispatchEvent(new Event("input", { bubbles: true }));
+  const projectRow = () => editor.quickPanel.list.querySelector('.quick-panel-item[data-item-id^="npm:"]');
+  await wait(() => projectRow()?.textContent.trim() === "npm run serve smoke", "project command without a subtitle");
   search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await wait(() => editor.runTasks.selected?.name === "npm run serve smoke", "project configuration selection");
+  if (button.mainButton.textContent.trim() || button.mainButton.getAttribute("aria-label") !== "Run npm run serve smoke")
+    throw new Error("Selecting a project task should keep the Run control icon-only and accessible");
+
+  await open(typed);
+  await wait(() => button.isActionAvailable("run-current-file"), "current file runtime");
+  const selected = editor.runTasks.selected.id;
+  const lastTypedRun = controller(typed).runId;
+  button.toggleButton.click();
+  const menuLabels = [...button.menu.element.querySelectorAll(".execution-menu-label, .execution-menu-separator")]
+    .map((item) => item.textContent || "separator");
+  if (menuLabels.join("|") !== "Run Current File|Run Project|Run in Terminal|separator|Select Configuration…|Manage Configurations…")
+    throw new Error(`Unexpected Run menu: ${menuLabels.join(" | ")}`);
+  button.closeMenu();
+  await menu("run-current-file");
+  await wait(() => controller(typed)?.runId !== lastTypedRun && controller(typed)?.state === "success" &&
+    editor.runPanel.visiblePath === typed && editor.runPanel.log.textContent.includes("compiled TypeScript ran"),
+  "current file output while a project script is selected");
+
+  await menu("run-project");
+  await wait(() => editor.runPanel.controller.state === "success" &&
+    editor.runPanel.log.textContent.includes("project entry point ran"), "default project script in Output");
+  if (editor.runTasks.selected.id !== selected) throw new Error("A fixed run changed the selected configuration");
+
+  const entry = editor.runTasks.defaultProjectTask;
+  await editor.runTasks.update({ action: "select", id: entry.id });
+  await menu("run-in-terminal");
+  await wait(() => {
+    const buffer = editor.terminalPanel?.getActiveSession()?.terminal.buffer.active;
+    return buffer && Array.from({ length: buffer.length }, (_, index) => buffer.getLine(index)?.translateToString(true))
+      .some((line) => line?.includes("project entry point ran"));
+  }, "selected project task output in the integrated terminal");
+  await wait(() => editor.executionManager.activeRecord()?.state === "success", "selected terminal task exit");
+  await editor.runTasks.update({ action: "select", id: selected });
+
   button.mainButton.click();
   await wait(() => editor.runPanel.log.textContent.includes("project-task-ready"), "npm persistent script");
   const first = editor.executionManager.activeRecord().runId;
-  await menu("restart");
+  command("restart");
   await wait(() => editor.executionManager.activeRecord()?.runId &&
       editor.executionManager.activeRecord().runId !== first &&
       editor.runPanel.log.textContent.includes("project-task-ready"), "Restart launched a new npm task");
-  await menu("stop");
+  command("stop");
   await wait(() => editor.executionManager.activeRecord()?.state === "cancelled", "npm task cancellation");
   return { selected: editor.runTasks.selected.id };
 };

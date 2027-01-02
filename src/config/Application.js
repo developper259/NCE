@@ -68,6 +68,8 @@ const USERCONFIG_KEYBINDING = [
     in_editor: false,
   },
   { action: "run", label: "Run", in_editor: false },
+  { action: "run_current_file", label: "Run Current File", in_editor: false },
+  { action: "run_project", label: "Run Project", in_editor: false },
   { action: "run_in_terminal", label: "Run in Terminal", in_editor: false },
   { action: "build", label: "Build", in_editor: false },
   { action: "build_and_run", label: "Build & Run", in_editor: false },
