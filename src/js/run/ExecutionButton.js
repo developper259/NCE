@@ -375,7 +375,8 @@ class ExecutionButton {
 
   /** Start one captured file in the panel or terminal. */
   async startRun({ mode, args = [], file = this.file, action = "run", focusOutput = false }) {
-    if (!file?.path) return false;
+    const target = file?.path;
+    if (!target) return false;
     const manager = this.manager;
     if (!manager) return false;
     const availability = mode === ExecutionManager.MODES.TERMINAL ? "run-in-terminal" : action;
@@ -383,8 +384,8 @@ class ExecutionButton {
 
     // Claim the file before the first await, so a second click cannot start a
     // second process while this one is still being prepared.
-    manager.claim(file.path, { mode, args });
-    const record = manager.records.get(file.path);
+    manager.claim(target, { mode, args });
+    const record = manager.records.get(target);
     if (record) record.fileAction = action;
 
     if (mode === ExecutionManager.MODES.TERMINAL) {
@@ -402,8 +403,9 @@ class ExecutionButton {
           reason: error?.message || "The program could not be launched.",
         };
       }
+      if (manager.records.get(target) !== record) return false;
       if (!result?.success) {
-        manager.fail(file.path, {
+        manager.fail(target, {
           code: result?.code || "LAUNCH_FAILED",
           message: result?.reason || "The program could not be launched.",
           title: "Cannot run this file",
@@ -415,7 +417,7 @@ class ExecutionButton {
       // work from. A success with no id would show Stop with nothing to stop
       // it by, so it is treated as a failed launch instead.
       if (typeof result.sessionId !== "string" || !result.sessionId) {
-        manager.fail(file.path, {
+        manager.fail(target, {
           code: "NO_SESSION",
           message: "A terminal session could not be started.",
           title: "Cannot run this file",
@@ -423,8 +425,7 @@ class ExecutionButton {
         this.refresh();
         return false;
       }
-      if (manager.records.get(file.path) !== record) return false;
-      manager.terminalStarted(file.path, result.sessionId);
+      manager.terminalStarted(target, result.sessionId);
       this.refresh();
       return result;
     }
@@ -432,12 +433,14 @@ class ExecutionButton {
     // The Output panel owns the run: it asks about unsaved changes, saves, and
     // calls the main process. The button does not duplicate any of that.
     await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
+    if (manager.records.get(target) !== record) return false;
     this.refresh();
     const result = await this.panel?.run?.({
-      args, path: file.path, ...(action === "run" ? {} : { action }), ...(focusOutput ? { focusOutput } : {}),
+      args, path: target, ...(action === "run" ? {} : { action }), ...(focusOutput ? { focusOutput } : {}),
     });
+    if (manager.records.get(target) !== record) return false;
     if (result?.success === false) {
-      manager.fail(file.path, {
+      manager.fail(target, {
         code: result.code || "RUN_FAILED",
         message: result.reason || "The file could not be started.",
         title: "Cannot run this file",
@@ -447,7 +450,7 @@ class ExecutionButton {
     // record keeps the null id claim() left behind, every event from the main
     // process is dropped as unknown, and the button stays on Starting forever.
     if (result?.success && result.runId)
-      manager.adoptRunId(file.path, result.runId);
+      manager.adoptRunId(target, result.runId);
     this.refresh();
     return result;
   }

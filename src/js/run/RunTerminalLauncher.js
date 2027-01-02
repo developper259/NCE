@@ -40,22 +40,23 @@ class RunTerminalLauncher {
     if (described.builds || !this.editor.runPanel)
       await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
     const output = this.editor.runPanel;
-    if (described.builds) {
-      if (!output) return { success: false, code: "UNAVAILABLE", reason: "The Output panel is unavailable." };
-      if ((await output.resolveUnsavedChanges(target)) === "cancel")
-        return { success: false, code: "CANCELLED", reason: "The build was cancelled." };
-    }
-    if (root !== this.editor.fileExplorer?.rootPath)
+    const generation = output?.workspaceGeneration;
+    const isCurrent = () => root === this.editor.fileExplorer?.rootPath &&
+      generation === output?.workspaceGeneration && target.path === request.target;
+    if (target.isSaved === false && (!output ||
+        await output.resolveUnsavedChanges(target, isCurrent) === "cancel"))
+      return { success: false, code: "CANCELLED", reason: "The run was cancelled." };
+    if (!isCurrent())
       return { success: false, code: "WORKSPACE_CHANGED" };
     request.requestId = output?.prepareTerminalTask(target.path, {
       name: target.name, path: target.path, language: described.language, task: true,
     });
     try {
-      return await this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun);
+      return await this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun, isCurrent);
     } finally { if (request.requestId) output.forgetTerminalTask(request.requestId); }
   }
 
-  async launchProgram(request, label, start) {
+  async launchProgram(request, label, start, isCurrent = () => true) {
     const panelManager = this.editor.bottomPanelManager;
     if (typeof panelManager?.openPanel !== "function")
       return { success: false, code: "TERMINAL_UNAVAILABLE", reason: "The terminal panel is unavailable." };
@@ -87,6 +88,8 @@ class RunTerminalLauncher {
       reportError: false,
       returnRecord: true,
       createSession: async ({ cols, rows, workspaceKey }) => {
+        if (!isCurrent())
+          return { success: false, error: { code: "CANCELLED", message: "The run was cancelled." } };
         try {
           return await start(request, { cols, rows }, workspaceKey);
         } catch (error) {

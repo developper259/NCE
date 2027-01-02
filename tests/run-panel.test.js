@@ -158,7 +158,7 @@ function setup({ file, root = "/project", api = {} } = {}) {
   const globals = loadGlobals(
     ["src/js/core/Path.js", "src/js/run/RunController.js", "src/js/run/RunPanel.js"],
     "RunPanel",
-    { document, window: {} },
+    { document, window: {}, crypto: require("node:crypto") },
   );
   const tabs = file ? [file] : [];
   let activeFile = file;
@@ -1538,4 +1538,57 @@ test("the panel subscribes once and unsubscribes on destroy", () => {
   assert.equal(subscriptions, 1);
   panel.destroy();
   assert.equal(unsubscribed, 1);
+});
+
+test("project and terminal launches resolve dirty workspace files and retain the captured file", async () => {
+  const active = fileNode({ isSaved: false });
+  const second = fileNode({ id: 2, name: "second.py", path: "/project/second.py", isSaved: false });
+  const external = fileNode({ id: 3, name: "external.py", path: "/other/external.py", isSaved: false });
+  const { editor, panel } = harness({ file: active });
+  editor.tabManager.tabs.push(second, external);
+  const { RunTasksUI, ExecutionManager } = loadGlobals(
+    ["src/js/core/Path.js", "src/js/run/ExecutionManager.js", "src/js/run/RunTasksUI.js"],
+    "({ RunTasksUI, ExecutionManager })", { window: {} },
+  );
+  editor.executionManager = new ExecutionManager(editor);
+  editor.runPanel = panel;
+  editor.bottomPanelManager = { openPanel: async () => true };
+  const prompts = [];
+  editor.savePopupManager = { async confirmClose(id) {
+    prompts.push(id);
+    editor.tabManager.activeFile = external;
+    return id === active.id ? "save" : "dontSave";
+  } };
+  editor.tabManager.saveFileOnce = async (file) => { file.isSaved = true; return true; };
+  const requests = [];
+  panel.startTask = async ({ request }) => { requests.push(request); return { success: true }; };
+  editor.runTerminalLauncher = { async launchProgram(request) {
+    requests.push(request);
+    return { success: true, sessionId: "pty-test" };
+  } };
+  const tasks = new RunTasksUI(editor);
+  tasks.root = "/project";
+  for (const mode of ["panel", "terminal"]) {
+    editor.tabManager.activeFile = active;
+    active.isSaved = false;
+    assert.equal((await tasks.launch({ id: mode, name: "Task" }, { mode })).success, true);
+    assert.equal(active.isSaved, true);
+    assert.equal(second.isSaved, false);
+  }
+  assert.deepEqual(prompts, [1, 2, 1, 2]);
+  assert.deepEqual(requests.map((request) => request.file), [active.path, active.path]);
+});
+
+test("workspace switches during saving prevent a build launch", async () => {
+  const file = fileNode({ isSaved: false });
+  const { editor, panel, calls } = harness({ file });
+  editor.savePopupManager = { confirmClose: async () => "save" };
+  editor.tabManager.saveFileOnce = async () => {
+    editor.fileExplorer.rootPath = "/different";
+    panel.activateWorkspace("different", "/different");
+    file.isSaved = true;
+    return true;
+  };
+  assert.equal((await panel.run({ action: "build-and-run" })).success, false);
+  assert.deepEqual(calls, []);
 });

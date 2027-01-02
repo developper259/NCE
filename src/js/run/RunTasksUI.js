@@ -186,36 +186,41 @@ class RunTasksUI {
 
   async launch(task = this.selected, {
     mode = task?.build ? "panel" : task?.mode || "panel", args = [], action = "run", focusOutput = false,
+    file = this.editor.tabManager?.activeFile?.path,
   } = {}) {
     const root = this.root;
     const key = this.key(task);
     const manager = this.editor.executionManager;
     if (!root || !key || manager.isPathLive(key)) return false;
     const generation = this.generation;
-    const file = this.editor.tabManager?.activeFile?.path;
+    const candidates = (this.editor.tabManager?.files || this.editor.tabManager?.tabs || [])
+      .filter((tab) => tab.path && tab.isSaved === false && NCEPath.isInside(tab.path, root));
     manager.claim(key, { mode, args });
     const owner = manager.records.get(key);
     owner.action = action;
+    owner.contextFile = file;
+    const isCurrent = () => this.generation === generation && this.root === root &&
+      manager.records.get(key) === owner && owner.state !== ExecutionManager.STATES.CANCELLED;
     let result;
     try {
-      if (mode === "terminal") {
-        await this.editor.bottomPanelManager.openPanel("run", { focus: false });
-        if (generation !== this.generation) return false;
-        const output = this.editor.runPanel;
+      await this.editor.bottomPanelManager.openPanel("run", { focus: false });
+      if (generation !== this.generation) return false;
+      const output = this.editor.runPanel;
+      if (!isCurrent() || (candidates.length && await output.resolveUnsavedChanges(candidates, isCurrent) === "cancel")) {
+        result = { success: false, code: "CANCELLED" };
+      } else if (mode === "terminal") {
         const requestId = output.prepareTerminalTask(key, { name: task.name, task: true, language: task.language });
         try {
           result = await this.editor.runTerminalLauncher.launchProgram(
             { workspaceRoot: root, id: task.id, file, args, action, requestId }, task.name,
-            this.editor.api.startConfiguredTaskTerminal,
+            this.editor.api.startConfiguredTaskTerminal, isCurrent,
           );
         } finally { output.forgetTerminalTask(requestId); }
         if (result?.success && this.generation === generation) {
           manager.terminalStarted(key, result.sessionId);
         }
       } else {
-        await this.editor.bottomPanelManager.openPanel("run", { focus: false });
-        if (generation !== this.generation) return false;
-        result = await this.editor.runPanel.startTask({
+        result = await output.startTask({
           task, key, focusOutput, request: { workspaceRoot: root, id: task.id, file, args, action, mode },
         });
       }
@@ -242,7 +247,7 @@ class RunTasksUI {
     }
     if (generation !== this.generation) return false;
     return this.launch(task, { mode: overrideMode || record?.mode, args: record?.args, action: record?.action,
-      focusOutput: this.editor.runPanel?.outputTargetPath === key });
+      file: record?.contextFile, focusOutput: this.editor.runPanel?.outputTargetPath === key });
   }
 
   destroy() {

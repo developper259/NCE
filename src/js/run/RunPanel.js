@@ -814,29 +814,22 @@ class RunPanel {
    *
    * Returns "proceed" when the run may continue, or "cancel" when it may not.
    */
-  async resolveUnsavedChanges(file) {
-    if (file.isSaved !== false) return "proceed";
-
-    const popup = this.editor.savePopupManager;
-    if (typeof popup?.confirmClose !== "function") {
-      // Without the prompt there is no way to ask, and running a buffer the
-      // disk does not have would execute something other than what is shown.
-      return "cancel";
+  async resolveUnsavedChanges(files, isCurrent = () => true) {
+    for (const file of Array.isArray(files) ? files : [files]) {
+      if (!isCurrent()) return "cancel";
+      if (file?.isSaved !== false) continue;
+      const popup = this.editor.savePopupManager;
+      if (typeof popup?.confirmClose !== "function") return "cancel";
+      try {
+        const choice = await popup.confirmClose(file.id);
+        if (!isCurrent()) return "cancel";
+        if (choice === "dontSave") continue;
+        if (choice !== "save" || !await this.saveFile(file)) return "cancel";
+      } catch {
+        return "cancel";
+      }
     }
-
-    let choice;
-    try {
-      choice = await popup.confirmClose(file.id);
-    } catch {
-      return "cancel";
-    }
-
-    if (choice === "save") {
-      const saved = await this.saveFile(file);
-      return saved ? "proceed" : "cancel";
-    }
-    if (choice === "dontSave") return "proceed";
-    return "cancel";
+    return isCurrent() ? "proceed" : "cancel";
   }
 
   /**
@@ -942,7 +935,9 @@ class RunPanel {
 
     // Resolve the dirty buffer before anything else: Save writes it, Don't Save
     // runs the file as it is on disk, Cancel aborts without starting.
-    if ((await this.resolveUnsavedChanges(file)) === "cancel") {
+    const isCurrent = () => this.workspaceGeneration === generation && this.editor.fileExplorer?.rootPath === root;
+    const capturedPath = file.path;
+    if ((await this.resolveUnsavedChanges(file, isCurrent)) === "cancel" || !isCurrent() || file.path !== capturedPath) {
       controller.reset();
       this.render();
       return {
