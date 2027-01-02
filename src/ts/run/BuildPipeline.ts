@@ -1,7 +1,7 @@
 import type { CompilerFormat } from "./CompilerDiagnostics";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
-import { TaskError, type TaskCommand } from "./TaskExecution";
+import { TaskError, type TaskCommand, type TaskLifetime } from "./TaskExecution";
 
 export interface BuildArtifact {
   file: string;
@@ -19,7 +19,7 @@ export interface TaskStep {
   command: TaskCommand | (() => Promise<TaskCommand>);
   prepareArtifact?: () => Promise<ArtifactCheck>;
   outputPath?: string;
-  persistent?: boolean;
+  lifetime?: TaskLifetime;
   timeoutMs?: number;
   diagnostics?: CompilerFormat;
 }

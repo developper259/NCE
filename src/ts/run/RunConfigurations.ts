@@ -4,7 +4,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { MAX_ARGUMENTS, MAX_ARGUMENT_BYTES } from "./RunArguments";
 import { dependencyOrder } from "./BuildPipeline";
-import { TaskError, type TaskMode } from "./TaskExecution";
+import { TaskError, taskLifetimes, taskPurposes, type TaskLifetime, type TaskMode, type TaskPurpose } from "./TaskExecution";
 
 type SecretStorage = Pick<typeof safeStorage, "isEncryptionAvailable" | "encryptString" | "decryptString"> & {
   getSelectedStorageBackend?: () => string;
@@ -21,6 +21,8 @@ export interface RunConfiguration {
   mode: TaskMode;
   before: string | null;
   build?: boolean;
+  purpose?: TaskPurpose;
+  lifetime?: TaskLifetime;
   artifact?: string;
   artifactPolicy?: "fresh" | "build-verified";
   timeoutMs?: number;
@@ -69,6 +71,8 @@ export function readConfiguration(input: unknown): RunConfiguration {
       !record(input.environment) || Object.keys(input.environment).length > 32 ||
       (input.mode !== "panel" && input.mode !== "terminal") ||
       (input.build !== undefined && typeof input.build !== "boolean") ||
+      (input.purpose !== undefined && !taskPurposes.some((purpose) => purpose === input.purpose)) ||
+      (input.lifetime !== undefined && !taskLifetimes.some((lifetime) => lifetime === input.lifetime)) ||
       (input.artifact !== undefined && (!boundedText(input.artifact, 4096) || !input.artifact)) ||
       (input.artifactPolicy !== undefined && (!input.artifact ||
         (input.artifactPolicy !== "fresh" && input.artifactPolicy !== "build-verified"))) ||
@@ -93,7 +97,9 @@ export function readConfiguration(input: unknown): RunConfiguration {
     id: input.id, name: input.name.trim(), executable: input.executable, args: [...input.args],
     ...(typeof input.projectTask === "string" ? { projectTask: input.projectTask } : {}),
     cwd: input.cwd, environment: { ...environment }, mode: input.mode, before: input.before,
-    ...(input.build === true ? { build: true } : {}),
+    ...(input.purpose === "build" || (input.build === true && input.purpose === undefined) ? { build: true } : {}),
+    ...(input.purpose !== undefined ? { purpose: input.purpose as TaskPurpose } : {}),
+    ...(input.lifetime !== undefined ? { lifetime: input.lifetime as TaskLifetime } : {}),
     ...(typeof input.artifact === "string" ? { artifact: input.artifact } : {}),
     ...(input.artifactPolicy === "build-verified" ? { artifactPolicy: input.artifactPolicy } : {}),
     ...(typeof input.timeoutMs === "number" ? { timeoutMs: input.timeoutMs } : {}),

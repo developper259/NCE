@@ -44,7 +44,7 @@ async function execute(t, { terminal, persistent, timeoutMs, manual }) {
   assert.equal(supervisor.spawnRun(id, {
     id, name: id, workspace, targetPath: id, origin: "workspace", kind: "custom",
     mode: terminal ? "terminal" : "panel", programArgs: [], command,
-    steps: [{ command, name: id, phase: "running", persistent, timeoutMs }],
+    steps: [{ command, name: id, phase: "running", lifetime: persistent ? "persistent" : "finite", timeoutMs }],
   }, terminal ? {
     open: async () => ({ success: true, sessionId: id }),
     ready() {},
@@ -76,6 +76,6 @@ test("npm detection leaves finite scripts finite", async (t) => {
   await fs.writeFile(path.join(workspace, "package.json"),
     JSON.stringify({ scripts: { dev: "serve", test: "test", lint: "lint", check: "check" } }));
   const tasks = await new ProjectTaskDiscovery().list(workspace);
-  assert.deepEqual(tasks.map(({ script, persistent }) => [script, persistent]),
-    [["dev", true], ["test", false], ["lint", false], ["check", false]]);
+  assert.deepEqual(tasks.map(({ script, lifetime }) => [script, lifetime]),
+    [["dev", "persistent"], ["test", "finite"], ["lint", "finite"], ["check", "finite"]]);
 });

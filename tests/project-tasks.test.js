@@ -68,3 +68,57 @@ test("npm runs a real custom script with literal arguments and stops a persisten
   assert.equal(await supervisor.stop(started.value.runId), true);
   assert.equal((await exited)?.cancelled, true);
 });
+
+test("npm suggests task purpose and lifetime separately and retains stable identifiers", async (t) => {
+  const { workspace, manifest } = await fixture(t);
+  const marker = path.join(workspace, "unexpected");
+  const scripts = {
+    build: ["build", "finite"], "build:prod": ["build", "finite"], compile: ["build", "finite"],
+    dev: ["run", "persistent"], start: ["run", "persistent"], test: ["test", "finite"],
+    lint: ["lint", "finite"], typecheck: ["check", "finite"], watch: ["custom", "persistent"],
+    "test:watch": ["test", "persistent"], "my automation": ["custom", "finite"],
+  };
+  const manifestFor = (command) => JSON.stringify({
+    scripts: Object.fromEntries(Object.keys(scripts).map((name) => [name, command])),
+  });
+  const discovery = new ProjectTaskDiscovery();
+  await fs.writeFile(manifest, manifestFor(`node -e 'require("fs").writeFileSync(${JSON.stringify(marker)}, "bad")'`));
+  const before = await discovery.list(workspace);
+  assert.deepEqual(before.map(({ script, purpose, lifetime }) => [script, [purpose, lifetime]]), Object.entries(scripts));
+  assert.deepEqual(before.filter(({ kind }) => kind === "build").map(({ script }) => script),
+    ["build", "build:prod", "compile"]);
+  await fs.writeFile(manifest, manifestFor("echo updated"));
+  const after = await discovery.list(workspace);
+  assert.deepEqual(after.map(({ id }) => id), before.map(({ id }) => id));
+  await assert.rejects(fs.access(marker), { code: "ENOENT" });
+});
+
+test("saved configurations can override npm purpose and lifetime without changing the discovered task", async (t) => {
+  const { RunConfigurationStore } = require("../dist/ts/run/RunConfigurations");
+  const { workspace, manifest } = await fixture(t);
+  await fs.writeFile(manifest, '{"scripts":{"dev":"node server.cjs"}}');
+  const [task] = await new ProjectTaskDiscovery().list(workspace);
+  const store = new RunConfigurationStore(workspace);
+  const base = { name: "One-shot build", executable: "", projectTask: task.id, cwd: workspace,
+    mode: "panel", environment: {}, before: null, args: [] };
+  await store.update(workspace, { action: "save", configuration: { ...base, id: "legacy" } });
+  await store.update(workspace, { action: "save", configuration: {
+    ...base, id: "override", purpose: "build", lifetime: "finite", timeoutMs: 200,
+  } });
+  const data = await store.load(workspace);
+  assert.equal(data.configurations[0].build, undefined);
+  assert.equal(data.configurations[1].build, true);
+  assert.equal(data.configurations[1].lifetime, "finite");
+  assert.equal(task.purpose, "run");
+  assert.equal(task.lifetime, "persistent");
+
+  const supervisor = new RunProcessSupervisor({ app: { runConfigurations: store },
+    watcher: { getWatchedPath: () => workspace } }, { handle() {} });
+  t.after(() => supervisor.dispose());
+  const request = { workspaceRoot: workspace, id: "override", action: "build" };
+  const plan = await supervisor.withConfiguredPlan(request, false, (resolved) => resolved);
+  assert.equal(plan.purpose, "build");
+  assert.equal(plan.steps[0].lifetime, "finite");
+  assert.equal(plan.steps[0].timeoutMs, 200);
+  assert.equal(plan.steps[0].phase, "building");
+});

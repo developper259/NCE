@@ -97,7 +97,20 @@ class RunConfigurationDialog {
     ]);
     this.artifactPolicy.disabled = !this.artifact.value;
     this.artifact.addEventListener("input", () => { this.artifactPolicy.disabled = !this.artifact.value; });
+    this.purpose = this.select("purpose", task?.purpose, [
+      ["run", "Run"], ["build", "Build"], ["test", "Test"], ["lint", "Lint"],
+      ["check", "Check"], ["custom", "Custom"],
+    ], { empty: "Automatic" });
+    this.lifetime = this.select("lifetime", task?.lifetime, [
+      ["finite", "Finite"], ["persistent", "Persistent"],
+    ], { empty: "Automatic" });
+    this.purpose.addEventListener("change", () => { this.build.checked = this.purpose.value === "build"; });
+    this.build.addEventListener("change", () => {
+      if (this.build.checked && this.purpose.value) this.purpose.value = "build";
+      else if (!this.build.checked && this.purpose.value === "build") this.purpose.value = "";
+    });
     options.append(this.field("Expected artifact", this.artifact), this.field("Artifact validation", this.artifactPolicy),
+      this.field("Task purpose", this.purpose), this.field("Task lifetime", this.lifetime),
       this.field("Timeout (ms)", this.timeout));
     advanced.append(summary, options);
     body.append(columns, advanced);
@@ -340,6 +353,8 @@ class RunConfigurationDialog {
       before: this.before.value || null,
       build: this.build.checked,
       ...(this.usesProject ? { projectTask: this.project.value } : {}),
+      ...(this.purpose.value ? { purpose: this.purpose.value } : {}),
+      ...(this.lifetime.value ? { lifetime: this.lifetime.value } : {}),
       ...(this.artifact.value ? { artifact: this.artifact.value,
         ...(this.artifactPolicy.value === "build-verified" ? { artifactPolicy: this.artifactPolicy.value } : {}) } : {}),
       ...(this.timeout.value ? { timeoutMs: this.timeout.valueAsNumber } : {}),

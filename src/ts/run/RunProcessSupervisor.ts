@@ -316,7 +316,7 @@ export class RunProcessSupervisor {
     if (!checked.ok) throw new TaskError(checked.error.code, checked.error.message);
     return {
       ...task, id: `task:${workspace}:${task.id}`, targetPath: `task:${task.id}`,
-      workspace, mode, programArgs, persistent: task.persistent,
+      workspace, mode, programArgs, lifetime: task.lifetime,
       command: { runtime, args, cwd: workspace },
     };
   }
@@ -327,20 +327,17 @@ export class RunProcessSupervisor {
     file: string | undefined,
     mode: TaskPlan["mode"],
     extraArgs: string[],
-    tasks: ProjectTask[],
+    project: ProjectTask | undefined,
   ): Promise<TaskPlan> {
     const expand = (value: string) => substitute(value, { workspaceRoot: workspace, file });
     const cwd = await this.workspacePath(workspace, expand(config.cwd), "directory");
     const programArgs = [...config.args.map(expand), ...extraArgs];
-    const project = tasks.find((task) => task.id === config.projectTask);
     let command: TaskPlan["command"];
-    let persistent = false;
     if (config.projectTask) {
       if (!project || cwd !== workspace)
         throw new TaskError("TASK_NOT_FOUND", "Select an available project script and use the workspace root as its working directory.");
       const plan = await this.projectPlan(project, workspace, mode, programArgs);
       ({ command } = plan);
-      persistent = Boolean(plan.persistent);
     } else {
       const executable = expand(config.executable);
       const runtime = await this.runtimes.resolveExecutable(executable);
@@ -364,7 +361,7 @@ export class RunProcessSupervisor {
     ]);
     return {
       id: `task:${workspace}:${config.id}`, name: config.name, kind: "custom", origin: "workspace",
-      workspace, targetPath: `task:${config.id}`, mode, programArgs, persistent,
+      workspace, targetPath: `task:${config.id}`, mode, programArgs,
       command: { ...command, env, sensitiveValues: values.map(([, value]) => value) },
     };
   }
@@ -425,11 +422,13 @@ export class RunProcessSupervisor {
         const steps: TaskStep[] = [];
         for (const item of chain) {
           const isBuild = item.id !== config.id || action === "build" || Boolean(item.build);
-          const resolveItem = () => this.customPlan(item, workspace, file, mode, item === config ? extraArgs : [], tasks);
+          const projectTask = tasks.find((task) => task.id === item.projectTask);
+          const lifetime = item.lifetime ?? (isBuild ? "finite" : projectTask?.lifetime);
+          const resolveItem = () => this.customPlan(item, workspace, file, mode, item === config ? extraArgs : [], projectTask);
           if (!isBuild && steps.length) {
             steps.push({ name: item.name, phase: "running",
               command: async () => (await resolveItem()).command,
-              persistent: tasks.find((task) => task.id === item.projectTask)?.persistent, timeoutMs: item.timeoutMs });
+              lifetime, timeoutMs: item.timeoutMs });
             continue;
           }
           const resolved = await resolveItem();
@@ -438,13 +437,14 @@ export class RunProcessSupervisor {
           steps.push({ name: item.name, phase: isBuild ? "building" : "running", command: resolved.command,
             outputPath: artifactPath ? await artifactOutputPath(workspace, artifactPath) : undefined,
             prepareArtifact: artifactPath ? () => freshArtifact(workspace, artifactPath, item.artifactPolicy) : undefined,
-            persistent: !isBuild && resolved.persistent, timeoutMs: item.timeoutMs });
+            lifetime, timeoutMs: item.timeoutMs });
         }
         const first = steps[0].command;
         if (typeof first === "function") throw new TaskError("INVALID_CONFIGURATION", "The first task needs an executable.");
         plan = {
           id: key, name: config.name, kind: action === "build" || config.build ? "build" :
             config.before ? "build-and-run" : "custom",
+          purpose: config.purpose ?? (config.build ? "build" : tasks.find((task) => task.id === config.projectTask)?.purpose),
           targetPath: `task:${config.id}`, origin: "workspace", workspace, mode, programArgs: extraArgs,
           command: first, steps,
         };
@@ -900,7 +900,7 @@ export class RunProcessSupervisor {
   ): RunStartResult {
     const steps: TaskStep[] = plan.steps ?? [{
       name: plan.name, phase: plan.kind === "build" ? "building" : "running", command: plan.command,
-      persistent: plan.persistent,
+      lifetime: plan.lifetime,
     }];
     const builds = steps.filter((step) => step.phase === "building");
     let buildAccess: ActiveRun["buildAccess"];
@@ -1002,7 +1002,7 @@ export class RunProcessSupervisor {
   }
 
   private armStepTimeout(run: ActiveRun, step: TaskStep): void {
-    const duration = step.timeoutMs ?? (step.persistent ? undefined : DEFAULT_TIMEOUT_MS);
+    const duration = step.timeoutMs ?? (step.lifetime === "persistent" ? undefined : DEFAULT_TIMEOUT_MS);
     if (duration === undefined) return;
     run.timeoutTimer = setTimeout(() => {
       if (run.settled || run.state === "stopping") return;

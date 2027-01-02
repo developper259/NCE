@@ -1,20 +1,32 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { record } from "./RunConfigurations";
-import type { TaskIdentity } from "./TaskExecution";
+import type { TaskIdentity, TaskLifetime, TaskPurpose } from "./TaskExecution";
 
 export interface ProjectTask extends TaskIdentity {
   kind: "run-project" | "build";
   origin: "project";
   provider: string;
   script: string;
-  persistent: boolean;
+  purpose: TaskPurpose;
+  lifetime: TaskLifetime;
 }
 
 interface TaskProvider {
   id: string;
   manifest: string;
   discover(raw: unknown): ProjectTask[];
+}
+
+const npmPurposes: ReadonlyMap<string, TaskPurpose> = new Map([
+  ["build", "build"], ["compile", "build"], ["dev", "run"], ["start", "run"],
+  ["test", "test"], ["lint", "lint"], ["typecheck", "check"],
+]);
+
+function suggestNpmTraits(name: string): Pick<ProjectTask, "purpose" | "lifetime"> {
+  const segments = name.toLowerCase().split(":");
+  const purpose = npmPurposes.get(segments[0]) ?? "custom";
+  return { purpose, lifetime: purpose === "run" || segments.includes("watch") ? "persistent" : "finite" };
 }
 
 const npm: TaskProvider = {
@@ -26,11 +38,12 @@ const npm: TaskProvider = {
       if (!name || Buffer.byteLength(name) > 160 || /[\x00-\x1f\x7f]/.test(name) ||
           typeof script !== "string" || !script.trim()) return [];
       const command = name === "start" || name === "test" ? name : `run ${name}`;
+      const traits = suggestNpmTraits(name);
       return [{
         id: `npm:${Buffer.from(name).toString("base64url")}`,
         name: `npm ${command}`, origin: "project" as const, language: "javascript",
-        kind: name === "build" ? "build" as const : "run-project" as const,
-        provider: "npm", script: name, persistent: /^(dev|start|watch)(:|$)/.test(name),
+        kind: traits.purpose === "build" ? "build" as const : "run-project" as const,
+        provider: "npm", script: name, ...traits,
       }];
     });
   },
