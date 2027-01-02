@@ -18,7 +18,7 @@ import {
 } from "./RuntimeResolver";
 import { record, requiresWorkspaceFile, substitute, type RunConfiguration } from "./RunConfigurations";
 import { fileBuildStrategies, fileBuildStrategy, type FileBuildContext } from "./FileBuildStrategies";
-import { artifactOutputPath, dependencyOrder, freshArtifact, type TaskStep } from "./BuildPipeline";
+import { artifactOutputPath, consumedArtifacts, dependencyOrder, freshArtifact, type BuildArtifact, type TaskStep } from "./BuildPipeline";
 import { ProjectTaskDiscovery, npmTaskArguments, type ProjectTask } from "./ProjectTasks";
 import { BuildOutputGuard } from "./BuildOutputGuard";
 import { TaskOutputRedactor } from "./TaskOutput";
@@ -113,7 +113,7 @@ interface ActiveRun {
     opening?: boolean;
   };
   buildAccess?: ReturnType<BuildOutputGuard["acquire"]>;
-  builtArtifacts: string[];
+  builtArtifacts: Map<string, BuildArtifact>;
   cleanup?: (success: boolean) => Promise<void>;
   state: RunState;
   startedAt: number;
@@ -418,7 +418,7 @@ export class RunProcessSupervisor {
             substitute(item.artifact, { workspaceRoot: workspace, file })) : undefined;
           steps.push({ name: item.name, phase: isBuild ? "building" : "running", command: resolved.command,
             outputPath: artifactPath ? await artifactOutputPath(workspace, artifactPath) : undefined,
-            prepareArtifact: artifactPath ? () => freshArtifact(workspace, artifactPath) : undefined,
+            prepareArtifact: artifactPath ? () => freshArtifact(workspace, artifactPath, item.artifactPolicy) : undefined,
             persistent: !isBuild && resolved.persistent, timeoutMs: item.timeoutMs });
         }
         const first = steps[0].command;
@@ -893,7 +893,7 @@ export class RunProcessSupervisor {
     const run: ActiveRun = {
       id: runId, taskId: plan.id, child: null, terminal, workspace: plan.workspace,
       generation: this.workspaceGeneration, diagnosticDocuments: new Map(),
-      buildAccess, builtArtifacts: [],
+      buildAccess, builtArtifacts: new Map(),
       cleanup: async (success) => {
         if (!plan.cleanup) return;
         const previous = this.retainedBuilds.get(plan.id);
@@ -987,8 +987,10 @@ export class RunProcessSupervisor {
     const step = steps[index];
     const command = typeof step.command === "function" ? await step.command() : step.command;
     const artifactCheck = step.prepareArtifact ? await step.prepareArtifact() : undefined;
+    const consumed = step.phase === "running" && run.builtArtifacts.size
+      ? await consumedArtifacts(run.builtArtifacts.values(), command) : [];
     if (run.cancelled || run.settled || this.disposed) return;
-    if (step.phase === "running") run.buildAccess?.beginRun(run.builtArtifacts);
+    if (step.phase === "running") run.buildAccess?.beginRun(consumed);
     const { runtime, args, cwd, env, sensitiveValues } = command;
     run.compiler = step.diagnostics ? {
       stdout: new CompilerOutput(step.diagnostics, cwd), stderr: new CompilerOutput(step.diagnostics, cwd),
@@ -1053,8 +1055,8 @@ export class RunProcessSupervisor {
           const artifact = await artifactCheck?.validate();
           if (run.settled || run.cancelled) return;
           if (artifact) {
-            run.builtArtifacts.push(artifact);
-            this.emit({ type: "system", runId: run.id, text: `Artifact: ${artifact}` });
+            run.builtArtifacts.set(this.taskKey(artifact.file), artifact);
+            this.emit({ type: "system", runId: run.id, text: `Artifact: ${artifact.file}` });
           }
           if (index + 1 < steps.length) {
             await this.executeStep(run, steps, index + 1);

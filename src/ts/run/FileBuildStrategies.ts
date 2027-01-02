@@ -1,4 +1,4 @@
-import { freshArtifact, workspaceAncestors } from "./BuildPipeline";
+import { captureArtifact, freshArtifact, workspaceAncestors } from "./BuildPipeline";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -96,16 +96,23 @@ const typescript: FileBuildStrategy = {
         const result = JSON.parse(await fs.readFile(manifest, "utf8")) as { program?: string; outputs: string[] };
         return result;
       };
+      const programOutput = async () => {
+        const { program } = await readOutputs();
+        if (!program)
+          throw new TaskError("ARTIFACT_NOT_PRODUCED", "The compiler did not produce the JavaScript entry point.");
+        return program;
+      };
       return {
         command, cleanup, sharedBuild: Boolean(config),
         steps: [
-          { name: "TypeScript", phase: "building", command, diagnostics: "typescript" },
+          { name: "TypeScript", phase: "building", command, diagnostics: "typescript",
+            prepareArtifact: context.run ? async () => ({
+              validate: async () => captureArtifact(config ? context.workspace : scratch, await programOutput()),
+            }) : undefined },
           ...(context.run ? [{
             name: path.basename(context.source), phase: "running" as const,
             command: async () => {
-              const { program } = await readOutputs();
-              if (!program || !(await fs.lstat(program).catch(() => null))?.isFile())
-                throw new TaskError("ARTIFACT_NOT_PRODUCED", "The compiler did not produce the JavaScript entry point.");
+              const program = await programOutput();
               return checkedCommand({ runtime: node, cwd: context.cwd, args: [...node.prefix, program, ...context.args] });
             },
           }] : []),

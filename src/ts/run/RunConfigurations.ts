@@ -22,6 +22,7 @@ export interface RunConfiguration {
   before: string | null;
   build?: boolean;
   artifact?: string;
+  artifactPolicy?: "fresh" | "build-verified";
   timeoutMs?: number;
 }
 
@@ -69,6 +70,8 @@ export function readConfiguration(input: unknown): RunConfiguration {
       (input.mode !== "panel" && input.mode !== "terminal") ||
       (input.build !== undefined && typeof input.build !== "boolean") ||
       (input.artifact !== undefined && (!boundedText(input.artifact, 4096) || !input.artifact)) ||
+      (input.artifactPolicy !== undefined && (!input.artifact ||
+        (input.artifactPolicy !== "fresh" && input.artifactPolicy !== "build-verified"))) ||
       (input.timeoutMs !== undefined && (typeof input.timeoutMs !== "number" ||
         !Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 10 || input.timeoutMs > 30 * 60 * 1000)) ||
       !(input.before === null || (typeof input.before === "string" && ID.test(input.before))))
@@ -92,6 +95,7 @@ export function readConfiguration(input: unknown): RunConfiguration {
     cwd: input.cwd, environment: { ...environment }, mode: input.mode, before: input.before,
     ...(input.build === true ? { build: true } : {}),
     ...(typeof input.artifact === "string" ? { artifact: input.artifact } : {}),
+    ...(input.artifactPolicy === "build-verified" ? { artifactPolicy: input.artifactPolicy } : {}),
     ...(typeof input.timeoutMs === "number" ? { timeoutMs: input.timeoutMs } : {}),
   };
 }

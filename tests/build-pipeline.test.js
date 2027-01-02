@@ -155,3 +155,44 @@ test("a running program releases the build lock but retains access to its artifa
   assert.equal((await ended).cancelled, true);
   assert.equal((await otherWindow.startTask({ ...build, id: "builder" })).value.ok, true);
 });
+
+test("Run must consume an artifact from the completed build", async (t) => {
+  const fixture = await scenario(t, generate);
+  const other = path.join(fixture.root, "other.cjs");
+  await fs.writeFile(other, "process.exit(0)");
+  await fixture.write({ id: "program", name: "Run fixture", before: "builder", args: [other] });
+  const result = await run(fixture, "build-and-run");
+  assert.ok(result.events.some((event) => event.code === "ARTIFACT_MISMATCH"));
+  assert.equal(result.events.some((event) => event.phase === "running"), false);
+});
+
+test("artifact is checked again after the compiler reports it", async (t) => {
+  const fixture = await scenario(t, generate);
+  const result = await run(fixture, "build-and-run", (event) => {
+    if (event.type === "system" && event.text.startsWith("Artifact:"))
+      require("node:fs").unlinkSync(fixture.artifact);
+  });
+  assert.ok(result.events.some((event) => event.code === "ARTIFACT_CHANGED"));
+  assert.equal(result.events.some((event) => event.phase === "running"), false);
+});
+
+test("a declared build verification policy can keep an up-to-date artifact", async (t) => {
+  const fixture = await scenario(t, "");
+  await fs.writeFile(fixture.artifact, 'console.log("verified existing output")');
+  await fixture.write({ id: "builder", name: "Verify output", build: true, artifact: fixture.artifact,
+    artifactPolicy: "build-verified", args: ["-e", ""] });
+  const result = await run(fixture, "build-and-run");
+  assert.equal(result.exit.exitCode, 0);
+  assert.ok(result.events.some((event) => event.type === "output" && event.text.includes("verified existing output")));
+  await fs.rm(fixture.artifact);
+  assert.ok((await run(fixture, "build-and-run")).events.some((event) => event.code === "ARTIFACT_NOT_PRODUCED"));
+});
+
+test("generic prerequisites need no artifact, including in a chain with a declared output", async (t) => {
+  const fixture = await scenario(t, generate);
+  await fixture.write({ id: "prepare", name: "Generic prerequisite", before: "builder", args: ["-e", ""] });
+  await fixture.write({ id: "program", name: "Run fixture", before: "prepare",
+    args: [path.basename(fixture.artifact)] });
+  assert.equal((await run(fixture, "build-and-run")).exit.exitCode, 0);
+  assert.equal(await fs.readFile(fixture.marker, "utf8"), "ran");
+});

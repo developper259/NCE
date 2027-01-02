@@ -92,7 +92,13 @@ class RunConfigurationDialog {
     this.timeout.min = "10";
     this.timeout.max = "1800000";
     this.timeout.placeholder = "Default";
-    options.append(this.field("Expected artifact", this.artifact), this.field("Timeout (ms)", this.timeout));
+    this.artifactPolicy = this.select("artifactPolicy", task?.artifactPolicy ?? "fresh", [
+      ["fresh", "Require newly produced output"], ["build-verified", "Build tool verifies existing output"],
+    ]);
+    this.artifactPolicy.disabled = !this.artifact.value;
+    this.artifact.addEventListener("input", () => { this.artifactPolicy.disabled = !this.artifact.value; });
+    options.append(this.field("Expected artifact", this.artifact), this.field("Artifact validation", this.artifactPolicy),
+      this.field("Timeout (ms)", this.timeout));
     advanced.append(summary, options);
     body.append(columns, advanced);
 
@@ -334,7 +340,8 @@ class RunConfigurationDialog {
       before: this.before.value || null,
       build: this.build.checked,
       ...(this.usesProject ? { projectTask: this.project.value } : {}),
-      ...(this.artifact.value ? { artifact: this.artifact.value } : {}),
+      ...(this.artifact.value ? { artifact: this.artifact.value,
+        ...(this.artifactPolicy.value === "build-verified" ? { artifactPolicy: this.artifactPolicy.value } : {}) } : {}),
       ...(this.timeout.value ? { timeoutMs: this.timeout.valueAsNumber } : {}),
     };
   }

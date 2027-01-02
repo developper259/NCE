@@ -1,10 +1,16 @@
 import type { CompilerFormat } from "./CompilerDiagnostics";
-import { promises as fs } from "node:fs";
+import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { TaskError, type TaskCommand } from "./TaskExecution";
 
+export interface BuildArtifact {
+  file: string;
+  matches(command: TaskCommand): boolean;
+  verify(): Promise<void>;
+}
+
 export interface ArtifactCheck {
-  validate(): Promise<string>;
+  validate(): Promise<BuildArtifact>;
 }
 
 export interface TaskStep {
@@ -31,7 +37,7 @@ async function stamp(file: string): Promise<string | null> {
   if (!info) return null;
   if (!info.isFile() || info.isSymbolicLink())
     throw new TaskError("INVALID_ARTIFACT", "The expected artifact must be a regular file.");
-  return [info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+  return [info.dev, info.ino, info.size, info.mode, info.mtimeNs, info.ctimeNs].join(":");
 }
 
 /** Resolve the nearest existing parent without allowing a path outside the output root. */
@@ -53,20 +59,52 @@ export async function artifactOutputPath(root: string, expected: string): Promis
   }
 }
 
-export async function freshArtifact(root: string, expected: string): Promise<ArtifactCheck> {
-  await artifactOutputPath(root, expected);
-  const original = await stamp(expected);
+export async function captureArtifact(root: string, expected: string, original?: string | null): Promise<BuildArtifact> {
+  const resolved = await artifactOutputPath(root, expected);
+  const current = await stamp(expected);
+  if (!current || current === original)
+    throw new TaskError("ARTIFACT_NOT_PRODUCED", "This build did not produce the expected artifact.");
+  const real = await fs.realpath(expected);
+  if (!within(root, real) || path.relative(resolved, real))
+    throw new TaskError("INVALID_ARTIFACT", "The produced artifact is outside the task output folder or was redirected.");
+  try {
+    await fs.access(real, constants.R_OK);
+  } catch {
+    throw new TaskError("INVALID_ARTIFACT", "The expected artifact is not readable.");
+  }
   return {
-    async validate() {
-      const current = await stamp(expected);
-      if (!current || current === original)
-        throw new TaskError("ARTIFACT_NOT_PRODUCED", "This build did not produce the expected artifact.");
-      const real = await fs.realpath(expected);
-      if (!within(root, real))
-        throw new TaskError("INVALID_ARTIFACT", "The produced artifact is outside the task output folder.");
-      return real;
+    file: real,
+    matches({ runtime, args, cwd }) {
+      return [runtime.executablePath, ...args].some((value) => {
+        if (!value) return false;
+        const candidate = path.resolve(cwd, value);
+        return !path.relative(expected, candidate) || !path.relative(real, candidate);
+      });
+    },
+    async verify() {
+      const actual = await fs.realpath(expected).catch(() => null);
+      if (!actual || path.relative(real, actual) || await stamp(expected) !== current ||
+          !within(root, actual))
+        throw new TaskError("ARTIFACT_CHANGED", "The expected artifact was removed, replaced or moved after the build.");
     },
   };
+}
+
+export async function freshArtifact(
+  root: string, expected: string, policy: "fresh" | "build-verified" = "fresh",
+): Promise<ArtifactCheck> {
+  await artifactOutputPath(root, expected);
+  const original = await stamp(expected);
+  return { validate: () => captureArtifact(root, expected, policy === "fresh" ? original : undefined) };
+}
+
+export async function consumedArtifacts(artifacts: Iterable<BuildArtifact>, command: TaskCommand): Promise<string[]> {
+  const outputs = [...artifacts];
+  const consumed = outputs.filter((artifact) => artifact.matches(command));
+  if (outputs.length && !consumed.length)
+    throw new TaskError("ARTIFACT_MISMATCH", "Set the run executable or one of its arguments to the expected build artifact.");
+  await Promise.all(consumed.map((artifact) => artifact.verify()));
+  return consumed.map((artifact) => artifact.file);
 }
 
 export function dependencyOrder<T extends { id: string; before: string | null }>(target: T, items: readonly T[]): T[] {
