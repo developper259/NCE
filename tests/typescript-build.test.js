@@ -77,3 +77,50 @@ test("TypeScript honors tsconfig output, and noEmit or compilation errors never 
   assert.match(failed.output, /error TS2322/);
   assert.equal(failed.events.some((event) => event.phase === "running"), false);
 });
+
+for (const incrementalOption of ["incremental", "composite"]) {
+  test(`TypeScript ${incrementalOption} validates and restores JavaScript without rewriting up-to-date output`, async (t) => {
+    const fixture = await scenario(t);
+    const sourceDir = path.join(fixture.workspace, "source");
+    await fs.mkdir(sourceDir);
+    fixture.file = path.join(sourceDir, "main.ts");
+    const dep = path.join(sourceDir, "dep.ts");
+    const config = path.join(fixture.workspace, "tsconfig.json");
+    await fs.writeFile(config, JSON.stringify({
+      compilerOptions: { [incrementalOption]: true, rootDir: "source", outDir: "custom output",
+        tsBuildInfoFile: "cache/state.tsbuildinfo", target: "es2022", module: "commonjs", types: [],
+        strict: true, noEmitOnError: true },
+      include: ["source/*.ts"],
+    }));
+    const program = path.join(fixture.workspace, "custom output", "main.js");
+    const dependency = path.join(fixture.workspace, "custom output", "dep.js");
+    await fs.writeFile(dep, 'export const message: string = "original dependency";');
+    await fs.writeFile(fixture.file, 'import { message } from "./dep"; console.log(message);');
+    const first = await run(fixture, "build-and-run");
+    assert.equal(first.exit.exitCode, 0, first.output);
+    assert.match(first.output, /original dependency/);
+    const original = await fs.stat(program, { bigint: true });
+    assert.ok((await fs.stat(path.join(fixture.workspace, "cache/state.tsbuildinfo"))).isFile());
+    const second = await run(fixture, "build-and-run");
+    assert.equal(second.exit.exitCode, 0, second.output);
+    assert.match(second.output, /original dependency/);
+    assert.equal((await fs.stat(program, { bigint: true })).mtimeNs, original.mtimeNs);
+
+    await fs.writeFile(dep, 'export const message: string = "updated dependency";');
+    assert.match((await run(fixture)).output, /updated dependency/);
+    await fs.writeFile(fixture.file, 'import { message } from "./dep"; console.log("new source", message);');
+    assert.match((await run(fixture)).output, /new source updated dependency/);
+    await fs.unlink(program);
+    await fs.writeFile(dependency, 'exports.message = "tampered dependency"');
+    const recovered = await run(fixture);
+    assert.equal(recovered.exit.exitCode, 0, recovered.output);
+    assert.match(recovered.output, /new source updated dependency/);
+    assert.doesNotMatch(recovered.output, /tampered dependency/);
+
+    await fs.writeFile(dep, 'export const message: string = 42;');
+    const failed = await run(fixture);
+    assert.notEqual(failed.exit.exitCode, 0);
+    assert.match(failed.output, /TS2322/);
+    assert.equal(failed.events.some((event) => event.phase === "running"), false);
+  });
+}

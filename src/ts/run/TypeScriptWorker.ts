@@ -63,11 +63,15 @@ export function compileTypeScript(): void {
       return;
     }
     const optionsWithDefaults = { ...options, pretty: false };
-    const host = options.incremental || options.composite
-      ? ts.createIncrementalCompilerHost(optionsWithDefaults) : ts.createCompilerHost(optionsWithDefaults);
+    const incremental = options.incremental || options.composite;
+    const host = incremental ? ts.createIncrementalCompilerHost(optionsWithDefaults) : ts.createCompilerHost(optionsWithDefaults);
     const outputs = new Set<string>();
     const binaries = new Set<string>();
     const isSource = (name: string) => path.relative(job.source, name) === "";
+    const isJavaScript = (name: string) => /\.(?:js|mjs|cjs)$/i.test(name);
+    const recordEntry = (file: string, sources?: readonly import("typescript").SourceFile[]) => {
+      if (isJavaScript(file) && sources?.some((source) => isSource(source.fileName))) binaries.add(file);
+    };
     const write = host.writeFile.bind(host);
     host.writeFile = (name, text, bom, onError, sourceFiles, data) => {
       allowOutput(name);
@@ -75,13 +79,11 @@ export function compileTypeScript(): void {
       const full = path.resolve(name);
       if (fs.statSync(full, { throwIfNoEntry: false })?.isFile()) {
         outputs.add(full);
-        if (/\.(?:js|mjs|cjs)$/i.test(name) && sourceFiles?.some((source) => isSource(source.fileName)))
-          binaries.add(full);
+        recordEntry(full, sourceFiles);
       }
     };
     const request = { rootNames: names, options: optionsWithDefaults, projectReferences: references, host };
-    const compiler = options.incremental || options.composite
-      ? ts.createIncrementalProgram(request) : ts.createProgram(request);
+    const compiler = incremental ? ts.createIncrementalProgram(request) : ts.createProgram(request);
     const program = "getProgram" in compiler ? compiler.getProgram() : compiler;
     const source = program.getSourceFiles().find((file) => isSource(file.fileName));
     if (job.run && !source) {
@@ -93,8 +95,31 @@ export function compileTypeScript(): void {
       process.exitCode = 1;
       return;
     }
+    if (job.run && incremental) {
+      // The build info tracks sources and compiler options. It does not check
+      // that unchanged JavaScript still exists or still contains the emitted bytes.
+      // Compare only outputs the incremental builder skipped, and restore them
+      // if necessary using this same, successfully checked compiler program.
+      const verified = program.emit(undefined, (name, text, bom, onError, sources, data) => {
+        if (!isJavaScript(name)) return;
+        const full = path.resolve(name);
+        if (outputs.has(full)) return;
+        allowOutput(full);
+        const expected = Buffer.from((bom ? "\uFEFF" : "") + text, "utf8");
+        const current = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (current?.size === expected.length && fs.readFileSync(full).equals(expected)) {
+          recordEntry(full, sources);
+        } else {
+          host.writeFile(name, text, bom, onError, sources, data);
+        }
+      });
+      if (print(verified.diagnostics)) {
+        process.exitCode = 1;
+        return;
+      }
+    }
     if (job.run && binaries.size !== 1) {
-      fail("This build did not identify one new JavaScript output for the active file. Select an explicit run configuration.");
+      fail("This build did not identify one JavaScript output for the active file. Select an explicit run configuration.");
       return;
     }
     if (!job.config) {
