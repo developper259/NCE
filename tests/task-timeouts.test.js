@@ -49,7 +49,16 @@ async function execute(t, { terminal, persistent, timeoutMs, manual }) {
     open: async () => ({ success: true, sessionId: id }),
     ready() {},
   } : undefined).ok, true);
-  const exit = await result;
+  // The fake terminal has no PTY handle to keep Node 22 alive. Keep a
+  // referenced watchdog until the supervisor's unref'ed deadline settles.
+  const watchdog = setTimeout(() => finishRun(null), 6_000);
+  let exit;
+  try {
+    exit = await result;
+  } finally {
+    clearTimeout(watchdog);
+  }
+  assert.ok(exit, "The supervisor did not finish the task.");
   assert.equal(exit.cancelled, Boolean(manual));
   assert.equal(exit.timedOut, !manual);
   assert.equal(events.filter((event) => event.type === "exit").length, 1);
