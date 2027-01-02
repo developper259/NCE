@@ -303,7 +303,7 @@ export class RunProcessSupervisor {
     if (!checked.ok) throw new TaskError(checked.error.code, checked.error.message);
     return {
       ...task, id: `task:${workspace}:${task.id}`, targetPath: `task:${task.id}`,
-      workspace, mode, programArgs, persistent: task.kind !== "build",
+      workspace, mode, programArgs, persistent: task.persistent,
       command: { runtime, args, cwd: workspace },
     };
   }
@@ -407,7 +407,7 @@ export class RunProcessSupervisor {
           if (!isBuild && steps.length) {
             steps.push({ name: item.name, phase: "running",
               command: async () => (await resolveItem()).command,
-              persistent: Boolean(item.projectTask), timeoutMs: item.timeoutMs });
+              persistent: tasks.find((task) => task.id === item.projectTask)?.persistent, timeoutMs: item.timeoutMs });
             continue;
           }
           const resolved = await resolveItem();
@@ -962,6 +962,22 @@ export class RunProcessSupervisor {
     this.emitDiagnostics(run, false);
   }
 
+  private clearStepTimeout(run: ActiveRun): void {
+    if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
+    run.timeoutTimer = null;
+  }
+
+  private armStepTimeout(run: ActiveRun, step: TaskStep): void {
+    const duration = step.timeoutMs ?? (step.persistent ? undefined : DEFAULT_TIMEOUT_MS);
+    if (duration === undefined) return;
+    run.timeoutTimer = setTimeout(() => {
+      if (run.settled || run.state === "stopping") return;
+      this.emit({ type: "system", runId: run.id, text: "The task exceeded its time limit." });
+      void this.terminateRun(run, "timeout");
+    }, duration);
+    run.timeoutTimer.unref();
+  }
+
   private async executeStep(run: ActiveRun, steps: TaskStep[], index: number): Promise<void> {
     const step = steps[index];
     const command = typeof step.command === "function" ? await step.command() : step.command;
@@ -992,10 +1008,12 @@ export class RunProcessSupervisor {
         this.settle(run, { exitCode: null, signal: null });
         return;
       }
+      const result = this.window.terminalManager?.programResult(started.sessionId);
+      this.armStepTimeout(run, step);
       run.state = "running";
       this.emit({ type: "state", runId: run.id, state: run.state });
       terminal.ready(started);
-      const outcome = await this.window.terminalManager?.programResult(started.sessionId);
+      const outcome = await result;
       this.taskTerminals.delete(started.sessionId);
       this.settle(run, outcome ?? { exitCode: null, signal: null });
       return;
@@ -1007,15 +1025,14 @@ export class RunProcessSupervisor {
     child.stdout?.setEncoding("utf8").on("data", (chunk) => this.queue(run, "stdout", chunk));
     child.stderr?.setEncoding("utf8").on("data", (chunk) => this.queue(run, "stderr", chunk));
     child.once("spawn", () => {
-      if (run.settled || run.cancelled) return;
+      if (run.settled || run.state === "stopping") return;
       run.state = step.phase;
       this.emit({ type: "state", runId: run.id, state: step.phase });
     });
     child.once("error", () => this.failStep(run, new TaskError("PROCESS_ERROR", "The executable could not be launched.")));
     child.once("close", async (exitCode, signal) => {
       if (run.settled) return;
-      if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
-      run.timeoutTimer = null;
+      this.clearStepTimeout(run);
       this.queue(run, "stdout", "", true);
       this.queue(run, "stderr", "", true);
       if (run.flushTimer) clearTimeout(run.flushTimer);
@@ -1040,13 +1057,7 @@ export class RunProcessSupervisor {
         this.failStep(run, error);
       }
     });
-    if (!step.persistent) run.timeoutTimer = setTimeout(() => {
-      if (run.settled) return;
-      run.timedOut = true;
-      this.emit({ type: "system", runId: run.id, text: "The task exceeded its time limit." });
-      this.killTree(run, child);
-    }, step.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    run.timeoutTimer?.unref?.();
+    this.armStepTimeout(run, step);
   }
 
   /** Internal description for callers that only need the resolved argv. */
@@ -1111,12 +1122,13 @@ export class RunProcessSupervisor {
     this.queue(run, "stderr", "", true);
     run.settled = true;
     if (run.flushTimer) clearTimeout(run.flushTimer);
-    if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
+    this.clearStepTimeout(run);
     this.flush(run);
     this.active.delete(run.id);
     run.terminal?.ready({ success: false, error: {
-      code: run.cancelled ? "CANCELLED" : "BUILD_FAILED",
-      message: run.cancelled ? "The task was cancelled." : "The build did not complete successfully. See Output.",
+      code: run.cancelled ? "CANCELLED" : run.timedOut ? "TASK_TIMEOUT" : "BUILD_FAILED",
+      message: run.cancelled ? "The task was cancelled." :
+        run.timedOut ? "The task exceeded its time limit." : "The build did not complete successfully. See Output.",
     } });
     void run.cleanup?.(outcome.exitCode === 0 && !run.cancelled && !run.timedOut).catch(() => {});
 
@@ -1155,8 +1167,14 @@ export class RunProcessSupervisor {
     if (typeof runId !== "string") return false;
     const run = this.active.get(this.taskTerminals.get(runId) ?? runId);
     if (!run || run.settled) return false;
+    return this.terminateRun(run, "cancel");
+  }
+
+  private async terminateRun(run: ActiveRun, reason: "cancel" | "timeout"): Promise<boolean> {
     if (run.state === "stopping") return true;
-    run.cancelled = true;
+    this.clearStepTimeout(run);
+    run.cancelled = reason === "cancel";
+    run.timedOut = reason === "timeout";
     run.state = "stopping";
     this.emit({ type: "state", runId: run.id, state: "stopping" });
     if (run.terminal?.sessionId)

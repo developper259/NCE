@@ -8,6 +8,7 @@ export interface ProjectTask extends TaskIdentity {
   origin: "project";
   provider: string;
   script: string;
+  persistent: boolean;
 }
 
 interface TaskProvider {
@@ -29,7 +30,7 @@ const npm: TaskProvider = {
         id: `npm:${Buffer.from(name).toString("base64url")}`,
         name: `npm ${command}`, origin: "project" as const, language: "javascript",
         kind: name === "build" ? "build" as const : "run-project" as const,
-        provider: "npm", script: name,
+        provider: "npm", script: name, persistent: /^(dev|start|watch)(:|$)/.test(name),
       }];
     });
   },
