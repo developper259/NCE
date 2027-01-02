@@ -175,6 +175,10 @@ function makeLauncher({ start } = {}) {
   const editor = {
     tabManager: { activeFile: fileNode() },
     fileExplorer: { rootPath: "/project" },
+    runPanel: {
+      prepareTerminalTask() { return "output-request"; },
+      forgetTerminalTask(id) { calls.push(["output.release", id]); },
+    },
     api: {
       async startTerminalRun(request, size, workspaceKey) {
         calls.push(["start", request, size, workspaceKey]);
@@ -230,6 +234,8 @@ test("Run in Terminal sends a structured run request to the main process", async
   const start = calls.find(([name]) => name === "start");
   assert.ok(start);
   assert.equal(start[1].target, "/project/main.py");
+  assert.equal(start[1].requestId, "output-request");
+  assert.ok(calls.some(([name, id]) => name === "output.release" && id === "output-request"));
   assert.deepEqual(start[1].args, ["--port", "3000"]);
   assert.equal(start[1].executable, undefined);
   assert.deepEqual(start[2], { cols: 80, rows: 24 });

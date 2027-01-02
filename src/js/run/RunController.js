@@ -217,8 +217,10 @@ class RunController {
   applyState(next) {
     if (!Object.values(RUN_STATES).includes(next)) return;
     if (TERMINAL_STATES.has(this.state) && !TERMINAL_STATES.has(next)) return;
+    if (this.state === RUN_STATES.STOPPING && LIVE_STATES.has(next)) return;
     if (this.state === next) return;
     this.state = next;
+    if (next === RUN_STATES.CANCELLED) this.append(ENTRY_KINDS.SYSTEM, "Execution cancelled");
     this.notify();
   }
 
@@ -232,7 +234,7 @@ class RunController {
   append(kind, text) {
     if (!text) return;
     const last = this.entries[this.entries.length - 1];
-    if (last && last.kind === kind) {
+    if (last?.kind === kind && (kind === ENTRY_KINDS.STDOUT || kind === ENTRY_KINDS.STDERR)) {
       last.text += text;
       this.characters += text.length;
     } else {

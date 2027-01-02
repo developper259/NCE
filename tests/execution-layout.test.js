@@ -118,7 +118,12 @@ function makeEditor({ active = fileNode(), tabs = null } = {}) {
   const tabList = tabs || [active].filter(Boolean);
 
   const editor = {
-    api: {},
+    api: {
+      async stopRun(runId) {
+        calls.push(["stop.run", runId]);
+        return true;
+      },
+    },
     tabManager: {
       tabs: tabList,
       activeFile: active,
@@ -174,7 +179,8 @@ test("two files can be live at once, and the button follows the active one", () 
   const manager = editor.executionManager;
   manager.record(first.path).state = "running";
   manager.record(second.path).state = "running";
-  manager.notify();
+  manager.adoptRunId(first.path, "run-first");
+  manager.adoptRunId(second.path, "run-second");
 
   const button = new ExecutionButton(editor);
   assert.equal(button.element.dataset.mode, "stop");
@@ -205,9 +211,8 @@ test("stopping acts on the active file's run, not on whichever run is live", asy
   const button = new ExecutionButton(editor);
   await button.runAction("stop");
 
-  const stop = calls.find(([name]) => name === "panel.stop");
-  assert.ok(stop, "the panel was asked to stop");
-  assert.equal(stop[1].path, second.path, "the stop names the active file");
+  const stop = calls.find(([name]) => name === "stop.run");
+  assert.deepEqual(stop, ["stop.run", "run-second"], "the stop names the active file's run");
 });
 
 test("a run claimed before the click resolves blocks a second start", async () => {
@@ -249,6 +254,7 @@ test("a terminal run is claimed, marked running, and stopped by its session", as
   assert.equal(calls.some(([name]) => name === "terminal.launch"), true);
 
   await button.runAction("stop");
+  manager.handleEvent({ type: "state", runId: "session-1", state: "cancelled" });
   assert.deepEqual(closed, ["session-1"], "the session was closed");
 });
 

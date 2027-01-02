@@ -38,7 +38,7 @@ class RunTasksUI {
   runProject() {
     if (!this.canRunProject()) return false;
     const task = this.defaultProjectTask;
-    if (task) return this.launch(task);
+    if (task) return this.launch(task, { focusOutput: true });
 
     const generation = this.generation;
     return this.editor.quickPanel.open({
@@ -50,7 +50,7 @@ class RunTasksUI {
       onAccept: ({ id }) => {
         if (generation !== this.generation) return;
         const current = this.runnableProjectTasks.find((task) => task.id === id);
-        if (current) void this.launch(current);
+        if (current) void this.launch(current, { focusOutput: true });
       },
     });
   }
@@ -184,7 +184,9 @@ class RunTasksUI {
     dialog.showModal();
   }
 
-  async launch(task = this.selected, { mode = task?.build ? "panel" : task?.mode || "panel", args = [], action = "run" } = {}) {
+  async launch(task = this.selected, {
+    mode = task?.build ? "panel" : task?.mode || "panel", args = [], action = "run", focusOutput = false,
+  } = {}) {
     const root = this.root;
     const key = this.key(task);
     const manager = this.editor.executionManager;
@@ -208,15 +210,13 @@ class RunTasksUI {
           );
         } finally { output.forgetTerminalTask(requestId); }
         if (result?.success && this.generation === generation) {
-          owner.terminalPreparing = false;
-          manager.adoptRunId(key, result.sessionId);
-          manager.markRunning(key);
+          manager.terminalStarted(key, result.sessionId);
         }
       } else {
         await this.editor.bottomPanelManager.openPanel("run", { focus: false });
         if (generation !== this.generation) return false;
         result = await this.editor.runPanel.startTask({
-          task, key, request: { workspaceRoot: root, id: task.id, file, args, action, mode },
+          task, key, focusOutput, request: { workspaceRoot: root, id: task.id, file, args, action, mode },
         });
       }
     } catch (error) {
@@ -225,29 +225,10 @@ class RunTasksUI {
     if (generation !== this.generation) return false;
     if (!result?.success) {
       manager.fail(key, { code: result?.code, message: result?.reason, title: "Cannot start the task" });
-      if (mode === "terminal") this.report(result?.reason || "The terminal task could not be started.");
+      if (mode === "terminal" && result?.code !== "CANCELLED" && owner.state !== ExecutionManager.STATES.CANCELLED)
+        this.report(result?.reason || "The terminal task could not be started.");
     }
     return result;
-  }
-
-  async stop(task = this.selected) {
-    const key = this.key(task);
-    const manager = this.editor.executionManager;
-    const record = manager.records.get(key);
-    if (!record?.runId || !manager.isPathLive(key)) return false;
-    if (record.mode === "terminal") {
-      manager.markStopping(key);
-      const runId = record.runId;
-      const closed = await this.editor.api.stopRun(runId);
-      if (record.terminalPreparing) return closed;
-      if (manager.records.get(key)?.runId !== runId) return false;
-      if (closed) {
-        manager.finishTerminalExit(record, { sessionId: runId });
-        await this.editor.terminalPanel?.closeSession?.(runId);
-      } else manager.markRunning(key);
-      return Boolean(closed);
-    }
-    return this.editor.runPanel?.stop({ path: key });
   }
 
   async restart(task = this.selected, overrideMode) {
@@ -257,11 +238,11 @@ class RunTasksUI {
     const manager = this.editor.executionManager;
     const record = manager.records.get(key);
     if (manager.isPathLive(key)) {
-      if (!await this.stop(task)) return false;
-      if (!await this.editor.executionButton.waitForExit(key, 5000)) return false;
+      if (!await manager.stop(key) || !await manager.waitForExit(record)) return false;
     }
     if (generation !== this.generation) return false;
-    return this.launch(task, { mode: overrideMode || record?.mode, args: record?.args, action: record?.action });
+    return this.launch(task, { mode: overrideMode || record?.mode, args: record?.args, action: record?.action,
+      focusOutput: this.editor.runPanel?.outputTargetPath === key });
   }
 
   destroy() {

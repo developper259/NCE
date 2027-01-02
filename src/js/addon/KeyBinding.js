@@ -370,7 +370,7 @@ class KeyBinding {
   control_stop_run() {
     const button = this.editor.executionButton;
     if (!button) return false;
-    if (button.resolveMode().mode !== "stop") return false;
+    if (!button.isActionAvailable("stop_run")) return false;
     return button.runAction("stop");
   }
 

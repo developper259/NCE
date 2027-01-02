@@ -46,6 +46,10 @@ function makeEditor({ active = fileNode(), runs = [], runtime = { available: tru
 
   const editor = {
     api: {
+      async stopRun(runId) {
+        calls.push(["stop.run", runId]);
+        return true;
+      },
       async parseRunArguments(text) {
         calls.push(["parse.arguments", text]);
         if (text === '--name "Ada Lovelace"')
@@ -79,10 +83,6 @@ function makeEditor({ active = fileNode(), runs = [], runtime = { available: tru
         calls.push(["panel.run", options]);
         return { success: true };
       },
-      async stop() {
-        calls.push(["panel.stop"]);
-        return true;
-      },
     },
     bottomPanelManager: {
       async openPanel(id, options) {
@@ -113,7 +113,7 @@ function makeEditor({ active = fileNode(), runs = [], runtime = { available: tru
 
   for (const run of runs) {
     const record = manager.record(run.path);
-    record.runId = run.runId || "run-1";
+    record.runId = run.runId === undefined ? "run-1" : run.runId;
     record.state = run.state;
     record.mode = run.mode || "panel";
     record.args = run.args || [];
@@ -171,18 +171,52 @@ test("the idle trigger is Play and the live trigger is Stop", () => {
   assert.match(button.icon.className, /fi-rr-play/);
   assert.equal(button.mainButton.title, "Run");
 
-  editor.executionManager.record("/project/main.py").state = "running";
-  editor.executionManager.notify();
+  editor.executionManager.adoptRunId("/project/main.py", "run-1");
+  editor.executionManager.markRunning("/project/main.py");
+  editor.executionManager.handleEvent({ type: "state", runId: "run-1", state: "running" });
 
   assert.equal(button.element.dataset.mode, "stop");
   assert.match(button.icon.className, /fi-rr-stop/);
   assert.equal(button.mainButton.title, "Stop");
 });
 
+test("Stop follows the explicit project run even while the selected configuration is also running", async () => {
+  const { ExecutionButton } = load();
+  const project = "task:npm:start";
+  const selected = "task:other";
+  const { editor, manager, calls } = makeEditor({ runs: [
+    { path: project, runId: "project-run", state: "building" },
+    { path: selected, runId: "other-run", state: "running" },
+  ] });
+  editor.runTasks = { root: "/project", selected: { name: "Other" }, key: () => selected, entries: () => [] };
+  editor.runPanel.outputTargetPath = project;
+  const button = new ExecutionButton(editor);
+
+  assert.equal(button.element.dataset.mode, "stop");
+  await button.onMainClick();
+  assert.deepEqual(calls.find(([name]) => name === "stop.run"), ["stop.run", "project-run"]);
+  assert.equal(button.element.dataset.mode, "stopping");
+  manager.handleEvent({ type: "state", runId: "project-run", state: "running" });
+  assert.equal(button.element.dataset.mode, "stopping");
+  manager.handleEvent({ type: "state", runId: "project-run", state: "cancelled" });
+  assert.equal(manager.records.get(selected).state, "running");
+  assert.equal(button.resolveMode().record.runId, "other-run");
+});
+
+test("a failed stop request restores the running state without switching targets", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor({ runs: [{ path: "/project/main.py", state: "running" }] });
+  editor.api.stopRun = async () => false;
+  const button = new ExecutionButton(editor);
+  assert.equal(await button.onMainClick(), false);
+  assert.equal(manager.activeRecord().state, "running");
+  assert.equal(button.element.dataset.mode, "stop");
+});
+
 test("a starting run shows a busy state and refuses a second click", async () => {
   const { ExecutionButton } = load();
   const { editor, calls } = makeEditor({
-    runs: [{ path: "/project/main.py", state: "starting" }],
+    runs: [{ path: "/project/main.py", state: "starting", runId: null }],
   });
   const button = new ExecutionButton(editor);
 
@@ -206,7 +240,7 @@ test("a finished run returns the trigger to Play, whatever the outcome", () => {
   }
 });
 
-test("a terminal run keeps the main control on Play until its session exits", () => {
+test("a terminal run shows Stop until its session exits", () => {
   const { ExecutionButton } = load();
   const { editor } = makeEditor();
   const button = new ExecutionButton(editor);
@@ -217,13 +251,9 @@ test("a terminal run keeps the main control on Play until its session exits", ()
   record.runId = "session-7";
   record.state = "running";
   manager.notify();
-  assert.equal(button.element.dataset.mode, "terminal");
-  assert.match(button.icon.className, /fi-rr-play/);
+  assert.equal(button.element.dataset.mode, "stop");
+  assert.match(button.icon.className, /fi-rr-stop/);
 
-  button.mainButton.click();
-  assert.equal(record.state, "running", "the main control does not stop terminal runs");
-
-  // The supervisor never sees a terminal run; the PTY exit is what ends it.
   manager.handleTerminalExit({ sessionId: "session-7", exitCode: 0 });
 
   assert.equal(record.state, "success");
@@ -379,10 +409,10 @@ test("Run in Terminal goes to the terminal launcher, not the Output panel", asyn
   assert.equal(calls.some(([name]) => name === "panel.run"), false);
 });
 
-test("a terminal run keeps Play and cannot be stopped by the main button", async () => {
+test("the main button stops a terminal run through its supervised session id", async () => {
   const { ExecutionButton } = load();
-  const { editor, manager } = makeEditor();
-  // The real launcher returns the session id it wrote the command into. That
+  const { editor, manager, calls } = makeEditor();
+  // The real launcher returns the session id for the dedicated PTY. That
   // id is the run id for a terminal run, and it is what Stop and the exit
   // listener work from. A stub that omits it hides the whole handoff.
   editor.runTerminalLauncher.launch = async () => ({ success: true, sessionId: "session-7" });
@@ -401,14 +431,40 @@ test("a terminal run keeps Play and cannot be stopped by the main button", async
   assert.equal(record.runId, "session-7", "the session id is the run id");
   assert.equal(record.mode, "terminal");
   assert.equal(record.state, "running");
-  assert.equal(button.element.dataset.mode, "terminal");
-  assert.match(button.icon.className, /fi-rr-play/);
+  assert.equal(button.element.dataset.mode, "stop");
+  assert.match(button.icon.className, /fi-rr-stop/);
+  await button.onMainClick();
 
-  button.mainButton.click();
-
-  assert.equal(record.state, "running", "the main button leaves the terminal run alone");
+  assert.deepEqual(calls.find(([name]) => name === "stop.run"), ["stop.run", "session-7"]);
   assert.deepEqual(closedSessions, []);
-  assert.equal(editor.executionManager.isActiveLive(), true);
+  assert.equal(button.element.dataset.mode, "stopping");
+  manager.handleEvent({ type: "state", runId: "main-run-7", sessionId: "session-7", state: "cancelled" });
+  assert.deepEqual(closedSessions, ["session-7"]);
+  assert.equal(button.element.dataset.mode, "run");
+});
+
+test("a terminal session received after build cancellation is closed without bringing the run back", async () => {
+  const { ExecutionButton } = load();
+  const file = "/project/main.py";
+  const { editor, manager, calls } = makeEditor({
+    runs: [{ path: file, state: "building", mode: "terminal", runId: "build-run" }],
+  });
+  const button = new ExecutionButton(editor);
+  const record = manager.records.get(file);
+  record.terminalPreparing = true;
+  record.supervisedTerminal = true;
+  const closed = [];
+  editor.terminalPanel = { async closeSession(id) { closed.push(id); } };
+
+  await button.onMainClick();
+  assert.deepEqual(calls.find(([name]) => name === "stop.run"), ["stop.run", "build-run"]);
+  manager.handleEvent({ type: "state", runId: "build-run", sessionId: "late-session", state: "cancelled" });
+  assert.deepEqual(closed, []);
+  manager.terminalStarted(file, "late-session");
+
+  assert.deepEqual(closed, ["late-session"]);
+  assert.equal(record.state, "cancelled");
+  assert.equal(button.element.dataset.mode, "run");
 });
 
 test("a terminal run that fails to launch leaves the button on Run", async () => {
@@ -484,7 +540,7 @@ test("Run File is an explicit start and cannot toggle a live run into Stop", asy
 
   assert.equal(button.isActionAvailable("run"), false);
   await button.runAction("run");
-  assert.equal(calls.some(([name]) => name === "panel.stop"), false);
+  assert.equal(calls.some(([name]) => name === "stop.run"), false);
   assert.equal(calls.some(([name]) => name === "panel.run"), false);
   assert.equal(button.isActionAvailable("stop"), true);
 });
@@ -552,15 +608,11 @@ test("restart stays bound to the stopped file across an asynchronous exit and ta
   });
   const first = editor.tabManager.activeFile;
   const second = fileNode({ id: 2, name: "index.js", path: "/project/index.js", language: "javascript" });
-  let releaseExit;
   const button = new ExecutionButton(editor);
-  button.waitForExit = () => new Promise((resolve) => { releaseExit = resolve; });
 
   const restarting = button.restart({ mode: "terminal", file: first });
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  editor.executionManager.reset(first.path);
   editor.tabManager.setActiveFile(second);
-  releaseExit(true);
+  manager.handleEvent({ type: "state", runId: "run-1", state: "cancelled" });
   await restarting;
 
   const launch = calls.find(([name]) => name === "terminal.launch");
@@ -569,7 +621,7 @@ test("restart stays bound to the stopped file across an asynchronous exit and ta
   assert.equal(manager.records.get(second.path), undefined);
 });
 
-test("Stop closes the captured terminal session without changing the button's idle appearance", async () => {
+test("Stop closes the captured terminal session and waits for the final state", async () => {
   const { ExecutionButton } = load();
   const { editor, manager, calls } = makeEditor({
     runs: [{ path: "/project/main.py", state: "running", mode: "terminal", runId: "term-1" }],
@@ -582,13 +634,13 @@ test("Stop closes the captured terminal session without changing the button's id
   };
   const button = new ExecutionButton(editor);
 
-  assert.equal(button.resolveMode().mode, "terminal");
+  assert.equal(button.resolveMode().mode, "stop");
   await button.runAction("stop");
-  assert.deepEqual(calls.find(([name]) => name === "terminal.close"), [
-    "terminal.close", "term-1",
-  ]);
   assert.equal(manager.record("/project/main.py").state, "stopping");
-  assert.equal(button.resolveMode().mode, "terminal");
+  assert.equal(button.resolveMode().mode, "stopping");
+  assert.equal(calls.some(([name]) => name === "terminal.close"), false);
+  manager.handleEvent({ type: "state", runId: "term-1", state: "cancelled" });
+  assert.deepEqual(calls.find(([name]) => name === "terminal.close"), ["terminal.close", "term-1"]);
 });
 
 test("Run actions use each file's own execution and runtime state", () => {
@@ -606,10 +658,11 @@ test("Run actions use each file's own execution and runtime state", () => {
 
   manager.record(second.path).state = "running";
   manager.record(second.path).mode = "terminal";
+  manager.adoptRunId(second.path, "terminal-current");
   assert.equal(button.isActionAvailable("run"), false);
   assert.equal(button.isActionAvailable("stop"), true, "terminal Stop closes its session");
   assert.equal(button.isActionAvailable("restart_in_terminal"), true);
-  assert.equal(button.isActionAvailable("stop_run"), false, "legacy supervised Stop shortcut stays scoped");
+  assert.equal(button.isActionAvailable("stop_run"), true, "the Stop shortcut handles the active PTY too");
 });
 
 test("Stop from the menu stops the process", async () => {
@@ -620,7 +673,7 @@ test("Stop from the menu stops the process", async () => {
   const button = new ExecutionButton(editor);
 
   await button.runAction("stop");
-  assert.equal(calls.some(([name]) => name === "panel.stop"), true);
+  assert.equal(calls.some(([name]) => name === "stop.run"), true);
 });
 
 test("the button follows the active file, and does not stop the other file's run", () => {
@@ -674,7 +727,7 @@ test("a stopping run shows Stopping and refuses a second click", async () => {
   assert.equal(button.mainButton.disabled, true);
 
   await button.mainButton.click();
-  assert.equal(calls.some(([name]) => name === "panel.stop"), false);
+  assert.equal(calls.some(([name]) => name === "stop.run"), false);
 
   // Restart is refused too: the old process has not exited yet.
   assert.equal(button.isActionAvailable("restart"), false);
@@ -716,7 +769,7 @@ test("Restart stops, waits for the exit, then starts with the same mode and argu
   const restarting = button.restart({ mode: null });
   // The stop is requested first.
   await Promise.resolve();
-  assert.equal(calls.some(([name]) => name === "panel.stop"), true);
+  assert.equal(calls.some(([name]) => name === "stop.run"), true);
 
   // The process exits, which is what the restart is waiting for.
   manager.handleEvent({ type: "state", runId: "run-1", state: "cancelled" });

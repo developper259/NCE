@@ -4691,6 +4691,7 @@ app.whenReady().then(() => {
         const native = path.join(realRunWorkspace, "program with spaces.c");
         const broken = path.join(realRunWorkspace, "broken program.c");
         const persistentMarker = path.join(realRunWorkspace, "project-runs.log");
+        const projectTreeMarker = path.join(realRunWorkspace, "project-tree.log");
         fs.writeFileSync(native, [
           "#include <stdio.h>",
           "int main(int argc, char **argv) {",
@@ -4704,8 +4705,24 @@ app.whenReady().then(() => {
         const compilerPackage = path.dirname(require.resolve("typescript/package.json"));
         fs.cpSync(compilerPackage, path.join(realRunWorkspace, "node_modules", "typescript"), { recursive: true });
         fs.writeFileSync(path.join(realRunWorkspace, "package.json"),
-          JSON.stringify({ scripts: { start: "node project-entry.cjs", "serve smoke": "node smoke-task.cjs" } }));
-        fs.writeFileSync(path.join(realRunWorkspace, "project-entry.cjs"), 'console.log("project entry point ran");');
+          JSON.stringify({ scripts: {
+            start: "node project-entry.cjs", "terminal smoke": "node project-entry.cjs --terminal",
+            "serve smoke": "node smoke-task.cjs",
+          } }));
+        fs.writeFileSync(path.join(realRunWorkspace, "project-entry.cjs"), [
+          'if (process.argv.includes("--terminal")) { console.log("project entry point ran"); process.exit(0); }',
+          'const fs = require("node:fs");',
+          'if (fs.existsSync("project-tree.log") && fs.readFileSync("project-tree.log", "utf8").trim().split("\\n").length >= 2) {',
+          '  console.error("project entry point failed"); process.exit(7);',
+          '}',
+          'const { spawn } = require("node:child_process");',
+          'const child = spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); process.send(\'ready\'); setInterval(() => {}, 1000);"],',
+          '  { stdio: ["ignore", "ignore", "ignore", "ipc"] });',
+          'child.once("message", () => {',
+          '  fs.appendFileSync("project-tree.log", `${process.pid} ${child.pid}\\n`);',
+          '  console.log("project entry point ran");',
+          '});',
+        ].join("\n"));
         fs.writeFileSync(path.join(realRunWorkspace, "smoke-task.cjs"),
           'require("node:fs").appendFileSync("project-runs.log", process.pid + "\\n"); console.log("project-task-ready"); setInterval(() => {}, 1000);');
         const build = await run(`(${require("./run-build.cjs").toString()})(${JSON.stringify({
@@ -4713,10 +4730,12 @@ app.whenReady().then(() => {
         })})`);
         const pids = fs.readFileSync(persistentMarker, "utf8").trim().split(/\r?\n/).map(Number);
         assert.equal(new Set(pids).size, 2, "npm task restarts in a new child process");
-        await waitForCondition(() => pids.every((pid) => {
+        const projectTreePids = fs.readFileSync(projectTreeMarker, "utf8").trim().split(/\s+/).map(Number);
+        assert.equal(new Set(projectTreePids).size, 4, "Run Project relaunched with a new parent and child");
+        await waitForCondition(() => [...pids, ...projectTreePids].every((pid) => {
           try { process.kill(pid, 0); return false; }
           catch (error) { return error.code === "ESRCH"; }
-        }), { timeout: 10000, description: "npm task children to exit after Restart and Stop" });
+        }), { timeout: 10000, description: "npm tasks and their children to exit after Restart and Stop" });
         const otherWorkspace = path.join(directory, "other-run-workspace");
         fs.mkdirSync(otherWorkspace);
         await selectWorkspace(otherWorkspace);

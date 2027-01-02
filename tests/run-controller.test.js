@@ -108,6 +108,8 @@ test("stopping holds until the process really exits, then reads cancelled", () =
   c.apply({ type: "state", runId: "run-1", state: "cancelled" });
   assert.equal(c.state, S.CANCELLED);
   assert.match(c.describe(), /was stopped/);
+  c.apply({ type: "state", runId: "run-1", state: "cancelled" });
+  assert.equal(c.entries.filter(({ text }) => text === "Execution cancelled").length, 1);
 });
 
 test("a cancelled run is never reported as an error", () => {

@@ -83,8 +83,10 @@ module.exports = async function runBuildChecks({ native, broken, typed, terminal
     const next = editor.executionManager.records.get(terminalProgram);
     return next?.state === "running" && next.runId !== oldSession;
   }, "JavaScript PTY restarted after exit");
-  command("stop");
-  await wait(() => editor.executionManager.records.get(terminalProgram)?.state === "cancelled", "JavaScript PTY stopped");
+  await wait(() => button.element.dataset.mode === "stop", "Stop control for the JavaScript PTY");
+  button.mainButton.click();
+  await wait(() => editor.executionManager.records.get(terminalProgram)?.state === "cancelled" &&
+    editor.runPanel.log.textContent.includes("Execution cancelled"), "JavaScript PTY stopped and reported in Output");
 
   await editor.runTasks.refresh();
   await menu("select_configuration");
@@ -114,12 +116,44 @@ module.exports = async function runBuildChecks({ native, broken, typed, terminal
     editor.runPanel.visiblePath === typed && editor.runPanel.log.textContent.includes("compiled TypeScript ran"),
   "current file output while a project script is selected");
 
+  const projectKey = editor.runTasks.key(editor.runTasks.defaultProjectTask);
+  let projectRun = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await menu("run-project");
+    await wait(() => controller(projectKey)?.runId && controller(projectKey).runId !== projectRun &&
+      button.element.dataset.mode === "stop" && editor.runPanel.log.textContent.includes("project entry point ran"),
+    "Stop control and output for Run Project");
+    projectRun = controller(projectKey).runId;
+    if (editor.runTasks.selected.id !== selected) throw new Error("A fixed run changed the selected configuration");
+    button.mainButton.click();
+    await wait(() => controller(projectKey).state === "cancelled" && button.element.dataset.mode === "run" &&
+      editor.runPanel.log.textContent.includes("Execution cancelled"), "project cancellation to restore Run");
+  }
   await menu("run-project");
-  await wait(() => editor.runPanel.controller.state === "success" &&
-    editor.runPanel.log.textContent.includes("project entry point ran"), "default project script in Output");
-  if (editor.runTasks.selected.id !== selected) throw new Error("A fixed run changed the selected configuration");
+  await wait(() => controller(projectKey).state === "error" && controller(projectKey).exit?.exitCode === 7 &&
+    button.element.dataset.mode === "run" && editor.runPanel.log.textContent.includes("project entry point failed"),
+  "project failure to restore Run");
 
-  const entry = editor.runTasks.defaultProjectTask;
+  const taskDefaults = { executable: "node", cwd: "\${workspaceRoot}", before: null, mode: "panel", environment: {} };
+  await editor.runTasks.update({ action: "save", configuration: { ...taskDefaults,
+    id: "smoke-build", name: "Smoke Build", build: true,
+    args: ["-e", 'console.log("build phase active"); setInterval(() => {}, 1000)'],
+  } });
+  await editor.runTasks.update({ action: "save", configuration: { ...taskDefaults,
+    id: "smoke-build-and-run", name: "Smoke Build & Run", before: "smoke-build",
+    args: ["-e", 'console.log("unexpected run phase")'],
+  } });
+  await editor.runTasks.update({ action: "select", id: "smoke-build-and-run" });
+  button.mainButton.click();
+  await wait(() => editor.runPanel.controller.state === "building" && button.element.dataset.mode === "stop" &&
+    editor.runPanel.log.textContent.includes("build phase active"), "Stop during the build phase");
+  button.mainButton.click();
+  await wait(() => editor.runPanel.controller.state === "cancelled" && button.element.dataset.mode === "run" &&
+    editor.runPanel.log.textContent.includes("Execution cancelled"), "build cancellation to restore Run");
+  if (editor.runPanel.log.textContent.includes("unexpected run phase"))
+    throw new Error("The run phase started after the build was cancelled");
+
+  const entry = editor.runTasks.runnableProjectTasks.find((task) => task.script === "terminal smoke");
   await editor.runTasks.update({ action: "select", id: entry.id });
   await menu("run-in-terminal");
   await wait(() => {

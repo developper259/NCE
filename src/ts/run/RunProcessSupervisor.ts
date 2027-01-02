@@ -104,6 +104,7 @@ interface ActiveRun {
   diagnosticDocuments: Map<string, BuildDiagnosticDocument>;
   redactors: Record<"stdout" | "stderr", TaskOutputRedactor>;
   child: ChildProcess | null;
+  termination?: Promise<void>;
   terminal?: {
     open(command: TaskCommand): Promise<TerminalCreateResult>;
     ready(result: TerminalCreateResult): void;
@@ -505,7 +506,7 @@ export class RunProcessSupervisor {
           (plan) => this.launchTaskTerminal(plan, size, workspaceKey, request.requestId));
       }
       return await this.withFilePlan(request, "terminal",
-        (plan) => this.launchTaskTerminal(plan, size, workspaceKey, undefined), false);
+        (plan) => this.launchTaskTerminal(plan, size, workspaceKey, record(request) ? request.requestId : undefined), false);
     } catch (error) {
       return {
         success: false as const,
@@ -911,7 +912,11 @@ export class RunProcessSupervisor {
 
   private failStep(run: ActiveRun, error: unknown) {
     if (run.settled) return;
-    if (!run.cancelled) this.emit({
+    if (run.cancelled) {
+      this.settle(run, { exitCode: null, signal: null });
+      return;
+    }
+    this.emit({
       type: "error", runId: run.id,
       code: error instanceof TaskError ? error.code : "SPAWN_FAILED",
       message: error instanceof TaskError ? error.message : "The executable could not be started.",
@@ -1011,12 +1016,13 @@ export class RunProcessSupervisor {
       if (run.settled) return;
       if (run.timeoutTimer) clearTimeout(run.timeoutTimer);
       run.timeoutTimer = null;
-      run.child = null;
       this.queue(run, "stdout", "", true);
       this.queue(run, "stderr", "", true);
       if (run.flushTimer) clearTimeout(run.flushTimer);
       this.flush(run);
       try {
+        if (run.termination) await run.termination;
+        run.child = null;
         if (run.compiler && !run.cancelled)
           await this.addCompilerDiagnostics(run, [...run.compiler.stdout.finish(), ...run.compiler.stderr.finish()]);
         if (run.settled) return;
@@ -1038,7 +1044,7 @@ export class RunProcessSupervisor {
       if (run.settled) return;
       run.timedOut = true;
       this.emit({ type: "system", runId: run.id, text: "The task exceeded its time limit." });
-      this.killTree(child);
+      this.killTree(run, child);
     }, step.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     run.timeoutTimer?.unref?.();
   }
@@ -1155,21 +1161,27 @@ export class RunProcessSupervisor {
     this.emit({ type: "state", runId: run.id, state: "stopping" });
     if (run.terminal?.sessionId)
       return Boolean(await this.window.terminalManager?.stopProgramSession(run.terminal.sessionId));
-    if (run.child) this.killTree(run.child);
+    if (run.child) this.killTree(run, run.child);
     else if (!run.terminal?.opening) this.settle(run, { exitCode: null, signal: null });
     return true;
   }
 
   /** Terminate the process tree, escalating from TERM to KILL. */
-  private killTree(child: ChildProcess): void {
+  private killTree(run: ActiveRun, child: ChildProcess): void {
     if (!child.pid) return;
     if (process.platform === "win32") {
-      const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        shell: false,
-        windowsHide: true,
+      run.termination ??= new Promise<number | null>((resolve) => {
+        const taskkill = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+        try {
+          const killer = spawn(taskkill, ["/PID", String(child.pid), "/T", "/F"], {
+            shell: false, windowsHide: true, stdio: "ignore",
+          });
+          killer.once("error", () => resolve(null));
+          killer.once("close", resolve);
+        } catch { resolve(null); }
+      }).then((code) => {
+        if (code !== 0) { try { child.kill(); } catch {} }
       });
-      killer.once("error", () => { child.kill(); });
-      killer.unref();
       return;
     }
     const pid = child.pid;

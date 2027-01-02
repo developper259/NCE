@@ -267,7 +267,11 @@ export class TerminalSession {
     signal("SIGHUP");
     const timer = setTimeout(() => signal("SIGKILL"), 750);
     timer.unref?.();
-    void this.processExitPromise.finally(() => clearTimeout(timer));
+    void this.processExitPromise.then(() => {
+      clearTimeout(timer);
+      // The session leader may leave before its children handle SIGHUP.
+      if (pid) { try { process.kill(-pid, "SIGKILL"); } catch {} }
+    });
   }
 
   private disposeSubscriptions(): void {

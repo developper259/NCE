@@ -37,21 +37,22 @@ class RunTerminalLauncher {
       name: target.name,
       args,
     };
+    if (described.builds || !this.editor.runPanel)
+      await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
+    const output = this.editor.runPanel;
     if (described.builds) {
-      await this.editor.bottomPanelManager.openPanel("run", { focus: false });
-      const output = this.editor.runPanel;
+      if (!output) return { success: false, code: "UNAVAILABLE", reason: "The Output panel is unavailable." };
       if ((await output.resolveUnsavedChanges(target)) === "cancel")
         return { success: false, code: "CANCELLED", reason: "The build was cancelled." };
-      if (root !== this.editor.fileExplorer?.rootPath)
-        return { success: false, code: "WORKSPACE_CHANGED" };
-      request.requestId = output.prepareTerminalTask(target.path, {
-        name: target.name, path: target.path, language: described.language, task: true,
-      });
-      try {
-        return await this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun);
-      } finally { output.forgetTerminalTask(request.requestId); }
     }
-    return this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun);
+    if (root !== this.editor.fileExplorer?.rootPath)
+      return { success: false, code: "WORKSPACE_CHANGED" };
+    request.requestId = output?.prepareTerminalTask(target.path, {
+      name: target.name, path: target.path, language: described.language, task: true,
+    });
+    try {
+      return await this.launchProgram(request, `Run ${target.name || "program"}`, api.startTerminalRun);
+    } finally { if (request.requestId) output.forgetTerminalTask(request.requestId); }
   }
 
   async launchProgram(request, label, start) {

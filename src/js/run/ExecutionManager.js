@@ -119,7 +119,7 @@ class ExecutionManager {
   }
 
   finishTerminalExit(record, payload) {
-    if (!record || record.mode !== EXECUTION_MODES.TERMINAL) return false;
+    if (!record || record.mode !== EXECUTION_MODES.TERMINAL || record.supervisedTerminal) return false;
     if (!EXECUTION_LIVE_STATES.has(record.state)) return false;
     record.exit = {
       exitCode: Number.isFinite(payload?.exitCode) ? payload.exitCode : null,
@@ -133,6 +133,7 @@ class ExecutionManager {
         : record.exit.exitCode === 0
           ? EXECUTION_STATES.SUCCESS
           : EXECUTION_STATES.ERROR;
+    void this.closeCancelledTerminal(record);
     this.notify();
     return true;
   }
@@ -190,6 +191,54 @@ class ExecutionManager {
     return this.records.get(path) || null;
   }
 
+  /** Explicit runs shown in Output can be independent of the selected configuration. */
+  foregroundRecord() {
+    const path = this.editor.runPanel?.outputTargetPath;
+    return this.isPathLive(path) ? this.records.get(path) : this.activeRecord();
+  }
+
+  canStop(record = this.foregroundRecord()) {
+    return Boolean(record?.runId && EXECUTION_LIVE_STATES.has(record.state) &&
+      record.state !== EXECUTION_STATES.STOPPING);
+  }
+
+  async stop(path) {
+    const record = this.records.get(path);
+    const api = this.editor.api;
+    if (!record || !this.canStop(record) || typeof api?.stopRun !== "function") return false;
+    const { runId, state } = record;
+    this.markStopping(path);
+
+    let accepted = false;
+    try { accepted = Boolean(await api.stopRun(runId)); } catch {}
+    if (!accepted && this.records.get(path) === record && record.runId === runId &&
+        record.state === EXECUTION_STATES.STOPPING && !record.exit) {
+      record.state = state;
+      this.notify();
+    }
+    return accepted;
+  }
+
+  async closeCancelledTerminal(record) {
+    if (record.state !== EXECUTION_STATES.CANCELLED || record.mode !== EXECUTION_MODES.TERMINAL ||
+        record.terminalPreparing || !record.runId) return;
+    try { await this.editor.terminalPanel?.closeSession?.(record.runId); } catch {}
+  }
+
+  waitForExit(record, timeoutMs = 5000) {
+    const isLive = () => this.records.get(record.path) === record && this.isPathLive(record.path);
+    if (!isLive()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const finish = (result) => {
+        unsubscribe();
+        clearTimeout(timer);
+        resolve(result);
+      };
+      const unsubscribe = this.onChange(() => { if (!isLive()) finish(true); });
+      const timer = setTimeout(() => finish(false), timeoutMs);
+    });
+  }
+
   /** True when the active file has a process. */
   isActiveLive() {
     const record = this.activeRecord();
@@ -228,6 +277,9 @@ class ExecutionManager {
       case "state": {
         const next = event.state;
         if (!Object.values(EXECUTION_STATES).includes(next)) return false;
+        if (record.state === EXECUTION_STATES.STOPPING &&
+            EXECUTION_LIVE_STATES.has(next) && next !== EXECUTION_STATES.STOPPING) return false;
+        if (record.state === next) return true;
         // A terminal state is final for that run id. A late `running` from a
         // dying process must not resurrect it.
         if (
@@ -243,6 +295,7 @@ class ExecutionManager {
           return false;
         record.state = next;
         if (next === EXECUTION_STATES.RUNNING) record.error = null;
+        void this.closeCancelledTerminal(record);
         this.notify();
         return true;
       }
@@ -309,6 +362,7 @@ class ExecutionManager {
     record.args = Array.isArray(args) ? [...args] : [];
     if (record.args.length) this.lastArguments.set(path, [...record.args]);
     record.terminalPreparing = false;
+    record.supervisedTerminal = false;
     this.notify();
     return record;
   }
@@ -327,6 +381,16 @@ class ExecutionManager {
     return true;
   }
 
+  terminalStarted(path, sessionId) {
+    const record = this.records.get(path);
+    if (!record) return false;
+    record.terminalPreparing = false;
+    if (!this.adoptRunId(path, sessionId)) return false;
+    if (record.supervisedTerminal) void this.closeCancelledTerminal(record);
+    this.markRunning(path);
+    return true;
+  }
+
   /**
    * The process is really up.
    *
@@ -335,7 +399,7 @@ class ExecutionManager {
    */
   markRunning(path) {
     const record = this.record(path);
-    if (!EXECUTION_LIVE_STATES.has(record.state)) return false;
+    if (!EXECUTION_LIVE_STATES.has(record.state) || record.state === EXECUTION_STATES.STOPPING) return false;
     record.state = EXECUTION_STATES.RUNNING;
     record.error = null;
     this.notify();
@@ -354,6 +418,11 @@ class ExecutionManager {
   /** Mark a run as failed before it ever reached the main process. */
   fail(path, { code, message, title }) {
     const record = this.record(path);
+    if (code === "CANCELLED" || record.state === EXECUTION_STATES.CANCELLED) {
+      record.state = EXECUTION_STATES.CANCELLED;
+      this.notify();
+      return record;
+    }
     record.state = EXECUTION_STATES.ERROR;
     record.runId = null;
     record.error = {
@@ -451,6 +520,7 @@ class ExecutionManager {
       record.mode = run.mode === EXECUTION_MODES.TERMINAL
         ? EXECUTION_MODES.TERMINAL
         : EXECUTION_MODES.PANEL;
+      record.supervisedTerminal = record.mode === EXECUTION_MODES.TERMINAL;
       record.args = Array.isArray(run.args) ? [...run.args] : [];
     }
     this.notify();

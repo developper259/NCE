@@ -89,12 +89,13 @@ class ExecutionButton {
     return this.editor.tabManager?.activeFile || null;
   }
 
-  outputRunTarget() {
-    const path = this.panel?.outputTargetPath;
-    if (!path || this.manager?.isActiveLive() || !this.manager?.isPathLive(path)) return null;
+  restartTarget() {
+    const record = this.manager?.foregroundRecord();
+    if (!this.manager?.canStop(record)) return null;
     const tasks = this.editor.runTasks;
-    const task = tasks?.entries().find((item) => tasks.key(item) === path);
-    return { task, path, file: this.editor.tabManager?.tabs?.find((tab) => tab.path === path) };
+    const task = tasks?.entries().find((item) => tasks.key(item) === record.path);
+    const file = this.editor.tabManager?.tabs?.find((tab) => tab.path === record.path);
+    return task || file ? { task, file } : null;
   }
 
   runtimeAnswer(file, target) {
@@ -114,17 +115,11 @@ class ExecutionButton {
     if (action === "select_configuration" || action === "manage_configurations") return Boolean(tasks?.root);
     if (action === "run-current-file") return this.isFileActionAvailable("run", file);
     if (action === "run-project") return tasks?.canRunProject?.() === true;
-    if (["stop", "stop_run", "restart", "restart_in_terminal", "restart-in-terminal"].includes(action)) {
-      const output = this.outputRunTarget();
-      if (output) {
-        const record = this.manager.records.get(output.path);
-        return [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record?.state) &&
-          (!action.startsWith("restart") || Boolean(output.task || output.file)) &&
-          (action !== "stop_run" || record.mode !== ExecutionManager.MODES.TERMINAL);
-      }
-    }
+    if (action === "stop" || action === "stop_run") return this.manager?.canStop() === true;
+    if (["restart", "restart_in_terminal", "restart-in-terminal"].includes(action))
+      return this.restartTarget() !== null;
+    if (action === "run_file" && this.manager?.isPathLive(this.manager.foregroundRecord()?.path)) return true;
     if (tasks?.selected) {
-      const record = this.manager.activeRecord();
       const live = this.manager.isActiveLive();
       switch (action) {
         case "build": return !live && Boolean(tasks.selected.build || tasks.selected.before || tasks.selected.kind === "build");
@@ -133,9 +128,6 @@ class ExecutionButton {
         case "run-in-terminal": case "run_in_terminal":
           return !live && !tasks.selected.build && tasks.selected.kind !== "build";
         case "run": case "run-with-arguments": case "run_with_arguments": return !live;
-        case "stop": case "stop_run": case "restart": case "restart_in_terminal": case "restart-in-terminal":
-          return [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record?.state) &&
-            (action !== "stop_run" || record.mode !== ExecutionManager.MODES.TERMINAL);
         default: return false;
       }
     }
@@ -147,13 +139,11 @@ class ExecutionButton {
     const manager = this.manager;
     if (!manager) return false;
     const record = manager?.records?.get(file.path) || null;
-    const state = record?.state || ExecutionManager.STATES.IDLE;
     const live = Boolean(record && manager?.isPathLive?.(file.path));
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
     const answer = this.runtimeAnswer(file, target);
     const canStart = target.runnable && answer?.available === true && !live;
     const canReserveRunShortcut = target.runnable && answer?.available !== false;
-    const running = [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(state);
 
     switch (action) {
       case "run":
@@ -171,14 +161,6 @@ class ExecutionButton {
       case "build":
       case "build-and-run":
         return canStart && Boolean(target.builds);
-      case "stop":
-        return running;
-      case "stop_run":
-        return running && record?.mode !== ExecutionManager.MODES.TERMINAL;
-      case "restart":
-      case "restart_in_terminal":
-      case "restart-in-terminal":
-        return running;
       default:
         return false;
     }
@@ -193,27 +175,13 @@ class ExecutionButton {
   resolveMode() {
     const file = this.file;
     const selected = this.editor.runTasks?.selected;
-    if (!file && !selected) return { mode: "hidden", reason: "Open a file to run it." };
-
     const manager = this.manager;
-    const record = manager?.activeRecord?.();
-    const state = record?.state;
+    const record = manager?.foregroundRecord();
+    if (record?.state === ExecutionManager.STATES.STOPPING) return { mode: "stopping", record };
+    if (manager?.canStop(record)) return { mode: "stop", record };
+    if (manager?.isPathLive(record?.path)) return { mode: "starting", record };
 
-    // A terminal command is running in the terminal session, so the main
-    // Run button must not turn into a Stop control for it. The terminal can
-    // still be managed from the options menu.
-    if (
-      record?.mode === ExecutionManager.MODES.TERMINAL &&
-      [ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.STOPPING].includes(state)
-    ) {
-      return { mode: "terminal", record };
-    }
-
-    if (state === ExecutionManager.STATES.STOPPING) return { mode: "stopping", record };
-    if (state === ExecutionManager.STATES.RESOLVING || state === ExecutionManager.STATES.STARTING)
-      return { mode: "starting", record };
-    if (record && manager.isActiveLive()) return { mode: "stop", record };
-
+    if (!file && !selected) return { mode: "hidden", reason: "Open a file to run it." };
     if (selected) return { mode: "run" };
     const target = RunPanel.describeRunTarget(file, { ignoreUnsaved: true });
     if (!target.runnable) return { mode: "hidden", reason: target.reason };
@@ -279,21 +247,15 @@ class ExecutionButton {
     }
 
     this.icon.className = "fi fi-rr-play execution-button-icon";
-    this.mainButton.title = mode === "terminal" ? "Running in Terminal" : selected ? `Run ${selected.name}` : "Run";
-    const targetName = selected?.name || this.file?.name || "the active file";
-    this.mainButton.setAttribute(
-      "aria-label",
-      mode === "terminal"
-        ? `Running ${targetName} in Terminal`
-        : `Run ${targetName}`,
-    );
+    this.mainButton.title = selected ? `Run ${selected.name}` : "Run";
+    this.mainButton.setAttribute("aria-label", `Run ${selected?.name || this.file?.name || "the active file"}`);
   }
 
-  /** The main icon: Run for idle or terminal runs, Stop for panel runs. */
+  /** The main icon applies to the foreground execution until it ends. */
   async onMainClick() {
-    const { mode } = this.resolveMode();
+    const { mode, record } = this.resolveMode();
     if (mode === "run") return this.runAction("run");
-    if (mode === "stop") return this.runAction("stop");
+    if (mode === "stop") return this.manager.stop(record.path);
     return false;
   }
 
@@ -350,17 +312,12 @@ class ExecutionButton {
     if (id === "run-current-file")
       return this.startRun({ mode: ExecutionManager.MODES.PANEL, focusOutput: true });
     if (id === "run-project") return tasks?.runProject() || false;
-    if (["stop", "restart", "restart-in-terminal"].includes(id)) {
-      const output = this.outputRunTarget();
-      if (output) {
-        if (!this.isActionAvailable(id)) return false;
-        if (id === "stop") {
-          if (output.task) return tasks.stop(output.task);
-          return output.file ? this.stopRun(output.file) : this.panel.stop({ path: output.path });
-        }
-        const mode = id === "restart-in-terminal" ? ExecutionManager.MODES.TERMINAL : null;
-        return output.task ? tasks.restart(output.task, mode) : this.restart({ mode, file: output.file });
-      }
+    if (id === "stop") return this.manager?.stop(this.manager.foregroundRecord()?.path);
+    if (id === "restart" || id === "restart-in-terminal") {
+      const target = this.restartTarget();
+      if (!target) return false;
+      const mode = id === "restart-in-terminal" ? ExecutionManager.MODES.TERMINAL : null;
+      return target.task ? tasks.restart(target.task, mode) : this.restart({ mode, file: target.file });
     }
     if (tasks?.selected) {
       const task = tasks.selected;
@@ -370,9 +327,6 @@ class ExecutionButton {
           return this.isActionAvailable(id) && tasks.launch(task, { action: id, mode: "panel" });
         case "run-in-terminal":
           return this.isActionAvailable(id) && tasks.launch(task, { mode: "terminal" });
-        case "stop": return tasks.stop(task);
-        case "restart": return tasks.restart(task);
-        case "restart-in-terminal": return tasks.restart(task, "terminal");
         case "run-with-arguments": {
           const text = await this.editor.runArgumentsDialog.open({ file: { path: tasks.key(task) } });
           if (typeof text !== "string") return false;
@@ -396,12 +350,6 @@ class ExecutionButton {
         return this.startRun({ file, mode: ExecutionManager.MODES.PANEL, action: id });
       case "run-in-terminal":
         return this.startRun({ file, mode: ExecutionManager.MODES.TERMINAL });
-      case "stop":
-        return this.stopRun(file);
-      case "restart":
-        return this.restart({ mode: null, file });
-      case "restart-in-terminal":
-        return this.restart({ mode: ExecutionManager.MODES.TERMINAL, file });
       case "run-with-arguments": {
         if (!this.isActionAvailable(id, file)) return false;
         const text = await this.editor.runArgumentsDialog?.open?.({ file });
@@ -475,10 +423,8 @@ class ExecutionButton {
         this.refresh();
         return false;
       }
-      const current = manager.records.get(file.path);
-      if (current) current.terminalPreparing = false;
-      manager.adoptRunId(file.path, result.sessionId);
-      manager.markRunning(file.path);
+      if (manager.records.get(file.path) !== record) return false;
+      manager.terminalStarted(file.path, result.sessionId);
       this.refresh();
       return result;
     }
@@ -506,34 +452,6 @@ class ExecutionButton {
     return result;
   }
 
-  async stopRun(file = this.file) {
-    if (!file?.path) return false;
-    const record = this.manager?.records?.get(file.path);
-    if (!record || ![ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record.state)) return false;
-
-    if (record.mode === ExecutionManager.MODES.TERMINAL) {
-      this.manager.markStopping(record.path);
-      const id = record.runId;
-      const terminal = this.editor.terminalPanel;
-      if (typeof this.editor.api?.stopRun !== "function") {
-        const closed = await terminal?.closeSession?.(id);
-        if (closed === false) this.manager.markRunning(record.path);
-        return closed !== false;
-      }
-      const stopped = await this.editor.api.stopRun(id);
-      if (this.manager.records.get(file.path)?.runId !== id) return false;
-      if (!stopped) this.manager.markRunning(file.path);
-      else if (!record.terminalPreparing) {
-        this.manager.finishTerminalExit(record, { sessionId: id });
-        await terminal?.closeSession?.(id);
-      }
-      return stopped;
-    }
-
-    const result = await this.panel?.stop?.({ path: record.path });
-    this.refresh();
-    return result;
-  }
 
   /**
    * Restart: stop, wait for the process to really exit, then start again.
@@ -543,59 +461,16 @@ class ExecutionButton {
    * wait is bounded so a process that refuses to die does not hang the button.
    */
   async restart({ mode = null, file = this.file, timeoutMs = 5000 }) {
-    if (!file?.path || !this.isFileActionAvailable(
-      mode === ExecutionManager.MODES.TERMINAL ? "restart_in_terminal" : "restart",
-      file,
-    )) return false;
     const manager = this.manager;
-    const record = manager?.records?.get(file.path);
-    if (!record) return false;
-
+    const record = manager?.records.get(file?.path);
+    if (!record || !manager.canStop(record)) return false;
     const previousMode = mode || record.mode || ExecutionManager.MODES.PANEL;
     const previousArgs = [...(record.args || [])];
 
-    if (manager.isPathLive(record.path)) {
-      if (![ExecutionManager.STATES.RUNNING, ExecutionManager.STATES.BUILDING].includes(record.state)) return false;
-      await this.stopRun(file);
-      const exited = await this.waitForExit(record.path, timeoutMs);
-      if (!exited) return false;
-    }
+    if (!await manager.stop(record.path) || !await manager.waitForExit(record, timeoutMs)) return false;
 
     return this.startRun({ file, mode: previousMode, args: previousArgs, action: record.fileAction || "run",
       focusOutput: this.panel?.outputTargetPath === record.path });
-  }
-
-  /** Wait until a file's run is no longer live. Resolves false on timeout. */
-  waitForExit(path, timeoutMs) {
-    const manager = this.manager;
-    if (!manager) return Promise.resolve(false);
-    const record = manager.records.get(path);
-    if (!record || !manager.isPathLive(path)) return Promise.resolve(true);
-
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = (value) => {
-        if (settled) return;
-        settled = true;
-        unsubscribe();
-        clearTimeout(timer);
-        resolve(value);
-      };
-      const unsubscribe = manager.onChange(() => {
-        const current = manager.records.get(path);
-        if (
-          !current ||
-          ![
-            ExecutionManager.STATES.RESOLVING,
-            ExecutionManager.STATES.STARTING,
-            ExecutionManager.STATES.RUNNING,
-            ExecutionManager.STATES.STOPPING,
-          ].includes(current.state)
-        )
-          finish(true);
-      });
-      const timer = setTimeout(() => finish(false), timeoutMs);
-    });
   }
 
   /**

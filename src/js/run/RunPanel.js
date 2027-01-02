@@ -412,10 +412,16 @@ class RunPanel {
       if (!expected || expected.key !== event.targetPath) return;
       this.terminalPreparations.delete(event.requestId);
       this.outputTargetPath = expected.key === this.editor.runTasks?.key() ? "" : expected.key;
-      this.controllerFor(expected.key).begin(expected.target, event.runId);
       this.lastPath = expected.key;
+      if (this.visiblePath === expected.key) {
+        this.following = true;
+        this.cleared = false;
+        this.clearLogNodes();
+      }
+      this.controllerFor(expected.key).begin(expected.target, event.runId);
       const record = this.executionManager?.records?.get(expected.key);
       if (record) {
+        record.supervisedTerminal = true;
         this.executionManager.adoptRunId(expected.key, event.runId);
         record.terminalPreparing = true;
       }
@@ -875,17 +881,19 @@ class RunPanel {
     return result;
   }
 
-  async startTask({ task, key, request }) {
+  async startTask({ task, key, request, focusOutput = false }) {
     const generation = this.workspaceGeneration;
     const controller = this.controllerFor(key);
-    this.outputTargetPath = key === this.editor.runTasks?.key() ? "" : key;
+    this.outputTargetPath = focusOutput || key !== this.editor.runTasks?.key() ? key : "";
     controller.begin({ name: task.name, path: "", language: task.language, task: true }, null);
     this.lastPath = key;
     this.following = true;
     this.cleared = false;
     this.clearLogNodes();
     this.render();
-    const response = await this.editor.api.startConfiguredTask(request);
+    let response;
+    try { response = await this.editor.api.startConfiguredTask(request); }
+    catch (error) { response = { ok: false, error: { code: "RUN_FAILED", message: error?.message } }; }
     const result = response?.ok ? response.value : response;
     if (generation !== this.workspaceGeneration) {
       if (result?.runId) void this.editor.api.stopRun(result.runId);
@@ -895,6 +903,7 @@ class RunPanel {
       const error = result?.error || {};
       controller.apply({ type: "error", runId: null, code: error.code,
         title: "Cannot start the task", message: error.message || "The task could not be started." });
+      controller.applyState(RunController.STATES.ERROR);
       return { success: false, code: error.code, reason: error.message };
     }
     controller.adoptRunId(result.runId);
@@ -964,7 +973,7 @@ class RunPanel {
     };
 
     this.lastPath = file.path;
-    this.outputTargetPath = focusOutput && this.editor.runTasks?.key() ? file.path : "";
+    this.outputTargetPath = focusOutput ? file.path : "";
     controller.begin(snapshot, null);
     // A new run is not a cleared log: its own empty state, if it prints nothing,
     // is a result and has to say so.
@@ -1112,6 +1121,7 @@ class RunPanel {
   async stop({ path = null } = {}) {
     const target = path || this.visiblePath;
     const manager = this.executionManager;
+    if (typeof manager?.stop === "function") return manager.stop(target);
     const controller = this.controllers.get(target);
     const runId = controller?.runId;
     if (!runId || !controller.canStop) return false;

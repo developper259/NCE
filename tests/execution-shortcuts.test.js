@@ -39,6 +39,9 @@ function makeEditor({ state = null, mode = "run" } = {}) {
     resolveMode() {
       return { mode };
     },
+    isActionAvailable(action) {
+      return action === "stop_run" && mode === "stop";
+    },
     async runAction(id) {
       calls.push(id);
       return true;
