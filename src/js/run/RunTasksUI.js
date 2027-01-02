@@ -201,8 +201,10 @@ class RunTasksUI {
     owner.task = task;
     owner.buildOnly = action === "build" || task.build === true || task.kind === "build";
     owner.contextFile = file;
-    const isCurrent = () => this.generation === generation && this.root === root &&
-      manager.records.get(key) === owner && owner.state !== ExecutionManager.STATES.CANCELLED;
+    const launchToken = owner.launchToken;
+    const ownsLaunch = () => this.generation === generation && this.root === root &&
+      manager.records.get(key)?.launchToken === launchToken;
+    const isCurrent = () => ownsLaunch() && owner.state !== ExecutionManager.STATES.CANCELLED;
     const request = { workspaceRoot: root, id: task.id, file, args, action, ...(restartOf ? { restartOf } : {}) };
     let result;
     try {
@@ -219,7 +221,7 @@ class RunTasksUI {
             this.editor.api.startConfiguredTaskTerminal, isCurrent,
           );
         } finally { output.forgetTerminalTask(requestId); }
-        if (result?.success && this.generation === generation) {
+        if (result?.success && ownsLaunch()) {
           manager.terminalStarted(key, result.sessionId);
         }
       } else {
@@ -230,7 +232,7 @@ class RunTasksUI {
     } catch (error) {
       result = { success: false, reason: error?.message };
     }
-    if (generation !== this.generation) return false;
+    if (!ownsLaunch()) return false;
     if (!result?.success) {
       manager.fail(key, { code: result?.code, message: result?.reason, title: "Cannot start the task" });
       if (mode === "terminal" && result?.code !== "CANCELLED" && owner.state !== ExecutionManager.STATES.CANCELLED)

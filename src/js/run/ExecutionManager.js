@@ -173,6 +173,7 @@ class ExecutionManager {
       record = {
         path: key,
         runId: null,
+        launchToken: Symbol(),
         state: EXECUTION_STATES.IDLE,
         mode: EXECUTION_MODES.PANEL,
         args: [],
@@ -208,9 +209,10 @@ class ExecutionManager {
 
   async restart(record, mode, launch, timeoutMs) {
     if (!this.canRestart(record, mode)) return false;
-    const runId = record.runId;
-    if (!await this.stop(record.path) || !await this.waitForExit(record, timeoutMs)) return false;
-    if (this.records.get(record.path) !== record || record.runId !== runId) return false;
+    const { runId, launchToken } = record;
+    const isCurrent = () => this.records.get(record.path) === record && record.launchToken === launchToken;
+    if (!await this.stop(record.path) || !isCurrent() || !await this.waitForExit(record, timeoutMs)) return false;
+    if (!isCurrent()) return false;
     return launch(runId);
   }
 
@@ -218,12 +220,12 @@ class ExecutionManager {
     const record = this.records.get(path);
     const api = this.editor.api;
     if (!record || !this.canStop(record) || typeof api?.stopRun !== "function") return false;
-    const { runId, state } = record;
+    const { runId, state, launchToken } = record;
     this.markStopping(path);
 
     let accepted = false;
     try { accepted = Boolean(await api.stopRun(runId)); } catch {}
-    if (!accepted && this.records.get(path) === record && record.runId === runId &&
+    if (!accepted && this.records.get(path) === record && record.launchToken === launchToken &&
         record.state === EXECUTION_STATES.STOPPING && !record.exit) {
       record.state = state;
       this.notify();
@@ -238,7 +240,9 @@ class ExecutionManager {
   }
 
   waitForExit(record, timeoutMs = 5000) {
-    const isLive = () => this.records.get(record.path) === record && this.isPathLive(record.path);
+    const launchToken = record.launchToken;
+    const isLive = () => this.records.get(record.path) === record &&
+      record.launchToken === launchToken && this.isPathLive(record.path);
     if (!isLive()) return Promise.resolve(true);
     return new Promise((resolve) => {
       const finish = (result) => {
@@ -367,6 +371,8 @@ class ExecutionManager {
   claim(path, { mode, args }) {
     const record = this.record(path);
     record.state = EXECUTION_STATES.RESOLVING;
+    // The supervisor id can become a terminal session id during startup.
+    record.launchToken = Symbol();
     record.runId = null;
     record.exit = null;
     record.error = null;

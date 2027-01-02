@@ -850,7 +850,7 @@ class RunPanel {
     // where the editor's Run control has to learn that a run started. Claiming
     // before the first await also means the tab-strip button turns to Stop at
     // the same moment this one does, rather than after the process is up.
-    this.claimExecution(target, { args });
+    this.claimExecution(target, { args, action });
     let result;
     try {
       result = await this.startRun({ args, path: target, action, focusOutput });
@@ -1064,11 +1064,18 @@ class RunPanel {
    * without this the two controls disagree: the panel shows Stop while the
    * tab strip still offers Run.
    */
-  claimExecution(path, { args = [] } = {}) {
+  claimExecution(path, { args = [], action = "run" } = {}) {
     if (typeof path !== "string" || !path) return false;
     const manager = this.executionManager;
     if (typeof manager?.claim !== "function") return false;
-    manager.claim(path, { mode: "panel", args });
+    const pending = manager.records?.get(path);
+    if (pending?.state !== "resolving" || pending.mode !== "panel")
+      manager.claim(path, { mode: "panel", args });
+    const record = manager.records?.get(path);
+    if (record) {
+      record.fileAction = action;
+      record.buildOnly = action === "build";
+    }
     return true;
   }
 

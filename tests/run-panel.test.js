@@ -1592,3 +1592,17 @@ test("workspace switches during saving prevent a build launch", async () => {
   assert.equal((await panel.run({ action: "build-and-run" })).success, false);
   assert.deepEqual(calls, []);
 });
+
+test("Output keeps the original launch identity and build-only mode", async () => {
+  const file = fileNode();
+  const { editor, panel } = harness({ file });
+  const ExecutionManager = loadGlobals(["src/js/run/ExecutionManager.js"], "ExecutionManager", { window: {} });
+  editor.executionManager = new ExecutionManager(editor);
+  const record = editor.executionManager.claim(file.path, { mode: "panel", args: [] });
+  const launch = record.launchToken;
+  await panel.run({ action: "build" });
+  assert.equal(record.launchToken, launch);
+  assert.equal(record.buildOnly, true);
+  assert.equal(record.fileAction, "build");
+  assert.equal(editor.executionManager.canRestart(record, "terminal"), false);
+});

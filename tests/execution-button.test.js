@@ -928,3 +928,37 @@ test("one Restart keeps the build-and-run action when switching to Terminal", as
   assert.equal(calls.filter(([name]) => name === "stop.run").length, 1);
   assert.equal(calls.find(([name]) => name === "terminal.launch")[1].action, "build-and-run");
 });
+
+test("PTY Restart waits for the same execution when its supervisor ID becomes a session ID", async () => {
+  const { ExecutionButton } = load();
+  const { editor, calls, manager } = makeEditor({
+    runs: [{ path: "/project/main.py", state: "running", mode: "terminal", runId: "run-1" }],
+  });
+  const button = new ExecutionButton(editor);
+  const target = editor.tabManager.activeFile.path;
+  const restarting = button.restart({ mode: "terminal" });
+  manager.terminalStarted(target, "pty-alias");
+  manager.handleEvent({ type: "state", runId: "run-1", sessionId: "pty-alias", state: "cancelled" });
+  await restarting;
+  assert.ok(calls.some(([name]) => name === "terminal.launch"));
+});
+
+test("the old terminal launch result cannot attach its session after Restart claimed the file", async () => {
+  const { ExecutionButton } = load();
+  const { editor, manager } = makeEditor();
+  const target = editor.tabManager.activeFile.path;
+  const old = Promise.withResolvers();
+  let starts = 0;
+  editor.runTerminalLauncher.launch = () => ++starts === 1 ? old.promise :
+    Promise.resolve({ success: true, sessionId: "replacement-pty" });
+  const button = new ExecutionButton(editor);
+  const launching = button.startRun({ mode: "terminal" });
+  manager.adoptRunId(target, "supervisor-run");
+  manager.markRunning(target);
+  const restarting = button.restart({ mode: "terminal" });
+  manager.handleEvent({ type: "state", runId: "supervisor-run", state: "cancelled" });
+  await restarting;
+  old.resolve({ success: true, sessionId: "old-pty" });
+  await launching;
+  assert.equal(manager.records.get(target).runId, "replacement-pty");
+});

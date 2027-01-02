@@ -387,6 +387,8 @@ class ExecutionButton {
     // second process while this one is still being prepared.
     manager.claim(target, { mode, args });
     const record = manager.records.get(target);
+    const launchToken = record?.launchToken;
+    const ownsLaunch = () => manager.records.get(target)?.launchToken === launchToken;
     if (record) {
       record.fileAction = action;
       record.buildOnly = action === "build";
@@ -407,7 +409,7 @@ class ExecutionButton {
           reason: error?.message || "The program could not be launched.",
         };
       }
-      if (manager.records.get(target) !== record) return false;
+      if (!ownsLaunch()) return false;
       if (!result?.success) {
         manager.fail(target, {
           code: result?.code || "LAUNCH_FAILED",
@@ -437,12 +439,12 @@ class ExecutionButton {
     // The Output panel owns the run: it asks about unsaved changes, saves, and
     // calls the main process. The button does not duplicate any of that.
     await this.editor.bottomPanelManager?.openPanel?.("run", { focus: false });
-    if (manager.records.get(target) !== record) return false;
+    if (!ownsLaunch()) return false;
     this.refresh();
     const result = await this.panel?.run?.({
       args, path: target, ...(action === "run" ? {} : { action }), ...(focusOutput ? { focusOutput } : {}),
     });
-    if (manager.records.get(target) !== record) return false;
+    if (!ownsLaunch()) return false;
     if (result?.success === false) {
       manager.fail(target, {
         code: result.code || "RUN_FAILED",
